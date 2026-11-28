@@ -4,39 +4,40 @@ namespace julio101290\boilerplateservicelayer\Database\Seeds;
 
 use CodeIgniter\Config\Services;
 use CodeIgniter\Database\Seeder;
-use Myth\Auth\Entities\User;
 use Myth\Auth\Models\UserModel;
 
 /**
- * Class BoilerplateSeeder.
+ * Class BoilerplateServiceLayer.
  */
-class BoilerplateServiceLayer extends Seeder {
-
+class BoilerplateServiceLayer extends Seeder
+{
     /**
-     * @var Authorize
+     * @var \Myth\Auth\Authorization\FlatAuthorization
      */
     protected $authorize;
 
     /**
-     * @var Db
+     * @var \CodeIgniter\Database\BaseConnection
      */
     protected $db;
 
     /**
-     * @var Users
+     * @var UserModel
      */
     protected $users;
 
-    public function __construct() {
+    public function __construct()
+    {
         $this->authorize = Services::authorization();
-        $this->db = \Config\Database::connect();
-        $this->users = new UserModel();
+        $this->db        = \Config\Database::connect();
+        $this->users     = new UserModel();
     }
 
-    public function run() {
-
-
-        // Permission
+    public function run()
+    {
+        // =====================================================================
+        // 1. PERMISOS
+        // =====================================================================
         $this->authorize->createPermission('servicelayer-permission', 'Permissions for service layer configuration');
         $this->authorize->createPermission('user_sap_link-permission', 'Permiso para la lista de user_sap_link');
         $this->authorize->createPermission('reqauth-permission', 'Permisos para autorizar requisiciones del SAP');
@@ -59,10 +60,15 @@ class BoilerplateServiceLayer extends Seeder {
         $this->authorize->createPermission('mttoconfig-permission', 'Historico Saldo Inicial');
         $this->authorize->createPermission('clientStatementSAP-permission', 'clientStatementSAP-permission');
         $this->authorize->createPermission('supplierStatementSAP-permission', 'clientStatementSAP-permission');
-        $this->authorize->createPermission('inventoryMovementsSAP-permission', 'Permiso para  movimientos de inventario');
-        
-        
-        // Assign Permission to user
+        $this->authorize->createPermission('inventoryMovementsSAP-permission', 'Permiso para movimientos de inventario');
+
+        // Permisos Órdenes de Venta SAP
+        $this->authorize->createPermission('salesOrdersSAP-permission', 'Ordenes de Venta SAP');
+        $this->authorize->createPermission('salesOrdersSAP-view-all', 'Ver todas las Ordenes de Venta SAP');
+
+        // =====================================================================
+        // 2. ASIGNACIÓN DE PERMISOS AL USUARIO ADMIN (ID 1)
+        // =====================================================================
         $this->authorize->addPermissionToUser('servicelayer-permission', 1);
         $this->authorize->addPermissionToUser('user_sap_link-permission', 1);
         $this->authorize->addPermissionToUser('reqauth-permission', 1);
@@ -78,15 +84,133 @@ class BoilerplateServiceLayer extends Seeder {
         $this->authorize->addPermissionToUser('user_pricelist-permission', 1);
         $this->authorize->addPermissionToUser('quotesSAP-permission', 1);
         $this->authorize->addPermissionToUser('quotesSAP-authorize', 1);
+        $this->authorize->addPermissionToUser('quotesSAP-view-all', 1);
         $this->authorize->addPermissionToUser('employee_sap_link-permission', 1);
         $this->authorize->addPermissionToUser('sihistorial_eq-permission', 1);
         $this->authorize->addPermissionToUser('mttoconfig-permission', 1);
         $this->authorize->addPermissionToUser('clientStatementSAP-permission', 1);
         $this->authorize->addPermissionToUser('supplierStatementSAP-permission', 1);
         $this->authorize->addPermissionToUser('inventoryMovementsSAP-permission', 1);
-        
+
+        // Asignación Órdenes de Venta SAP
+        $this->authorize->addPermissionToUser('salesOrdersSAP-permission', 1);
+        $this->authorize->addPermissionToUser('salesOrdersSAP-view-all', 1);
+
+        // =====================================================================
+        // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)
+        // =====================================================================
+        $this->ensureMenuItem([
+            'title'          => 'Órdenes de Venta SAP',
+            'icon'           => 'fas fa-shopping-cart',
+            'route'          => 'admin/salesOrdersSAP',
+            'permission'     => 'salesOrdersSAP-permission',
+            'sibling_routes' => ['admin/quotesSAP', 'quotesSAP'],
+        ]);
     }
-    public function down() {
+
+    /**
+     * Inserta el elemento de menú si no existe aún, detectando automáticamente
+     * las columnas reales de `menu` y copiando padre/grupos del menú hermano.
+     */
+    private function ensureMenuItem(array $config): void
+    {
+        if (!$this->db->tableExists('menu')) {
+            return;
+        }
+
+        $fields = $this->db->getFieldNames('menu');
+        $route  = $config['route'];
+
+        // Evitar duplicados si el seeder se vuelve a ejecutar
+        $exists = $this->db->table('menu')
+            ->where('route', $route)
+            ->get()
+            ->getRowArray();
+
+        if ($exists) {
+            return;
+        }
+
+        // Buscar menú hermano (Cotizaciones SAP) para heredar parent_id y grupos
+        $sibling  = null;
+        $parentId = 0;
+        $sequence = 99;
+
+        foreach ($config['sibling_routes'] ?? [] as $sibRoute) {
+            $row = $this->db->table('menu')
+                ->where('route', $sibRoute)
+                ->get()
+                ->getRowArray();
+            if ($row) {
+                $sibling  = $row;
+                $parentId = (int) ($row['parent_id'] ?? 0);
+                $sequence = ((int) ($row['sequence'] ?? 10)) + 1;
+                break;
+            }
+        }
+
+        $now  = date('Y-m-d H:i:s');
+        $data = [];
+
+        if (in_array('parent_id', $fields, true)) {
+            $data['parent_id'] = $parentId;
+        }
+        if (in_array('active', $fields, true)) {
+            $data['active'] = 1;
+        }
+        if (in_array('title', $fields, true)) {
+            $data['title'] = $config['title'];
+        }
+        if (in_array('icon', $fields, true)) {
+            $data['icon'] = $config['icon'];
+        }
+        if (in_array('route', $fields, true)) {
+            $data['route'] = $route;
+        }
+        if (in_array('sequence', $fields, true)) {
+            $data['sequence'] = $sequence;
+        }
+        if (in_array('permission', $fields, true)) {
+            $data['permission'] = $config['permission'];
+        }
+        if (in_array('created_at', $fields, true)) {
+            $data['created_at'] = $now;
+        }
+        if (in_array('updated_at', $fields, true)) {
+            $data['updated_at'] = $now;
+        }
+
+        $this->db->table('menu')->insert($data);
+        $newMenuId = (int) $this->db->insertID();
+
+        // Asociar en groups_menu (copiando los grupos del menú hermano o asignando grupo 1)
+        if ($newMenuId > 0 && $this->db->tableExists('groups_menu')) {
+            $groupIds = [];
+
+            if ($sibling && !empty($sibling['id'])) {
+                $sibGroups = $this->db->table('groups_menu')
+                    ->select('group_id')
+                    ->where('menu_id', (int) $sibling['id'])
+                    ->get()
+                    ->getResultArray();
+                $groupIds = array_column($sibGroups, 'group_id');
+            }
+
+            if (empty($groupIds)) {
+                $groupIds = [1];
+            }
+
+            foreach (array_unique($groupIds) as $gId) {
+                $this->db->table('groups_menu')->insert([
+                    'group_id' => (int) $gId,
+                    'menu_id'  => $newMenuId,
+                ]);
+            }
+        }
+    }
+
+    public function down()
+    {
         //
     }
 }

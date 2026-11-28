@@ -1,0 +1,3672 @@
+<?php
+
+namespace julio101290\boilerplateservicelayer\Controllers;
+
+use App\Controllers\BaseController;
+use CodeIgniter\API\ResponseTrait;
+use Exception;
+use Throwable;
+use julio101290\boilerplate\Models\UserModel;
+use julio101290\boilerplatelog\Models\LogModel;
+use julio101290\boilerplatecompanies\Models\EmpresasModel;
+use julio101290\boilerplatebranchoffice\Models\BranchofficesModel;
+use julio101290\boilerplateservicelayer\Models\SapservicelayerModel;
+use julio101290\boilerplateservicelayer\Models\User_sap_linkModel;
+use julio101290\boilerplateservicelayer\Models\Employee_sap_linkModel;
+use julio101290\boilerplateservicelayer\Models\Link_sap_branchofficeModel;
+use julio101290\boilerplateservicelayer\Models\User_pricelistModel;
+use julio101290\boilerplateservicelayer\Models\SalesOrdersSAPModel;
+use julio101290\boilerplateservicelayer\Models\SalesOrdersSAPLogModel;
+
+class SalesOrdersSAPController extends BaseController
+{
+    use ResponseTrait;
+
+    protected $log;
+    protected $empresa;
+    protected $sucursales;
+    protected $serviceLayerModel;
+    protected $users;
+    protected $userSapLink;
+    protected $employeeSapLink;
+    protected $linkSapBranchOffice;
+    protected $userPricelistModel;
+    protected $salesOrdersModel;
+    protected $orderLogModel;
+
+    public function __construct()
+    {
+        $this->log                 = new LogModel();
+        $this->empresa             = new EmpresasModel();
+        $this->sucursales          = new BranchofficesModel();
+        $this->serviceLayerModel   = new SapservicelayerModel();
+        $this->users               = new UserModel();
+        $this->userSapLink         = new User_sap_linkModel();
+        $this->employeeSapLink     = new Employee_sap_linkModel();
+        $this->linkSapBranchOffice = new Link_sap_branchofficeModel();
+        $this->userPricelistModel  = new User_pricelistModel();
+        $this->salesOrdersModel    = new SalesOrdersSAPModel();
+        $this->orderLogModel       = new SalesOrdersSAPLogModel();
+
+        helper(['menu', 'utilerias', 'auth']);
+    }
+
+    private function applyCompanyFilter($target, string $tableName, $companyVal)
+    {
+        $db = \Config\Database::connect();
+        if (!$db->tableExists($tableName)) {
+            return $target;
+        }
+
+        $col = null;
+        if ($db->fieldExists('idEmpresa', $tableName)) {
+            $col = 'idEmpresa';
+        } elseif ($db->fieldExists('companie', $tableName)) {
+            $col = 'companie';
+        } elseif ($db->fieldExists('idCompany', $tableName)) {
+            $col = 'idCompany';
+        }
+
+        if ($col !== null) {
+            if (is_array($companyVal)) {
+                $target->whereIn($col, $companyVal);
+            } else {
+                $target->where($col, $companyVal);
+            }
+        }
+
+        return $target;
+    }
+
+    // =========================================================================
+    // 1. LISTADO PRINCIPAL DE ÓRDENES DE VENTA (MARIADB + FLUJO VIVO EN SAP)
+    // =========================================================================
+
+    public function index()
+    {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $idUser              = (int) user()->id;
+        $titulos['empresas'] = $this->empresa->mdlEmpresasPorUsuario($idUser);
+        $empresasID          = count($titulos['empresas']) === 0 ? [0] : array_column($titulos['empresas'], 'id');
+
+        $allowedBranches = $this->getAllowedBranchIdsForUser($idUser, $empresasID);
+        $canViewAll      = has_permission('salesOrdersSAP-view-all') || in_groups('super-admin');
+
+        if ($this->request->isAJAX()) {
+            $request = service('request');
+
+            $draw         = (int) $request->getGet('draw');
+            $start        = (int) $request->getGet('start');
+            $length       = (int) $request->getGet('length');
+            $searchValue  = trim((string) ($request->getGet('search')['value'] ?? ''));
+            $fechaIni     = trim((string) ($request->getGet('fechaInicial') ?? ''));
+            $fechaFin     = trim((string) ($request->getGet('fechaFinal') ?? ''));
+            $statusFilter = trim((string) ($request->getGet('status') ?? ''));
+
+            $orderColumnIndex = (int) ($request->getGet('order')[0]['column'] ?? 0);
+            $orderDir         = strtolower((string) ($request->getGet('order')[0]['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+
+            $columns = [
+                'id',
+                'codigo',
+                'sapDocNum',
+                'baseDocNum',
+                'cardName',
+                'nombreVendedor',
+                'whsCode',
+                'neto',
+                'total',
+                'fecha',
+                'fechaEntrega',
+                'status',
+                'sapSynced',
+            ];
+
+            $orderField = $columns[$orderColumnIndex] ?? 'id';
+
+            $builder = $this->salesOrdersModel->builder();
+            $this->applyCompanyFilter($builder, 'sales_orders_sap', $empresasID);
+            $builder->whereIn('idSucursal', $allowedBranches);
+            $builder->where('deleted_at', null);
+
+            if (!$canViewAll) {
+                $builder->where('idVendedor', $idUser);
+            }
+
+            if ($fechaIni !== '' && $fechaFin !== '') {
+                $builder->where('fecha >=', $fechaIni)->where('fecha <=', $fechaFin);
+            }
+
+            if ($statusFilter !== '' && $statusFilter !== 'ALL') {
+                $builder->where('status', $statusFilter);
+            }
+
+            $recordsTotal = $builder->countAllResults(false);
+
+            if ($searchValue !== '') {
+                $builder->groupStart()
+                    ->like('codigo', $searchValue)
+                    ->orLike('cardCode', $searchValue)
+                    ->orLike('cardName', $searchValue)
+                    ->orLike('nombreVendedor', $searchValue)
+                    ->orLike('sapDocNum', $searchValue)
+                    ->orLike('baseDocNum', $searchValue)
+                    ->orLike('numAtCard', $searchValue)
+                    ->groupEnd();
+            }
+
+            $recordsFiltered = $builder->countAllResults(false);
+
+            $data = $builder
+                ->orderBy($orderField, $orderDir)
+                ->limit($length, $start)
+                ->get()
+                ->getResultArray();
+
+            $data = $this->enrichOrdersWithSAPFlow($data);
+
+            return $this->response->setJSON([
+                'draw'            => $draw,
+                'recordsTotal'    => $recordsTotal,
+                'recordsFiltered' => $recordsFiltered,
+                'data'            => $data,
+            ]);
+        }
+
+        $titulos['title']    = 'Administración de Órdenes de Venta SAP';
+        $titulos['subtitle'] = 'Órdenes de venta (ORDR), Vales, Copiar de/a y Mapa de Relaciones';
+
+        return view('julio101290\boilerplateservicelayer\Views\salesOrdersSAP', $titulos);
+    }
+
+    /**
+     * Consulta en lote por ODBC el estado real en SAP de las Órdenes sincronizadas:
+     * estatus de ORDR, entregas (ODLN), facturas (OINV) y cantidad de vales (@VALESINFO).
+     */
+    private function enrichOrdersWithSAPFlow(array $rows): array
+    {
+        if (empty($rows)) {
+            return $rows;
+        }
+
+        $byCompany = [];
+        foreach ($rows as $idx => $r) {
+            $rows[$idx]['sapDocStatus']   = '';
+            $rows[$idx]['sapCanceled']    = 'N';
+            $rows[$idx]['sapDeliveryNum'] = '';
+            $rows[$idx]['sapInvoiceNum']  = '';
+            $rows[$idx]['valesCount']     = 0;
+
+            if ((int) ($r['sapSynced'] ?? 0) === 1 && (int) ($r['sapDocEntry'] ?? 0) > 0) {
+                $idEmp = (int) ($r['idEmpresa'] ?? 1);
+                $byCompany[$idEmp][(int) $r['sapDocEntry']][] = $idx;
+            }
+        }
+
+        if (empty($byCompany)) {
+            return $rows;
+        }
+
+        foreach ($byCompany as $idEmpresa => $entryMap) {
+            $docEntries = array_keys($entryMap);
+            if (empty($docEntries)) {
+                continue;
+            }
+
+            try {
+                $conn   = $this->connectODBC((int) $idEmpresa);
+                $inList = implode(',', array_map('intval', $docEntries));
+
+                $sql = "
+                    SELECT
+                        O.\"DocEntry\" AS \"OrderEntry\",
+                        O.\"DocStatus\" AS \"OrderStatus\",
+                        O.\"CANCELED\" AS \"OrderCanceled\",
+                        STRING_AGG(DISTINCT CAST(D.\"DocNum\" AS NVARCHAR(30)), ', ') AS \"DeliveryNums\",
+                        STRING_AGG(DISTINCT CAST(COALESCE(I1.\"DocNum\", I2.\"DocNum\") AS NVARCHAR(30)), ', ') AS \"InvoiceNums\",
+                        (
+                            SELECT COUNT(*)
+                            FROM \"@VALESINFO\" V
+                            WHERE V.\"U_DOCENTRY\" = O.\"DocEntry\"
+                              AND V.\"U_OBJTYPE\" = '17'
+                              AND IFNULL(V.\"U_CANCEL\", 'N') <> 'Y'
+                        ) AS \"ValesCount\"
+                    FROM \"ORDR\" O
+                    LEFT JOIN \"DLN1\" D1 ON D1.\"BaseEntry\" = O.\"DocEntry\" AND D1.\"BaseType\" = 17
+                    LEFT JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\" AND D.\"CANCELED\" = 'N'
+                    LEFT JOIN \"INV1\" IV1 ON IV1.\"BaseEntry\" = O.\"DocEntry\" AND IV1.\"BaseType\" = 17
+                    LEFT JOIN \"OINV\" I1 ON I1.\"DocEntry\" = IV1.\"DocEntry\" AND I1.\"CANCELED\" = 'N'
+                    LEFT JOIN \"INV1\" IV2 ON IV2.\"BaseEntry\" = D.\"DocEntry\" AND IV2.\"BaseType\" = 15
+                    LEFT JOIN \"OINV\" I2 ON I2.\"DocEntry\" = IV2.\"DocEntry\" AND I2.\"CANCELED\" = 'N'
+                    WHERE O.\"DocEntry\" IN ({$inList})
+                    GROUP BY O.\"DocEntry\", O.\"DocStatus\", O.\"CANCELED\"
+                ";
+
+                $rs = @odbc_exec($conn, $sql);
+                if ($rs) {
+                    while ($sapRow = odbc_fetch_array($rs)) {
+                        $oEntry   = (int) ($sapRow['OrderEntry'] ?? 0);
+                        $oStatus  = trim((string) ($sapRow['OrderStatus'] ?? 'O'));
+                        $oCancel  = trim((string) ($sapRow['OrderCanceled'] ?? 'N'));
+                        $delNums  = trim((string) ($sapRow['DeliveryNums'] ?? ''));
+                        $invNums  = trim((string) ($sapRow['InvoiceNums'] ?? ''));
+                        $valCount = (int) ($sapRow['ValesCount'] ?? 0);
+
+                        if (isset($entryMap[$oEntry])) {
+                            foreach ($entryMap[$oEntry] as $rowIndex) {
+                                $rows[$rowIndex]['sapDocStatus']   = $oStatus;
+                                $rows[$rowIndex]['sapCanceled']    = $oCancel;
+                                $rows[$rowIndex]['sapDeliveryNum'] = $delNums;
+                                $rows[$rowIndex]['sapInvoiceNum']  = $invNums;
+                                $rows[$rowIndex]['valesCount']     = $valCount;
+                            }
+                        }
+                    }
+                    odbc_free_result($rs);
+                }
+                odbc_close($conn);
+            } catch (Throwable $ignore) {
+            }
+        }
+
+        // Sincronizar estatus local en MariaDB con el flujo real de SAP
+        foreach ($rows as &$r) {
+            if ((int) ($r['sapSynced'] ?? 0) !== 1) {
+                continue;
+            }
+
+            $newStatus = 'ABI';
+            if (($r['sapCanceled'] ?? 'N') === 'Y') {
+                $newStatus = 'CAN';
+            } elseif (!empty($r['sapInvoiceNum'])) {
+                $newStatus = 'FAC';
+            } elseif (!empty($r['sapDeliveryNum'])) {
+                $newStatus = 'ENT';
+            } elseif (($r['sapDocStatus'] ?? 'O') === 'C') {
+                $newStatus = 'CER';
+            }
+
+            if ($r['status'] !== $newStatus && (int) ($r['id'] ?? 0) > 0) {
+                $this->salesOrdersModel->update((int) $r['id'], ['status' => $newStatus]);
+                $r['status'] = $newStatus;
+            }
+        }
+        unset($r);
+
+        return $rows;
+    }
+
+    // =========================================================================
+    // 2. FORMULARIO NUEVA / EDITAR ORDEN DE VENTA
+    // =========================================================================
+
+    public function newOrder()
+    {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $idUser   = (int) user()->id;
+        $userName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+
+        $titulos             = $this->buildOrderFormData($idUser, $userName);
+        $titulos['title']    = 'Crear Orden de Venta SAP';
+        $titulos['subtitle'] = 'Captura de pedido de cliente (ORDR)';
+
+        return view('julio101290\boilerplateservicelayer\Views\newSalesOrderSAP', $titulos);
+    }
+
+    public function editOrder(string $uuid)
+    {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $idUser   = (int) user()->id;
+        $userName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+
+        $empresas        = $this->empresa->mdlEmpresasPorUsuario($idUser);
+        $empresasID      = count($empresas) === 0 ? [0] : array_column($empresas, 'id');
+        $allowedBranches = $this->getAllowedBranchIdsForUser($idUser, $empresasID);
+        $canViewAll      = has_permission('salesOrdersSAP-view-all') || in_groups('super-admin');
+
+        $this->applyCompanyFilter($this->salesOrdersModel, 'sales_orders_sap', $empresasID);
+        $this->salesOrdersModel->whereIn('idSucursal', $allowedBranches);
+
+        if (!$canViewAll) {
+            $this->salesOrdersModel->where('idVendedor', $idUser);
+        }
+
+        $order = $this->salesOrdersModel->where('UUID', $uuid)->first();
+
+        if (!$order) {
+            return redirect()->to(base_url('admin/salesOrdersSAP'))->with('error', 'Orden de Venta no encontrada o sin permiso de acceso.');
+        }
+
+        $titulos             = $this->buildOrderFormData($idUser, $userName, $order);
+        $titulos['title']    = 'Orden de Venta #' . $order['codigo'] . (!empty($order['sapDocNum']) ? ' (SAP ' . $order['sapDocNum'] . ')' : '');
+        $titulos['subtitle'] = 'Cliente: ' . $order['cardCode'] . ' - ' . $order['cardName'];
+
+        return view('julio101290\boilerplateservicelayer\Views\newSalesOrderSAP', $titulos);
+    }
+
+    private function buildOrderFormData(int $idUser, string $userName, ?array $order = null): array
+    {
+        $empresas    = $this->empresa->mdlEmpresasPorUsuario($idUser);
+        $idEmpresa   = $order ? (int) ($order['idEmpresa'] ?? 1) : (int) ($empresas[0]['id'] ?? 1);
+        $fechaActual = date('Y-m-d');
+
+        // Catálogos validados contra CUFD / UFD1 de ORDR
+        $tiposVenta = [
+            ['id' => 'C', 'texto' => 'Cliente'],
+            ['id' => 'I', 'texto' => 'Interno'],
+            ['id' => 'E', 'texto' => 'Externo'],
+        ];
+
+        $metodosPago = [
+            ['id' => 'PUE', 'texto' => 'PUE - Pago en una sola exhibición'],
+            ['id' => 'PPD', 'texto' => 'PPD - Pago en parcialidades o diferido'],
+            ['id' => 'NA',  'texto' => 'NA - No Asignada'],
+        ];
+
+        $usosCFDI = [
+            ['id' => 'G01',  'texto' => 'G01 - Adquisición de mercancías.'],
+            ['id' => 'G02',  'texto' => 'G02 - Devoluciones, descuentos o bonificaciones.'],
+            ['id' => 'G03',  'texto' => 'G03 - Gastos en general.'],
+            ['id' => 'I01',  'texto' => 'I01 - Construcciones.'],
+            ['id' => 'I02',  'texto' => 'I02 - Mobiliario y equipo de oficina por inversiones.'],
+            ['id' => 'I03',  'texto' => 'I03 - Equipo de transporte.'],
+            ['id' => 'I04',  'texto' => 'I04 - Equipo de computo y accesorios.'],
+            ['id' => 'I05',  'texto' => 'I05 - Dados, troqueles, moldes, matrices y herramental.'],
+            ['id' => 'I06',  'texto' => 'I06 - Comunicaciones telefónicas.'],
+            ['id' => 'I07',  'texto' => 'I07 - Comunicaciones satelitales.'],
+            ['id' => 'I08',  'texto' => 'I08 - Otra maquinaria y equipo.'],
+            ['id' => 'D01',  'texto' => 'D01 - Honorarios médicos, dentales y gastos hospitalarios.'],
+            ['id' => 'D03',  'texto' => 'D03 - Gastos funerales.'],
+            ['id' => 'D04',  'texto' => 'D04 - Donativos.'],
+            ['id' => 'D05',  'texto' => 'D05 - Intereses reales por créditos hipotecarios.'],
+            ['id' => 'D06',  'texto' => 'D06 - Aportaciones voluntarias al SAR.'],
+            ['id' => 'D07',  'texto' => 'D07 - Primas por seguros de gastos médicos.'],
+            ['id' => 'D08',  'texto' => 'D08 - Gastos de transportación escolar obligatoria.'],
+            ['id' => 'D09',  'texto' => 'D09 - Depósitos en cuentas para el ahorro.'],
+            ['id' => 'D10',  'texto' => 'D10 - Pagos por servicios educativos (colegiaturas).'],
+            ['id' => 'S01',  'texto' => 'S01 - Sin efectos fiscales.'],
+            ['id' => 'CP01', 'texto' => 'CP01 - Pagos'],
+            ['id' => 'CN01', 'texto' => 'CN01 - Nómina'],
+        ];
+
+        $regimenesFiscales = [
+            ['id' => '601', 'texto' => '601 - General de Ley Personas Morales'],
+            ['id' => '603', 'texto' => '603 - Personas Morales con Fines no Lucrativos'],
+            ['id' => '605', 'texto' => '605 - Sueldos y Salarios e Ingresos Asimilados'],
+            ['id' => '606', 'texto' => '606 - Arrendamiento'],
+            ['id' => '608', 'texto' => '608 - Demás ingresos'],
+            ['id' => '610', 'texto' => '610 - Residentes en el Extranjero sin Establecimiento Permanente'],
+            ['id' => '611', 'texto' => '611 - Ingresos por Dividendos'],
+            ['id' => '612', 'texto' => '612 - Personas Físicas con Actividades Empresariales y Profesionales'],
+            ['id' => '614', 'texto' => '614 - Ingresos por intereses'],
+            ['id' => '616', 'texto' => '616 - Sin obligaciones fiscales'],
+            ['id' => '620', 'texto' => '620 - Sociedades Cooperativas de Producción'],
+            ['id' => '621', 'texto' => '621 - Incorporación Fiscal'],
+            ['id' => '622', 'texto' => '622 - Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras'],
+            ['id' => '623', 'texto' => '623 - Opcional para Grupos de Sociedades'],
+            ['id' => '624', 'texto' => '624 - Coordinados'],
+            ['id' => '625', 'texto' => '625 - Actividades Empresariales a través de Plataformas Tecnológicas'],
+            ['id' => '626', 'texto' => '626 - Régimen Simplificado de Confianza (RESICO)'],
+        ];
+
+        $tiposRelacionCFDI = [
+            ['id' => '',   'texto' => '-- Sin relación CFDI --'],
+            ['id' => '01', 'texto' => '01 - Nota de crédito de los documentos relacionados'],
+            ['id' => '02', 'texto' => '02 - Nota de débito de los documentos relacionados'],
+            ['id' => '03', 'texto' => '03 - Devolución de mercancía sobre facturas o traslados previos'],
+            ['id' => '04', 'texto' => '04 - Sustitución de los CFDI previos'],
+            ['id' => '05', 'texto' => '05 - Traslados de mercancías facturados previamente'],
+            ['id' => '06', 'texto' => '06 - Factura generada por los traslados previos'],
+            ['id' => '07', 'texto' => '07 - CFDI por aplicación de anticipo'],
+        ];
+
+        return [
+            'empresas'          => $empresas,
+            'idOrder'           => (int) ($order['id'] ?? 0),
+            'idEmpresa'         => $idEmpresa,
+            'idSucursal'        => (int) ($order['idSucursal'] ?? 0),
+            'bplIdSAP'          => (int) ($order['bplIdSAP'] ?? 0),
+            'seriesSAP'         => $order['seriesSAP'] ?? '',
+            'seriesName'        => $order['seriesName'] ?? '',
+            'codigo'            => (int) ($order['codigo'] ?? 1),
+            'tipoVenta'         => $order['tipoVenta'] ?? 'C',
+            'whsCode'           => $order['whsCode'] ?? '',
+            'idPriceList'       => (int) ($order['idPriceList'] ?? 0),
+            'namePriceList'     => $order['namePriceList'] ?? '',
+            'idVendedor'        => (int) ($order['idVendedor'] ?? $idUser),
+            'nombreVendedor'    => $order['nombreVendedor'] ?? $userName,
+            'slpCodeSAP'        => $order['slpCodeSAP'] ?? '',
+            'ownerCodeSAP'      => $order['ownerCodeSAP'] ?? '',
+            'cardCode'          => $order['cardCode'] ?? '',
+            'cardName'          => $order['cardName'] ?? '',
+            'rfc'               => $order['rfc'] ?? '',
+            'cntctCode'         => $order['cntctCode'] ?? '',
+            'numAtCard'         => $order['numAtCard'] ?? '',
+            'moneda'            => $order['moneda'] ?? 'MXP',
+            'tipoCambio'        => $order['tipoCambio'] ?? 1,
+            'fecha'             => $order['fecha'] ?? $fechaActual,
+            'fechaEntrega'      => $order['fechaEntrega'] ?? $fechaActual,
+            'fechaDocumento'    => $order['fechaDocumento'] ?? $fechaActual,
+            'groupNum'          => $order['groupNum'] ?? '',
+            'groupNumName'      => $order['groupNumName'] ?? '',
+            'paymentMethod'     => $order['paymentMethod'] ?? '03',
+            'proyecto'          => $order['proyecto'] ?? '',
+            'regimenFiscal'     => $order['regimenFiscal'] ?? '601',
+            'timbrar'           => $order['timbrar'] ?? 'Y',
+            'usoCFDI'           => $order['usoCFDI'] ?? 'G01',
+            'metodoPago'        => $order['metodoPago'] ?? 'PUE',
+            'cfdiVersion'       => $order['cfdiVersion'] ?? '4.0',
+            'cfdiTipoRel'       => $order['cfdiTipoRel'] ?? '',
+            'cfdiRelUUID'       => $order['cfdiRelUUID'] ?? '',
+            'reembolso'         => $order['reembolso'] ?? 'N',
+            'baseType'          => $order['baseType'] ?? '',
+            'baseEntry'         => $order['baseEntry'] ?? '',
+            'baseDocNum'        => $order['baseDocNum'] ?? '',
+            'porcIva'           => $order['porcIva'] ?? 16,
+            'descuentoPrcnt'    => $order['descuentoPrcnt'] ?? 0,
+            'descuentoSum'      => number_format((float) ($order['descuentoSum'] ?? 0), 2, '.', ''),
+            'neto'              => number_format((float) ($order['neto'] ?? 0), 2, '.', ''),
+            'impuesto'          => number_format((float) ($order['impuesto'] ?? 0), 2, '.', ''),
+            'total'             => number_format((float) ($order['total'] ?? 0), 2, '.', ''),
+            'observaciones'     => $order['observaciones'] ?? '',
+            'productos'         => !empty($order['productos']) ? json_decode($order['productos'], true) : [],
+            'status'            => $order['status'] ?? 'BOR',
+            'sapSynced'         => (int) ($order['sapSynced'] ?? 0),
+            'sapDocEntry'       => (int) ($order['sapDocEntry'] ?? 0),
+            'sapDocNum'         => (int) ($order['sapDocNum'] ?? 0),
+            'uuid'              => $order['UUID'] ?? generaUUID(),
+            'tiposVenta'        => $tiposVenta,
+            'metodosPago'       => $metodosPago,
+            'usosCFDI'          => $usosCFDI,
+            'regimenesFiscales' => $regimenesFiscales,
+            'tiposRelacionCFDI' => $tiposRelacionCFDI,
+        ];
+    }
+
+    // =========================================================================
+    // 3. CONTEXTO DE USUARIO, SUCURSALES, SERIES, ALMACENES Y CATÁLOGOS ODBC
+    // =========================================================================
+
+    public function getUserContextAjax()
+    {
+        try {
+            $idUser     = (int) user()->id;
+            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
+
+            $sucursales = $this->getUserBranchesWithSAP($idUser, $idEmpresa);
+
+            if ($idSucursal === 0 && !empty($sucursales)) {
+                $idSucursal = (int) $sucursales[0]['idSucursal'];
+            }
+
+            $bplIdSAP = 0;
+            foreach ($sucursales as $s) {
+                if ((int) $s['idSucursal'] === $idSucursal) {
+                    $bplIdSAP = (int) $s['bplIdSAP'];
+                    break;
+                }
+            }
+
+            $listasPrecios = $this->getUserPriceLists($idUser, $idEmpresa);
+            $almacenes     = $this->getUserWarehouses($idUser, $idEmpresa, $idSucursal);
+            $series        = $this->getOrderSeriesSAP($idEmpresa, $bplIdSAP);
+            $empInfo       = $this->resolveLinkedEmployeeInfo($idEmpresa, $idUser);
+            $nextFolio     = $this->salesOrdersModel->getNextFolio($idEmpresa, $idSucursal);
+
+            return $this->response->setJSON([
+                'error'         => false,
+                'token'         => csrf_hash(),
+                'sucursales'    => $sucursales,
+                'bplIdSAP'      => $bplIdSAP,
+                'listasPrecios' => $listasPrecios,
+                'almacenes'     => $almacenes,
+                'series'        => $series,
+                'employeeInfo'  => $empInfo,
+                'nextFolio'     => $nextFolio,
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Carga catálogos de SAP HANA necesarios para captura de Orden de Venta:
+     * Condiciones de pago (OCTG), Formas de pago (OPYM), Proyectos (OPRJ),
+     * Dimensiones 1-3 (OOCR: Equipo AF, Departamento, SubSucursal),
+     * Impuestos AR (OSTC), Vendedores (OSLP) y Propietarios (OHEM).
+     */
+    public function getCatalogsSAPAjax()
+    {
+        try {
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $conn      = $this->connectODBC($idEmpresa);
+
+            $condiciones = [];
+            $rs = @odbc_exec($conn, 'SELECT "GroupNum", "PymntGroup" FROM "OCTG" ORDER BY "GroupNum" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $condiciones[] = [
+                        'id'   => (int) $r['GroupNum'],
+                        'text' => trim($this->toUtf8($r['PymntGroup'] ?? '')),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+
+            $formasPago = [];
+            $rs = @odbc_exec($conn, 'SELECT "PayMethCod", "Descript" FROM "OPYM" WHERE "Type" = \'I\' AND "Active" = \'Y\' ORDER BY "PayMethCod" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $cod = trim($this->toUtf8($r['PayMethCod'] ?? ''));
+                    $des = trim($this->toUtf8($r['Descript'] ?? ''));
+                    $formasPago[] = [
+                        'id'   => $cod,
+                        'text' => $cod . ($des !== '' ? ' - ' . $des : ''),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+
+            $proyectos = [];
+            $rs = @odbc_exec($conn, 'SELECT "PrjCode", "PrjName" FROM "OPRJ" WHERE "Active" = \'Y\' ORDER BY "PrjCode" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $cod = trim($this->toUtf8($r['PrjCode'] ?? ''));
+                    $nom = trim($this->toUtf8($r['PrjName'] ?? ''));
+                    $proyectos[] = [
+                        'id'   => $cod,
+                        'text' => $cod . ($nom !== '' ? ' - ' . $nom : ''),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+
+            // Dimensiones activas en ODIM: 1 = Equipo AF, 2 = Departamento, 3 = SubSucursal
+            $dim1 = [];
+            $dim2 = [];
+            $dim3 = [];
+            $rs = @odbc_exec($conn, 'SELECT "OcrCode", "OcrName", "DimCode" FROM "OOCR" WHERE "Active" = \'Y\' AND "DimCode" IN (1, 2, 3) ORDER BY "DimCode" ASC, "OcrCode" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $item = [
+                        'id'   => trim($this->toUtf8($r['OcrCode'] ?? '')),
+                        'text' => trim($this->toUtf8($r['OcrCode'] ?? '')) . ' - ' . trim($this->toUtf8($r['OcrName'] ?? '')),
+                    ];
+                    $dc = (int) $r['DimCode'];
+                    if ($dc === 1) {
+                        $dim1[] = $item;
+                    } elseif ($dc === 2) {
+                        $dim2[] = $item;
+                    } elseif ($dc === 3) {
+                        $dim3[] = $item;
+                    }
+                }
+                odbc_free_result($rs);
+            }
+
+            $impuestos = [];
+            $rs = @odbc_exec($conn, 'SELECT "Code", "Name", "Rate" FROM "OSTC" WHERE "ValidForAR" = \'Y\' AND "Lock" = \'N\' ORDER BY "Code" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $impuestos[] = [
+                        'id'   => trim($this->toUtf8($r['Code'] ?? '')),
+                        'text' => trim($this->toUtf8($r['Code'] ?? '')) . ' (' . (float) ($r['Rate'] ?? 0) . '%)',
+                        'rate' => (float) ($r['Rate'] ?? 0),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+
+            $vendedores = [];
+            $rs = @odbc_exec($conn, 'SELECT "SlpCode", "SlpName" FROM "OSLP" WHERE "Active" = \'Y\' ORDER BY "SlpName" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $vendedores[] = [
+                        'id'   => (int) $r['SlpCode'],
+                        'text' => trim($this->toUtf8($r['SlpName'] ?? '')),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+
+            $propietarios = [];
+            $rs = @odbc_exec($conn, 'SELECT "empID", "firstName", "middleName", "lastName" FROM "OHEM" WHERE "Active" = \'Y\' ORDER BY "firstName" ASC');
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $full = trim(implode(' ', array_filter([
+                        trim($this->toUtf8($r['firstName'] ?? '')),
+                        trim($this->toUtf8($r['middleName'] ?? '')),
+                        trim($this->toUtf8($r['lastName'] ?? '')),
+                    ])));
+                    $propietarios[] = [
+                        'id'   => (int) $r['empID'],
+                        'text' => $full ?: ('Empleado #' . $r['empID']),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+
+            odbc_close($conn);
+
+            return $this->response->setJSON([
+                'error'        => false,
+                'token'        => csrf_hash(),
+                'condiciones'  => $condiciones,
+                'formasPago'   => $formasPago,
+                'proyectos'    => $proyectos,
+                'dimEquipoAF'  => $dim1,
+                'dimDepto'     => $dim2,
+                'dimSubSuc'    => $dim3,
+                'impuestos'    => $impuestos,
+                'vendedores'   => $vendedores,
+                'propietarios' => $propietarios,
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    private function getOrderSeriesSAP(int $idEmpresa, int $bplIdSAP, string $objectCode = '17'): array
+    {
+        $series = [];
+        try {
+            $conn  = $this->connectODBC($idEmpresa);
+            $where = " WHERE \"ObjectCode\" = '{$objectCode}' AND \"Locked\" = 'N' ";
+            if ($bplIdSAP > 0) {
+                $where .= " AND \"BPLId\" = {$bplIdSAP} ";
+            }
+            $sql = 'SELECT "Series", "SeriesName", "NextNumber", "BPLId" FROM "NNM1" ' . $where . ' ORDER BY "Series" ASC';
+            $rs  = @odbc_exec($conn, $sql);
+            if ($rs) {
+                while ($row = odbc_fetch_array($rs)) {
+                    $series[] = [
+                        'id'         => (int) $row['Series'],
+                        'seriesName' => trim($this->toUtf8($row['SeriesName'] ?? '')),
+                        'nextNumber' => (int) ($row['NextNumber'] ?? 0),
+                        'bplId'      => (int) ($row['BPLId'] ?? 0),
+                        'text'       => trim($this->toUtf8($row['SeriesName'] ?? '')) . ' (Sig: ' . (int) ($row['NextNumber'] ?? 0) . ')',
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+            odbc_close($conn);
+        } catch (Throwable $ignore) {
+        }
+
+        return $series;
+    }
+
+    private function getAllowedBranchIdsForUser(int $idUser, array $empresasID): array
+    {
+        $db = \Config\Database::connect();
+
+        if ($db->tableExists('usuarios_sucursal')) {
+            $rows = $db->table('usuarios_sucursal')
+                ->select('idSucursal')
+                ->where('idUsuario', $idUser)
+                ->where('status', 'on')
+                ->get()
+                ->getResultArray();
+
+            if (!empty($rows)) {
+                return array_column($rows, 'idSucursal');
+            }
+        }
+
+        $builder = $this->sucursales->builder();
+        $this->applyCompanyFilter($builder, 'branchoffices', $empresasID);
+        $rows = $builder->where('deleted_at', null)->get()->getResultArray();
+
+        return !empty($rows) ? array_column($rows, 'id') : [0];
+    }
+
+    private function getUserBranchesWithSAP(int $idUser, int $idEmpresa): array
+    {
+        $db         = \Config\Database::connect();
+        $allowedIds = $this->getAllowedBranchIdsForUser($idUser, [$idEmpresa]);
+
+        $builder = $this->sucursales->builder();
+        $this->applyCompanyFilter($builder, 'branchoffices', $idEmpresa);
+        $localBranches = $builder
+            ->whereIn('id', $allowedIds)
+            ->where('deleted_at', null)
+            ->get()
+            ->getResultArray();
+
+        if (empty($localBranches)) {
+            return [];
+        }
+
+        $mapBpl = [];
+        if ($db->tableExists('link_sap_branchoffice')) {
+            $enlBuilder = $this->linkSapBranchOffice->builder();
+            $this->applyCompanyFilter($enlBuilder, 'link_sap_branchoffice', $idEmpresa);
+            $enlaces = $enlBuilder->where('deleted_at', null)->get()->getResultArray();
+
+            foreach ($enlaces as $enl) {
+                $mapBpl[(int) $enl['idBranchOffice']] = (int) $enl['idBranchOfficeSAP'];
+            }
+        }
+
+        $sapIvaByBpl = [];
+        try {
+            $conn = $this->connectODBC($idEmpresa);
+            $rs   = @odbc_exec($conn, 'SELECT "BPLId", "BPLName", "U_Impuesto" FROM "OBPL" WHERE "Disabled" = \'N\'');
+            if ($rs) {
+                while ($row = odbc_fetch_array($rs)) {
+                    $bplId               = (int) $row['BPLId'];
+                    $sapIvaByBpl[$bplId] = [
+                        'name'    => $this->toUtf8($row['BPLName'] ?? ''),
+                        'porcIva' => isset($row['U_Impuesto']) ? (float) $row['U_Impuesto'] : 16.0,
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+            odbc_close($conn);
+        } catch (Throwable $ignore) {
+        }
+
+        $result = [];
+        foreach ($localBranches as $br) {
+            $idSuc    = (int) $br['id'];
+            $bplId    = $mapBpl[$idSuc] ?? (int) ($br['key'] ?? $idSuc);
+            $ivaLocal = isset($br['tax']) && is_numeric($br['tax']) && (float) $br['tax'] > 0 ? (float) $br['tax'] : null;
+            $ivaSap   = $ivaLocal ?? ($sapIvaByBpl[$bplId]['porcIva'] ?? 16.0);
+            $nombre   = ($br['key'] ?? $idSuc) . ' - ' . ($br['name'] ?? $sapIvaByBpl[$bplId]['name'] ?? 'Sucursal');
+
+            $result[] = [
+                'idSucursal' => $idSuc,
+                'bplIdSAP'   => $bplId,
+                'text'       => $nombre,
+                'porcIva'    => $ivaSap,
+            ];
+        }
+
+        return $result;
+    }
+
+    private function getUserPriceLists(int $idUser, int $idEmpresa): array
+    {
+        $db = \Config\Database::connect();
+        if (!$db->tableExists('user_pricelist')) {
+            return [];
+        }
+
+        $builder = $this->userPricelistModel->builder();
+        $this->applyCompanyFilter($builder, 'user_pricelist', $idEmpresa);
+
+        if ($db->fieldExists('iduser', 'user_pricelist')) {
+            $builder->groupStart()
+                ->where('iduser', $idUser)
+                ->orWhere('iduser', 0)
+            ->groupEnd();
+        }
+
+        $rows = $builder
+            ->where('deleted_at', null)
+            ->orderBy('idPriceList', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        $lists = [];
+        foreach ($rows as $r) {
+            $lists[] = [
+                'id'   => (int) $r['idPriceList'],
+                'text' => !empty($r['namePriceList'])
+                    ? $r['namePriceList']
+                    : ($r['idPriceList'] . ' - Lista ' . $r['idPriceList']),
+            ];
+        }
+
+        return $lists;
+    }
+
+    private function getUserWarehouses(int $idUser, int $idEmpresa, int $idSucursal): array
+    {
+        $bplIdSAP = 0;
+        $db       = \Config\Database::connect();
+
+        if ($db->tableExists('link_sap_branchoffice')) {
+            $enlBuilder = $this->linkSapBranchOffice->builder();
+            $this->applyCompanyFilter($enlBuilder, 'link_sap_branchoffice', $idEmpresa);
+            $enlace = $enlBuilder
+                ->where('idBranchOffice', $idSucursal)
+                ->where('deleted_at', null)
+                ->get()
+                ->getRowArray();
+
+            if ($enlace && !empty($enlace['idBranchOfficeSAP'])) {
+                $bplIdSAP = (int) $enlace['idBranchOfficeSAP'];
+            }
+        }
+
+        $allowedWhsCodes = [];
+        foreach (['user_warehouse', 'usuarios_almacen', 'user_warehouses'] as $whsTable) {
+            if ($db->tableExists($whsTable)) {
+                $fields  = $db->getFieldNames($whsTable);
+                $userCol = in_array('iduser', $fields, true) ? 'iduser' : (in_array('idUsuario', $fields, true) ? 'idUsuario' : 'idUser');
+                $whsCol  = in_array('whsCode', $fields, true) ? 'whsCode' : (in_array('idAlmacen', $fields, true) ? 'idAlmacen' : 'warehouse');
+
+                $q = $db->table($whsTable)->where($userCol, $idUser);
+                $this->applyCompanyFilter($q, $whsTable, $idEmpresa);
+                if (in_array('deleted_at', $fields, true)) {
+                    $q->where('deleted_at', null);
+                }
+                $rows = $q->get()->getResultArray();
+                if (!empty($rows)) {
+                    $allowedWhsCodes = array_column($rows, $whsCol);
+                }
+                break;
+            }
+        }
+
+        $warehouses = [];
+        try {
+            $conn  = $this->connectODBC($idEmpresa);
+            $where = ' WHERE "Locked" = \'N\' ';
+
+            if ($bplIdSAP > 0) {
+                $where .= " AND \"BPLid\" = {$bplIdSAP} ";
+            }
+
+            if (!empty($allowedWhsCodes)) {
+                $escapedCodes = array_map(fn($c) => "'" . str_replace("'", "''", trim((string) $c)) . "'", $allowedWhsCodes);
+                $where       .= ' AND "WhsCode" IN (' . implode(',', $escapedCodes) . ') ';
+            }
+
+            $sql = 'SELECT "WhsCode", "WhsName" FROM "OWHS" ' . $where . ' ORDER BY "WhsCode" ASC';
+            $rs  = odbc_exec($conn, $sql);
+            if ($rs) {
+                while ($row = odbc_fetch_array($rs)) {
+                    $code         = trim($this->toUtf8($row['WhsCode']));
+                    $name         = trim($this->toUtf8($row['WhsName']));
+                    $warehouses[] = [
+                        'id'   => $code,
+                        'text' => "{$code} - {$name}",
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+            odbc_close($conn);
+        } catch (Throwable $e) {
+            log_message('error', 'Error en getUserWarehouses (SalesOrders): ' . $e->getMessage());
+        }
+
+        return $warehouses;
+    }
+
+    /**
+     * Resuelve tanto el SlpCode (Empleado de ventas) como el OwnerCode (empID de OHEM)
+     * vinculados al usuario de CodeIgniter en `employee_sap_link`.
+     */
+    private function resolveLinkedEmployeeInfo(int $idEmpresa, int $idUser): array
+    {
+        $info      = ['slpCode' => null, 'ownerCode' => null];
+        $db        = \Config\Database::connect();
+        $rawSapEmp = null;
+
+        if ($db->tableExists('employee_sap_link')) {
+            $builder = $this->employeeSapLink->builder();
+            $this->applyCompanyFilter($builder, 'employee_sap_link', $idEmpresa);
+            $linkRow = $builder
+                ->where('iduser', $idUser)
+                ->where('deleted_at', null)
+                ->get()
+                ->getRowArray();
+
+            if ($linkRow && !empty($linkRow['sapemployee']) && (int) $linkRow['sapemployee'] > 0) {
+                $rawSapEmp = (int) $linkRow['sapemployee'];
+            }
+        }
+
+        if ($rawSapEmp === null) {
+            return $info;
+        }
+
+        try {
+            $conn = $this->connectODBC($idEmpresa);
+
+            // 1. Verificar si corresponde a OHEM.empID (Propietario)
+            $rsOhem = @odbc_exec($conn, "SELECT \"empID\", \"salesPrson\" FROM \"OHEM\" WHERE \"empID\" = {$rawSapEmp} LIMIT 1");
+            if ($rsOhem && ($rowOhem = odbc_fetch_array($rsOhem))) {
+                $info['ownerCode'] = (int) $rowOhem['empID'];
+                $salesPrson        = (int) ($rowOhem['salesPrson'] ?? -1);
+                odbc_free_result($rsOhem);
+                if ($salesPrson > 0) {
+                    $info['slpCode'] = $salesPrson;
+                }
+            }
+
+            // 2. Si aún no tenemos SlpCode, verificar si rawSapEmp ya es un SlpCode en OSLP
+            if ($info['slpCode'] === null) {
+                $rsOslp = @odbc_exec($conn, "SELECT \"SlpCode\" FROM \"OSLP\" WHERE \"SlpCode\" = {$rawSapEmp} AND \"SlpCode\" > 0 LIMIT 1");
+                if ($rsOslp && ($rowOslp = odbc_fetch_array($rsOslp))) {
+                    $info['slpCode'] = (int) $rowOslp['SlpCode'];
+                    odbc_free_result($rsOslp);
+                }
+            }
+
+            odbc_close($conn);
+        } catch (Throwable $ignore) {
+            $info['slpCode'] = $rawSapEmp;
+        }
+
+        return $info;
+    }
+
+    // =========================================================================
+    // 4. BUSCADORES AJAX SAP: CLIENTES (OCRD + OCPR) Y ARTÍCULOS (OITM + ITM1)
+    // =========================================================================
+
+    public function getClientsSAPAjax()
+    {
+        try {
+            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
+
+            $conn  = $this->connectODBC($idEmpresa);
+            $where = ' WHERE "CardType" = \'C\' AND "validFor" = \'Y\' AND "frozenFor" = \'N\' ';
+
+            if ($searchTerm !== '') {
+                $escaped = str_replace("'", "''", $searchTerm);
+                $where  .= " AND (UPPER(\"CardCode\") LIKE UPPER('%{$escaped}%') OR UPPER(\"CardName\") LIKE UPPER('%{$escaped}%') OR UPPER(\"LicTradNum\") LIKE UPPER('%{$escaped}%')) ";
+            }
+
+            $sql = 'SELECT "CardCode", "CardName", "LicTradNum" FROM "OCRD" ' . $where . ' ORDER BY "CardName" ASC LIMIT 30';
+            $rs  = odbc_exec($conn, $sql);
+
+            $results = [];
+            if ($rs) {
+                while ($row = odbc_fetch_array($rs)) {
+                    $code      = trim($this->toUtf8($row['CardCode']));
+                    $name      = trim($this->toUtf8($row['CardName']));
+                    $rfc       = trim($this->toUtf8($row['LicTradNum'] ?? ''));
+                    $results[] = [
+                        'id'       => $code,
+                        'text'     => "{$code} - {$name}" . ($rfc ? " ({$rfc})" : ''),
+                        'cardName' => $name,
+                        'rfc'      => $rfc,
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+            odbc_close($conn);
+
+            return $this->response->setJSON([
+                'token'   => csrf_hash(),
+                'results' => $results,
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON(['token' => csrf_hash(), 'results' => []]);
+        }
+    }
+
+    public function getClientDataSAPAjax()
+    {
+        try {
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $cardCode  = trim((string) ($this->request->getPost('cardCode') ?? ''));
+
+            if ($cardCode === '') {
+                return $this->response->setJSON(['token' => csrf_hash(), 'contacts' => []]);
+            }
+
+            $conn      = $this->connectODBC($idEmpresa);
+            $codeClean = str_replace("'", "''", $cardCode);
+
+            $sql = "
+                SELECT
+                    T0.\"CardName\",
+                    T0.\"LicTradNum\",
+                    T0.\"GroupNum\",
+                    T0.\"PeyMethod\",
+                    T0.\"ListNum\",
+                    T0.\"SlpCode\",
+                    T0.\"Currency\",
+                    T1.\"ListName\"
+                FROM \"OCRD\" T0
+                LEFT JOIN \"OPLN\" T1 ON T0.\"ListNum\" = T1.\"ListNum\"
+                WHERE T0.\"CardCode\" = '{$codeClean}'
+                LIMIT 1
+            ";
+
+            $data = [
+                'cardName'      => '',
+                'rfc'           => '',
+                'groupNum'      => '',
+                'paymentMethod' => '',
+                'listNum'       => '',
+                'listName'      => '',
+                'slpCode'       => '',
+                'moneda'        => 'MXP',
+                'regimenFiscal' => '',
+                'usoCFDI'       => '',
+                'contacts'      => [],
+            ];
+
+            $rs = @odbc_exec($conn, $sql);
+            if ($rs && ($row = odbc_fetch_array($rs))) {
+                $curr = trim($this->toUtf8($row['Currency'] ?? 'MXP'));
+                if ($curr === '##' || $curr === '') {
+                    $curr = 'MXP';
+                }
+                $data['cardName']      = trim($this->toUtf8($row['CardName'] ?? ''));
+                $data['rfc']           = trim($this->toUtf8($row['LicTradNum'] ?? ''));
+                $data['groupNum']      = (int) ($row['GroupNum'] ?? 0);
+                $data['paymentMethod'] = trim($this->toUtf8($row['PeyMethod'] ?? ''));
+                $data['listNum']       = (int) ($row['ListNum'] ?? 0);
+                $data['listName']      = trim($this->toUtf8($row['ListName'] ?? ''));
+                $data['slpCode']       = (int) ($row['SlpCode'] ?? 0);
+                $data['moneda']        = $curr;
+                odbc_free_result($rs);
+            }
+
+            // Consultar opcionalmente UDFs fiscales en OCRD sin romper si algún campo no existe en el esquema
+            $rsFiscal = @odbc_exec($conn, "SELECT \"U_RegimenFiscal\", \"U_UsoCFDI\" FROM \"OCRD\" WHERE \"CardCode\" = '{$codeClean}' LIMIT 1");
+            if ($rsFiscal && ($rf = odbc_fetch_array($rsFiscal))) {
+                $data['regimenFiscal'] = trim($this->toUtf8($rf['U_RegimenFiscal'] ?? ''));
+                $data['usoCFDI']       = trim($this->toUtf8($rf['U_UsoCFDI'] ?? ''));
+                odbc_free_result($rsFiscal);
+            }
+
+            // Contactos del socio de negocios (OCPR)
+            $rsCnt = @odbc_exec($conn, "SELECT \"CntctCode\", \"Name\", \"Position\" FROM \"OCPR\" WHERE \"CardCode\" = '{$codeClean}' AND \"Active\" = 'Y' ORDER BY \"Name\" ASC");
+            if ($rsCnt) {
+                while ($rc = odbc_fetch_array($rsCnt)) {
+                    $pos = trim($this->toUtf8($rc['Position'] ?? ''));
+                    $data['contacts'][] = [
+                        'id'   => (int) $rc['CntctCode'],
+                        'text' => trim($this->toUtf8($rc['Name'] ?? '')) . ($pos !== '' ? " ({$pos})" : ''),
+                    ];
+                }
+                odbc_free_result($rsCnt);
+            }
+
+            odbc_close($conn);
+
+            $data['token'] = csrf_hash();
+            return $this->response->setJSON($data);
+        } catch (Throwable $e) {
+            return $this->response->setJSON(['token' => csrf_hash(), 'error' => $e->getMessage()]);
+        }
+    }
+
+    public function getProductsSAPAjax()
+    {
+        $idUser      = (int) user()->id;
+        $idEmpresa   = (int) ($this->request->getPost('idEmpresa') ?? 0);
+        $idPriceList = (int) ($this->request->getPost('idPriceList') ?? 0);
+        $whsCode     = trim((string) ($this->request->getPost('whsCode') ?? ''));
+        $draw        = (int) ($this->request->getPost('draw') ?? 1);
+        $start       = (int) ($this->request->getPost('start') ?? 0);
+        $length      = (int) ($this->request->getPost('length') ?? 10);
+        $searchValue = trim((string) ($this->request->getPost('search')['value'] ?? ''));
+
+        $plBuilder = $this->userPricelistModel->builder();
+        $this->applyCompanyFilter($plBuilder, 'user_pricelist', $idEmpresa);
+        $hasAccessList = $plBuilder
+            ->groupStart()
+                ->where('iduser', $idUser)
+                ->orWhere('iduser', 0)
+            ->groupEnd()
+            ->where('idPriceList', $idPriceList)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRowArray();
+
+        if (!$hasAccessList || $idPriceList <= 0) {
+            return $this->response->setJSON([
+                'draw'            => $draw,
+                'recordsTotal'    => 0,
+                'recordsFiltered' => 0,
+                'data'            => [],
+                'token'           => csrf_hash(),
+            ]);
+        }
+
+        try {
+            $conn     = $this->connectODBC($idEmpresa);
+            $whsClean = str_replace("'", "''", $whsCode);
+
+            $joinWhs   = $whsClean !== ''
+                ? " LEFT JOIN \"OITW\" T2 ON T0.\"ItemCode\" = T2.\"ItemCode\" AND T2.\"WhsCode\" = '{$whsClean}' "
+                : '';
+            $selectWhs = $whsClean !== ''
+                ? ' COALESCE(T2."OnHand", 0) AS "Stock" '
+                : ' COALESCE(T0."OnHand", 0) AS "Stock" ';
+
+            $where = " WHERE T0.\"SellItem\" = 'Y' AND T0.\"validFor\" = 'Y' AND T0.\"frozenFor\" = 'N' AND T1.\"PriceList\" = {$idPriceList} AND T1.\"Price\" > 0 ";
+
+            if ($searchValue !== '') {
+                $escaped = str_replace("'", "''", $searchValue);
+                $where  .= " AND (UPPER(T0.\"ItemCode\") LIKE UPPER('%{$escaped}%') OR UPPER(T0.\"ItemName\") LIKE UPPER('%{$escaped}%')) ";
+            }
+
+            $sqlCount     = "SELECT COUNT(*) AS \"Total\" FROM \"OITM\" T0 INNER JOIN \"ITM1\" T1 ON T0.\"ItemCode\" = T1.\"ItemCode\" {$where}";
+            $rsCount      = odbc_exec($conn, $sqlCount);
+            $rowCount     = $rsCount ? odbc_fetch_array($rsCount) : ['Total' => 0];
+            $recordsTotal = (int) ($rowCount['Total'] ?? 0);
+            if ($rsCount) {
+                odbc_free_result($rsCount);
+            }
+
+            $sqlPaged = "
+                SELECT * FROM (
+                    SELECT
+                        T0.\"ItemCode\",
+                        T0.\"ItemName\",
+                        T0.\"SalUnitMsr\",
+                        T0.\"InvntryUom\",
+                        T0.\"QryGroup4\",
+                        COALESCE(T1.\"Price\", 0) AS \"Price\",
+                        {$selectWhs},
+                        ROW_NUMBER() OVER (ORDER BY T0.\"ItemCode\" ASC) AS rn
+                    FROM \"OITM\" T0
+                    INNER JOIN \"ITM1\" T1 ON T0.\"ItemCode\" = T1.\"ItemCode\"
+                    {$joinWhs}
+                    {$where}
+                ) AS q
+                WHERE rn > {$start} AND rn <= " . ($start + $length) . "
+                ORDER BY rn
+            ";
+
+            $rsData = odbc_exec($conn, $sqlPaged);
+            $data   = [];
+
+            if ($rsData) {
+                while ($row = odbc_fetch_array($rsData)) {
+                    $data[] = [
+                        'ItemCode' => trim($this->toUtf8($row['ItemCode'])),
+                        'ItemName' => trim($this->toUtf8($row['ItemName'])),
+                        'Unidad'   => trim($this->toUtf8($row['SalUnitMsr'] ?: ($row['InvntryUom'] ?? 'PZA'))) ?: 'PZA',
+                        'Price'    => round((float) ($row['Price'] ?? 0), 4),
+                        'Stock'    => round((float) ($row['Stock'] ?? 0), 2),
+                        'UsaVale'  => trim((string) ($row['QryGroup4'] ?? 'N')) === 'Y',
+                    ];
+                }
+                odbc_free_result($rsData);
+            }
+            odbc_close($conn);
+
+            return $this->response->setJSON([
+                'draw'            => $draw,
+                'recordsTotal'    => $recordsTotal,
+                'recordsFiltered' => $recordsTotal,
+                'data'            => $data,
+                'token'           => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'draw'            => $draw,
+                'recordsTotal'    => 0,
+                'recordsFiltered' => 0,
+                'data'            => [],
+                'error'           => $e->getMessage(),
+                'token'           => csrf_hash(),
+            ]);
+        }
+    }
+
+    // =========================================================================
+    // 5. COPIAR DE: OFERTAS DE VENTA ABIERTAS EN SAP (OQUT / OBJTYPE 23)
+    // =========================================================================
+
+    /**
+     * Lista Ofertas de Venta (OQUT) abiertas del cliente (y sucursal si aplica)
+     * que aún tengan partidas abiertas y no hayan sido ganadas/cerradas en SAP.
+     */
+    public function getOpenQuotesSAPAjax()
+    {
+        try {
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $cardCode  = trim((string) ($this->request->getPost('cardCode') ?? ''));
+            $bplIdSAP  = (int) ($this->request->getPost('bplIdSAP') ?? 0);
+
+            if ($cardCode === '') {
+                throw new Exception('Seleccione primero un Cliente SAP para buscar Ofertas abiertas.');
+            }
+
+            $conn      = $this->connectODBC($idEmpresa);
+            $codeClean = str_replace("'", "''", $cardCode);
+            $whereBpl  = $bplIdSAP > 0 ? " AND Q.\"BPLId\" = {$bplIdSAP} " : '';
+
+            $sql = "
+                SELECT
+                    Q.\"DocEntry\",
+                    Q.\"DocNum\",
+                    TO_VARCHAR(Q.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                    TO_VARCHAR(Q.\"DocDueDate\", 'YYYY-MM-DD') AS \"DocDueDate\",
+                    Q.\"CardCode\",
+                    Q.\"CardName\",
+                    Q.\"NumAtCard\",
+                    Q.\"DocTotal\",
+                    Q.\"Comments\",
+                    COUNT(L.\"LineNum\") AS \"OpenLines\",
+                    (
+                        SELECT COUNT(DISTINCT R1.\"DocEntry\")
+                        FROM \"RDR1\" R1
+                        INNER JOIN \"ORDR\" O ON O.\"DocEntry\" = R1.\"DocEntry\" AND O.\"CANCELED\" = 'N'
+                        WHERE R1.\"BaseType\" = 23 AND R1.\"BaseEntry\" = Q.\"DocEntry\"
+                    ) AS \"LinkedOrders\"
+                FROM \"OQUT\" Q
+                INNER JOIN \"QUT1\" L
+                    ON L.\"DocEntry\" = Q.\"DocEntry\"
+                   AND L.\"LineStatus\" = 'O'
+                   AND L.\"OpenQty\" > 0
+                WHERE Q.\"CardCode\" = '{$codeClean}'
+                  AND Q.\"DocStatus\" = 'O'
+                  AND Q.\"CANCELED\" = 'N'
+                  {$whereBpl}
+                GROUP BY
+                    Q.\"DocEntry\", Q.\"DocNum\", Q.\"DocDate\", Q.\"DocDueDate\",
+                    Q.\"CardCode\", Q.\"CardName\", Q.\"NumAtCard\", Q.\"DocTotal\", Q.\"Comments\"
+                ORDER BY Q.\"DocEntry\" DESC
+                LIMIT 50
+            ";
+
+            $rs   = odbc_exec($conn, $sql);
+            $rows = [];
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $rows[] = [
+                        'DocEntry'     => (int) $r['DocEntry'],
+                        'DocNum'       => (int) $r['DocNum'],
+                        'DocDate'      => trim((string) ($r['DocDate'] ?? '')),
+                        'DocDueDate'   => trim((string) ($r['DocDueDate'] ?? '')),
+                        'CardCode'     => trim($this->toUtf8($r['CardCode'] ?? '')),
+                        'CardName'     => trim($this->toUtf8($r['CardName'] ?? '')),
+                        'NumAtCard'    => trim($this->toUtf8($r['NumAtCard'] ?? '')),
+                        'DocTotal'     => round((float) ($r['DocTotal'] ?? 0), 2),
+                        'Comments'     => trim($this->toUtf8($r['Comments'] ?? '')),
+                        'OpenLines'    => (int) ($r['OpenLines'] ?? 0),
+                        'LinkedOrders' => (int) ($r['LinkedOrders'] ?? 0),
+                    ];
+                }
+                odbc_free_result($rs);
+            }
+            odbc_close($conn);
+
+            return $this->response->setJSON([
+                'error' => false,
+                'data'  => $rows,
+                'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'data'    => [],
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Devuelve cabecera y partidas ABIERTAS (OpenQty > 0) de una Oferta de Venta (OQUT)
+     * para precargar el formulario de Orden de Venta (Copiar de).
+     */
+    public function getQuoteLinesSAPAjax()
+    {
+        try {
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $docEntry  = (int) ($this->request->getPost('docEntry') ?? 0);
+
+            if ($docEntry <= 0) {
+                throw new Exception('DocEntry de oferta inválido.');
+            }
+
+            $conn = $this->connectODBC($idEmpresa);
+
+            // 1. Verificar que la oferta siga abierta y no haya sido ligada ya a otro pedido/factura
+            $sqlHead = "
+                SELECT
+                    Q.\"DocEntry\",
+                    Q.\"DocNum\",
+                    Q.\"DocStatus\",
+                    Q.\"CANCELED\",
+                    Q.\"CardCode\",
+                    Q.\"CardName\",
+                    Q.\"NumAtCard\",
+                    Q.\"GroupNum\",
+                    Q.\"PeyMethod\",
+                    Q.\"SlpCode\",
+                    Q.\"OwnerCode\",
+                    Q.\"Project\",
+                    Q.\"BPLId\",
+                    Q.\"DiscPrcnt\",
+                    Q.\"Comments\",
+                    Q.\"U_WhsCode\",
+                    Q.\"U_TipoVenta\",
+                    Q.\"U_UsoCFDI\",
+                    Q.\"U_RegimenFiscal\",
+                    Q.\"U_MetodoPago\",
+                    Q.\"U_Timbrar\"
+                FROM \"OQUT\" Q
+                WHERE Q.\"DocEntry\" = {$docEntry}
+                LIMIT 1
+            ";
+
+            $rsHead = odbc_exec($conn, $sqlHead);
+            $head   = $rsHead ? odbc_fetch_array($rsHead) : null;
+            if ($rsHead) {
+                odbc_free_result($rsHead);
+            }
+
+            if (!$head) {
+                odbc_close($conn);
+                throw new Exception("No se encontró la Oferta de Venta (DocEntry {$docEntry}) en SAP.");
+            }
+
+            if (($head['CANCELED'] ?? 'N') === 'Y' || ($head['DocStatus'] ?? 'C') !== 'O') {
+                odbc_close($conn);
+                throw new Exception("La Oferta #{$head['DocNum']} ya está cerrada o cancelada en SAP.");
+            }
+
+            // Validar que no haya sido tomada ya por otro pedido/entrega/factura activo
+            $linked = $this->findActiveTargetDocsForBase($conn, 23, $docEntry);
+            if (!empty($linked)) {
+                odbc_close($conn);
+                throw new Exception(
+                    "La Oferta #{$head['DocNum']} ya fue ligada en SAP a: " . implode(', ', $linked) . '.'
+                );
+            }
+
+            // 2. Traer partidas abiertas con sus dimensiones y existencias
+            $sqlLines = "
+                SELECT
+                    L.\"LineNum\",
+                    L.\"ItemCode\",
+                    L.\"Dscription\",
+                    L.\"WhsCode\",
+                    L.\"unitMsr\",
+                    L.\"Quantity\",
+                    L.\"OpenQty\",
+                    L.\"Price\",
+                    L.\"DiscPrcnt\",
+                    L.\"TaxCode\",
+                    L.\"VatPrcnt\",
+                    L.\"Project\",
+                    L.\"OcrCode\",
+                    L.\"OcrCode2\",
+                    L.\"OcrCode3\",
+                    COALESCE(W.\"OnHand\", 0) AS \"Stock\"
+                FROM \"QUT1\" L
+                LEFT JOIN \"OITW\" W ON W.\"ItemCode\" = L.\"ItemCode\" AND W.\"WhsCode\" = L.\"WhsCode\"
+                WHERE L.\"DocEntry\" = {$docEntry}
+                  AND L.\"LineStatus\" = 'O'
+                  AND L.\"OpenQty\" > 0
+                ORDER BY L.\"VisOrder\" ASC, L.\"LineNum\" ASC
+            ";
+
+            $rsLines = odbc_exec($conn, $sqlLines);
+            $lines   = [];
+            if ($rsLines) {
+                while ($l = odbc_fetch_array($rsLines)) {
+                    $qty   = (float) ($l['OpenQty'] ?? $l['Quantity'] ?? 0);
+                    $price = (float) ($l['Price'] ?? 0);
+                    $disc  = (float) ($l['DiscPrcnt'] ?? 0);
+                    $total = $qty * $price * (1 - ($disc / 100));
+
+                    $lines[] = [
+                        'baseType'    => 23,
+                        'baseEntry'   => (int) $head['DocEntry'],
+                        'baseLine'    => (int) $l['LineNum'],
+                        'clave'       => trim($this->toUtf8($l['ItemCode'] ?? '')),
+                        'descripcion' => trim($this->toUtf8($l['Dscription'] ?? '')),
+                        'whsCode'     => trim($this->toUtf8($l['WhsCode'] ?? '')),
+                        'unidad'      => trim($this->toUtf8($l['unitMsr'] ?? 'PZA')) ?: 'PZA',
+                        'cantidad'    => round($qty, 4),
+                        'openQty'     => round($qty, 4),
+                        'precio'      => round($price, 4),
+                        'descuento'   => round($disc, 4),
+                        'taxCode'     => trim($this->toUtf8($l['TaxCode'] ?? 'IVA16')),
+                        'vatPrcnt'    => (float) ($l['VatPrcnt'] ?? 16),
+                        'total'       => round($total, 2),
+                        'stock'       => round((float) ($l['Stock'] ?? 0), 2),
+                        'proyecto'    => trim($this->toUtf8($l['Project'] ?? '')),
+                        'ocrCode'     => trim($this->toUtf8($l['OcrCode'] ?? '')),
+                        'ocrCode2'    => trim($this->toUtf8($l['OcrCode2'] ?? '')),
+                        'ocrCode3'    => trim($this->toUtf8($l['OcrCode3'] ?? '')),
+                    ];
+                }
+                odbc_free_result($rsLines);
+            }
+
+            odbc_close($conn);
+
+            if (empty($lines)) {
+                throw new Exception("La Oferta #{$head['DocNum']} ya no tiene partidas con cantidad pendiente.");
+            }
+
+            return $this->response->setJSON([
+                'error'  => false,
+                'header' => [
+                    'baseType'      => 23,
+                    'baseEntry'     => (int) $head['DocEntry'],
+                    'baseDocNum'    => (int) $head['DocNum'],
+                    'cardCode'      => trim($this->toUtf8($head['CardCode'] ?? '')),
+                    'cardName'      => trim($this->toUtf8($head['CardName'] ?? '')),
+                    'numAtCard'     => trim($this->toUtf8($head['NumAtCard'] ?? '')),
+                    'groupNum'      => (int) ($head['GroupNum'] ?? 0),
+                    'paymentMethod' => trim($this->toUtf8($head['PeyMethod'] ?? '')),
+                    'slpCode'       => (int) ($head['SlpCode'] ?? 0),
+                    'ownerCode'     => (int) ($head['OwnerCode'] ?? 0),
+                    'proyecto'      => trim($this->toUtf8($head['Project'] ?? '')),
+                    'bplIdSAP'      => (int) ($head['BPLId'] ?? 0),
+                    'discPrcnt'     => (float) ($head['DiscPrcnt'] ?? 0),
+                    'comments'      => trim($this->toUtf8($head['Comments'] ?? '')),
+                    'whsCode'       => trim($this->toUtf8($head['U_WhsCode'] ?? '')),
+                    'tipoVenta'     => trim($this->toUtf8($head['U_TipoVenta'] ?? 'C')) ?: 'C',
+                    'usoCFDI'       => trim($this->toUtf8($head['U_UsoCFDI'] ?? '')),
+                    'regimenFiscal' => trim($this->toUtf8($head['U_RegimenFiscal'] ?? '')),
+                    'metodoPago'    => trim($this->toUtf8($head['U_MetodoPago'] ?? '')),
+                    'timbrar'       => trim($this->toUtf8($head['U_Timbrar'] ?? 'Y')) ?: 'Y',
+                ],
+                'lines' => $lines,
+                'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Busca documentos destino activos (ORDR, ODLN, OINV) que ya hayan tomado
+     * como base un documento (por ejemplo, Oferta OQUT BaseType=23).
+     * Evita que dos usuarios copien/ganen la misma oferta.
+     */
+    private function findActiveTargetDocsForBase($conn, int $baseType, int $baseEntry, ?array $baseLines = null): array
+    {
+        $targets    = [];
+        $lineFilter = '';
+        if (!empty($baseLines)) {
+            $cleanLines = implode(',', array_map('intval', array_unique($baseLines)));
+            $lineFilter = " AND L.\"BaseLine\" IN ({$cleanLines}) ";
+        }
+
+        $tables = [
+            ['head' => 'ORDR', 'line' => 'RDR1', 'label' => 'Orden de Venta'],
+            ['head' => 'ODLN', 'line' => 'DLN1', 'label' => 'Entrega'],
+            ['head' => 'OINV', 'line' => 'INV1', 'label' => 'Factura'],
+        ];
+
+        foreach ($tables as $t) {
+            $sql = "
+                SELECT DISTINCT H.\"DocNum\", H.\"DocEntry\"
+                FROM \"{$t['line']}\" L
+                INNER JOIN \"{$t['head']}\" H ON H.\"DocEntry\" = L.\"DocEntry\"
+                WHERE L.\"BaseType\" = {$baseType}
+                  AND L.\"BaseEntry\" = {$baseEntry}
+                  AND H.\"CANCELED\" = 'N'
+                  {$lineFilter}
+            ";
+            $rs = @odbc_exec($conn, $sql);
+            if ($rs) {
+                while ($r = odbc_fetch_array($rs)) {
+                    $targets[] = "{$t['label']} #{$r['DocNum']} (DocEntry {$r['DocEntry']})";
+                }
+                odbc_free_result($rs);
+            }
+        }
+
+        return $targets;
+    }
+
+    // =========================================================================
+    // 6. GUARDAR BORRADOR EN MARIADB + LOG DE MODIFICACIONES (DIFF)
+    // =========================================================================
+
+    public function save()
+    {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setJSON(['error' => true, 'message' => 'Sesión expirada.', 'token' => csrf_hash()]);
+        }
+
+        $idUser   = (int) user()->id;
+        $userName = (string) user()->username;
+        $fullName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+        $datos    = $this->request->getPost();
+
+        try {
+            $idOrder     = (int) ($datos['idOrder'] ?? 0);
+            $idEmpresa   = (int) ($datos['idEmpresa'] ?? 0);
+            $idSucursal  = (int) ($datos['idSucursal'] ?? 0);
+            $idPriceList = (int) ($datos['idPriceList'] ?? 0);
+            $whsCode     = trim((string) ($datos['whsCode'] ?? ''));
+            $cardCode    = trim((string) ($datos['cardCode'] ?? ''));
+            $uuid        = trim((string) ($datos['UUID'] ?? generaUUID()));
+            $productos   = json_decode((string) ($datos['listaProductos'] ?? '[]'), true);
+
+            if ($idEmpresa <= 0 || $idSucursal <= 0) {
+                throw new Exception('Seleccione una Empresa y Sucursal válidas.');
+            }
+            if ($cardCode === '' || $cardCode === '0') {
+                throw new Exception('Seleccione un Cliente de SAP.');
+            }
+            if (empty($productos) || !is_array($productos)) {
+                throw new Exception('La orden de venta no se puede guardar sin partidas.');
+            }
+
+            $existing = $idOrder > 0
+                ? $this->salesOrdersModel->find($idOrder)
+                : $this->salesOrdersModel->where('UUID', $uuid)->first();
+
+            if ($existing && (int) ($existing['sapSynced'] ?? 0) === 1) {
+                throw new Exception("Esta orden ya fue sincronizada con SAP (DocNum: {$existing['sapDocNum']}) y no puede editarse.");
+            }
+
+            $db       = \Config\Database::connect();
+            $bplIdSAP = (int) ($datos['bplIdSAP'] ?? 0);
+            if ($bplIdSAP <= 0 && $db->tableExists('link_sap_branchoffice')) {
+                $enlBuilder = $this->linkSapBranchOffice->builder();
+                $this->applyCompanyFilter($enlBuilder, 'link_sap_branchoffice', $idEmpresa);
+                $enlace = $enlBuilder
+                    ->where('idBranchOffice', $idSucursal)
+                    ->where('deleted_at', null)
+                    ->get()
+                    ->getRowArray();
+                if ($enlace && !empty($enlace['idBranchOfficeSAP'])) {
+                    $bplIdSAP = (int) $enlace['idBranchOfficeSAP'];
+                }
+            }
+            if ($bplIdSAP <= 0) {
+                $bplIdSAP = $idSucursal;
+            }
+
+            $namePriceList = trim((string) ($datos['namePriceList'] ?? ''));
+            if ($namePriceList === '' && $idPriceList > 0 && $db->tableExists('user_pricelist')) {
+                $plBuilder = $this->userPricelistModel->builder();
+                $this->applyCompanyFilter($plBuilder, 'user_pricelist', $idEmpresa);
+                $plRow = $plBuilder->where('idPriceList', $idPriceList)->where('deleted_at', null)->get()->getRowArray();
+                if ($plRow && !empty($plRow['namePriceList'])) {
+                    $namePriceList = (string) $plRow['namePriceList'];
+                }
+            }
+
+            $codigo   = $existing ? (int) $existing['codigo'] : $this->salesOrdersModel->getNextFolio($idEmpresa, $idSucursal);
+            $fechaDoc = !empty($datos['fecha']) ? date('Y-m-d', strtotime((string) $datos['fecha'])) : date('Y-m-d');
+            $fechaEnt = !empty($datos['fechaEntrega']) ? date('Y-m-d', strtotime((string) $datos['fechaEntrega'])) : $fechaDoc;
+            $fechaTax = !empty($datos['fechaDocumento']) ? date('Y-m-d', strtotime((string) $datos['fechaDocumento'])) : $fechaDoc;
+
+            $saveData = [
+                'idEmpresa'      => $idEmpresa,
+                'idSucursal'     => $idSucursal,
+                'bplIdSAP'       => $bplIdSAP,
+                'seriesSAP'      => !empty($datos['seriesSAP']) ? (int) $datos['seriesSAP'] : null,
+                'seriesName'     => trim((string) ($datos['seriesName'] ?? '')),
+                'codigo'         => $codigo,
+                'tipoVenta'      => in_array($datos['tipoVenta'] ?? 'C', ['C', 'I', 'E'], true) ? $datos['tipoVenta'] : 'C',
+                'whsCode'        => $whsCode,
+                'idPriceList'    => $idPriceList,
+                'namePriceList'  => $namePriceList,
+                'idVendedor'     => $existing['idVendedor'] ?? $idUser,
+                'nombreVendedor' => $existing['nombreVendedor'] ?? $fullName,
+                'slpCodeSAP'     => !empty($datos['slpCodeSAP']) ? (int) $datos['slpCodeSAP'] : null,
+                'ownerCodeSAP'   => !empty($datos['ownerCodeSAP']) ? (int) $datos['ownerCodeSAP'] : null,
+                'cardCode'       => $cardCode,
+                'cardName'       => trim((string) ($datos['cardName'] ?? '')),
+                'rfc'            => trim((string) ($datos['rfc'] ?? '')),
+                'cntctCode'      => !empty($datos['cntctCode']) ? (int) $datos['cntctCode'] : null,
+                'numAtCard'      => trim((string) ($datos['numAtCard'] ?? '')),
+                'moneda'         => trim((string) ($datos['moneda'] ?? 'MXP')) ?: 'MXP',
+                'tipoCambio'     => (float) ($datos['tipoCambio'] ?? 1) ?: 1.0,
+                'fecha'          => $fechaDoc,
+                'fechaEntrega'   => $fechaEnt,
+                'fechaDocumento' => $fechaTax,
+                'groupNum'       => isset($datos['groupNum']) && $datos['groupNum'] !== '' ? (int) $datos['groupNum'] : null,
+                'groupNumName'   => trim((string) ($datos['groupNumName'] ?? '')),
+                'paymentMethod'  => trim((string) ($datos['paymentMethod'] ?? '03')),
+                'proyecto'       => trim((string) ($datos['proyecto'] ?? '')),
+                'regimenFiscal'  => trim((string) ($datos['regimenFiscal'] ?? '601')),
+                'timbrar'        => (($datos['timbrar'] ?? 'Y') === 'N') ? 'N' : 'Y',
+                'usoCFDI'        => trim((string) ($datos['usoCFDI'] ?? 'G01')),
+                'metodoPago'     => trim((string) ($datos['metodoPago'] ?? 'PUE')),
+                'cfdiVersion'    => trim((string) ($datos['cfdiVersion'] ?? '4.0')) ?: '4.0',
+                'cfdiTipoRel'    => trim((string) ($datos['cfdiTipoRel'] ?? '')),
+                'cfdiRelUUID'    => trim((string) ($datos['cfdiRelUUID'] ?? '')),
+                'reembolso'      => (($datos['reembolso'] ?? 'N') === 'Y') ? 'Y' : 'N',
+                'baseType'       => !empty($datos['baseType']) ? (int) $datos['baseType'] : null,
+                'baseEntry'      => !empty($datos['baseEntry']) ? (int) $datos['baseEntry'] : null,
+                'baseDocNum'     => trim((string) ($datos['baseDocNum'] ?? '')),
+                'porcIva'        => (float) ($datos['porcIva'] ?? 16),
+                'descuentoPrcnt' => (float) ($datos['descuentoPrcnt'] ?? 0),
+                'descuentoSum'   => (float) ($datos['descuentoSum'] ?? 0),
+                'neto'           => (float) ($datos['neto'] ?? 0),
+                'impuesto'       => (float) ($datos['impuesto'] ?? 0),
+                'total'          => (float) ($datos['total'] ?? 0),
+                'observaciones'  => trim((string) ($datos['observaciones'] ?? '')),
+                'productos'      => json_encode($productos, JSON_UNESCAPED_UNICODE),
+                'UUID'           => $uuid,
+                'updated_by'     => $idUser,
+            ];
+
+            if (!$existing) {
+                $saveData['status']     = 'BOR';
+                $saveData['created_by'] = $idUser;
+                $this->salesOrdersModel->insert($saveData);
+                $idOrder = (int) $this->salesOrdersModel->getInsertID();
+
+                $msgLog = "Se creó Orden de Venta borrador #{$codigo} (Cliente: {$cardCode}"
+                    . (!empty($saveData['baseDocNum']) ? ", Copiada de Oferta #{$saveData['baseDocNum']}" : '') . ')';
+
+                $this->orderLogModel->record([
+                    'idOrder'     => $idOrder,
+                    'uuidOrder'   => $uuid,
+                    'action'      => 'CREATE',
+                    'description' => $msgLog,
+                    'changes'     => [
+                        'cliente'  => $cardCode . ' - ' . $saveData['cardName'],
+                        'total'    => $saveData['total'],
+                        'partidas' => count($productos),
+                        'baseDoc'  => $saveData['baseDocNum'] ?: null,
+                        'timbrar'  => $saveData['timbrar'],
+                        'usoCFDI'  => $saveData['usoCFDI'],
+                    ],
+                ]);
+            } else {
+                $idOrder = (int) $existing['id'];
+                $diff    = $this->computeOrderDiff($existing, $saveData);
+
+                $this->salesOrdersModel->update($idOrder, $saveData);
+                $msgLog = "Se modificó Orden de Venta #{$codigo} (" . count($diff) . ' cambios registrados)';
+
+                $this->orderLogModel->record([
+                    'idOrder'     => $idOrder,
+                    'uuidOrder'   => $uuid,
+                    'action'      => 'UPDATE',
+                    'description' => $msgLog,
+                    'changes'     => $diff,
+                ]);
+            }
+
+            $this->log->save([
+                'description' => $msgLog,
+                'user'        => $userName,
+            ]);
+
+            return $this->response->setJSON([
+                'error'   => false,
+                'message' => "Orden de Venta #{$codigo} guardada correctamente.",
+                'idOrder' => $idOrder,
+                'uuid'    => $uuid,
+                'token'   => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    private function computeOrderDiff(array $old, array $new): array
+    {
+        $tracked = [
+            'idSucursal'     => 'Sucursal',
+            'seriesSAP'      => 'Serie SAP',
+            'tipoVenta'      => 'Tipo Venta',
+            'whsCode'        => 'Almacén Cabecera',
+            'idPriceList'    => 'Lista Precios',
+            'slpCodeSAP'     => 'Empleado Ventas',
+            'ownerCodeSAP'   => 'Propietario',
+            'cardCode'       => 'Cliente',
+            'numAtCard'      => 'No. Referencia',
+            'fecha'          => 'Fecha Contab.',
+            'fechaEntrega'   => 'Fecha Entrega',
+            'groupNum'       => 'Condición Pago',
+            'paymentMethod'  => 'Forma Pago',
+            'proyecto'       => 'Proyecto',
+            'regimenFiscal'  => 'Régimen Fiscal',
+            'timbrar'        => 'Timbrar',
+            'usoCFDI'        => 'Uso CFDI',
+            'metodoPago'     => 'Método Pago',
+            'cfdiTipoRel'    => 'CFDI Tipo Relación',
+            'cfdiRelUUID'    => 'CFDI UUID Relacionado',
+            'descuentoPrcnt' => '% Descuento',
+            'neto'           => 'Subtotal',
+            'impuesto'       => 'IVA',
+            'total'          => 'Total',
+            'observaciones'  => 'Comentarios',
+            'baseDocNum'     => 'Oferta Base',
+        ];
+
+        $changes = [];
+        foreach ($tracked as $field => $label) {
+            $vOld = (string) ($old[$field] ?? '');
+            $vNew = (string) ($new[$field] ?? '');
+            if ($vOld !== $vNew) {
+                $changes[$label] = ['antes' => $vOld, 'despues' => $vNew];
+            }
+        }
+
+        if (($old['productos'] ?? '') !== ($new['productos'] ?? '')) {
+            $oldItems = json_decode((string) ($old['productos'] ?? '[]'), true) ?: [];
+            $newItems = json_decode((string) ($new['productos'] ?? '[]'), true) ?: [];
+            $changes['Partidas'] = [
+                'antes'   => count($oldItems) . ' renglones',
+                'despues' => count($newItems) . ' renglones',
+            ];
+        }
+
+        return $changes;
+    }
+
+    public function showOrderDetails()
+    {
+        $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+        $order   = $this->salesOrdersModel->find($idOrder);
+
+        $items = ($order && !empty($order['productos'])) ? json_decode($order['productos'], true) : [];
+        $out   = [];
+
+        foreach ($items as $idx => $it) {
+            $out[] = [
+                'renglon'     => $idx + 1,
+                'clave'       => $it['clave'] ?? '',
+                'descripcion' => $it['descripcion'] ?? '',
+                'almacen'     => $it['whsCode'] ?? ($order['whsCode'] ?? ''),
+                'unidad'      => $it['unidad'] ?? 'PZA',
+                'cantidad'    => number_format((float) ($it['cantidad'] ?? 0), 2),
+                'precio'      => '$' . number_format((float) ($it['precio'] ?? 0), 2),
+                'descuento'   => number_format((float) ($it['descuento'] ?? 0), 2) . '%',
+                'impuesto'    => $it['taxCode'] ?? 'IVA16',
+                'total'       => '$' . number_format((float) ($it['total'] ?? 0), 2),
+                'dimensiones' => implode(' / ', array_filter([
+                    $it['proyecto'] ?? '',
+                    $it['ocrCode'] ?? '',
+                    $it['ocrCode2'] ?? '',
+                    $it['ocrCode3'] ?? '',
+                ])) ?: '-',
+            ];
+        }
+
+        return $this->response->setJSON([
+            'data'  => $out,
+            'token' => csrf_hash(),
+        ]);
+    }
+
+    public function delete($id)
+    {
+        $order = $this->salesOrdersModel->find($id);
+        if (!$order) {
+            return $this->failNotFound('Orden de Venta no encontrada.');
+        }
+
+        if ((int) ($order['sapSynced'] ?? 0) === 1) {
+            return $this->failValidationErrors('La Orden de Venta ya fue sincronizada con SAP y no puede eliminarse.');
+        }
+
+        $this->orderLogModel->record([
+            'idOrder'     => (int) $order['id'],
+            'uuidOrder'   => $order['UUID'] ?? null,
+            'action'      => 'DELETE',
+            'description' => "Se eliminó borrador Orden de Venta #{$order['codigo']}",
+            'payload'     => $order,
+        ]);
+
+        $this->salesOrdersModel->delete($id);
+
+        $this->log->save([
+            'description' => "Se eliminó Orden de Venta borrador #{$order['codigo']}",
+            'user'        => user()->username,
+        ]);
+
+        return $this->respondDeleted($order, 'Orden de Venta eliminada correctamente.');
+    }
+
+    // =========================================================================
+    // 7. ENVIAR ORDEN DE VENTA A SAP SERVICE LAYER (POST /Orders)
+    //    CON VALIDACIÓN ANTI-ROBO DE OFERTA BASE (OQUT)
+    // =========================================================================
+
+    public function sendToSAP()
+    {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $order   = $this->salesOrdersModel->find($idOrder);
+
+            if (!$order) {
+                throw new Exception('No se encontró la Orden de Venta.');
+            }
+            if ((int) ($order['sapSynced'] ?? 0) === 1) {
+                throw new Exception("Esta Orden de Venta ya fue enviada a SAP (DocNum: {$order['sapDocNum']}).");
+            }
+
+            $productos = json_decode((string) $order['productos'], true);
+            if (empty($productos) || !is_array($productos)) {
+                throw new Exception('La Orden de Venta no tiene partidas para enviar a SAP.');
+            }
+
+            $idEmpresa  = (int) ($order['idEmpresa'] ?? 1);
+            $idSucursal = (int) ($order['idSucursal'] ?? 1);
+            $idVendedor = (int) ($order['idVendedor'] ?? user()->id);
+            $bplIdSAP   = (int) ($order['bplIdSAP'] ?: $idSucursal);
+            $whsCode    = trim((string) ($order['whsCode'] ?? ''));
+            $seriesSAP  = (int) ($order['seriesSAP'] ?? 0);
+            $porcIva    = (float) ($order['porcIva'] ?? 16);
+            $defaultTax = $porcIva == 8 ? 'IVA8' : ($porcIva == 0 ? 'IVA0' : 'IVA16');
+
+            $empInfo   = $this->resolveLinkedEmployeeInfo($idEmpresa, $idVendedor);
+            $slpCode   = !empty($order['slpCodeSAP']) ? (int) $order['slpCodeSAP'] : ($empInfo['slpCode'] ?? null);
+            $ownerCode = !empty($order['ownerCodeSAP']) ? (int) $order['ownerCodeSAP'] : ($empInfo['ownerCode'] ?? null);
+
+            if ($slpCode === null || $slpCode <= 0) {
+                throw new Exception('No hay Empleado de Ventas (SlpCode) seleccionado o enlazado para el usuario.');
+            }
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                if ($seriesSAP <= 0) {
+                    $rsSer = @odbc_exec($conn, "SELECT \"Series\" FROM \"NNM1\" WHERE \"ObjectCode\" = '17' AND \"BPLId\" = {$bplIdSAP} AND \"Locked\" = 'N' ORDER BY \"Series\" ASC LIMIT 1");
+                    if ($rsSer && ($rSer = odbc_fetch_array($rsSer))) {
+                        $seriesSAP = (int) $rSer['Series'];
+                        odbc_free_result($rsSer);
+                    }
+                }
+
+                if ($whsCode === '' && $bplIdSAP > 0) {
+                    $rsWhs = @odbc_exec($conn, "SELECT \"WhsCode\" FROM \"OWHS\" WHERE \"Locked\" = 'N' AND \"BPLid\" = {$bplIdSAP} ORDER BY \"WhsCode\" ASC LIMIT 1");
+                    if ($rsWhs && ($rowWhs = odbc_fetch_array($rsWhs))) {
+                        $whsCode = trim($this->toUtf8($rowWhs['WhsCode'] ?? ''));
+                        odbc_free_result($rsWhs);
+                    }
+                }
+
+                $rsTax = @odbc_exec($conn, "SELECT \"Code\" FROM \"OSTC\" WHERE \"Code\" = '{$defaultTax}' LIMIT 1");
+                if (!$rsTax || !odbc_fetch_array($rsTax)) {
+                    $rsTaxRate = @odbc_exec($conn, "SELECT \"Code\" FROM \"OSTC\" WHERE \"Rate\" = {$porcIva} AND \"ValidForAR\" = 'Y' ORDER BY \"Code\" ASC LIMIT 1");
+                    if ($rsTaxRate && ($rowTax = odbc_fetch_array($rsTaxRate))) {
+                        $defaultTax = trim($this->toUtf8($rowTax['Code']));
+                        odbc_free_result($rsTaxRate);
+                    }
+                } else {
+                    odbc_free_result($rsTax);
+                }
+
+                // Validación anti-robo si viene copiada de Oferta (OQUT / BaseType 23)
+                $quotesToValidate = [];
+                if ((int) ($order['baseType'] ?? 0) === 23 && (int) ($order['baseEntry'] ?? 0) > 0) {
+                    $quotesToValidate[(int) $order['baseEntry']] = [];
+                }
+                foreach ($productos as $prod) {
+                    if ((int) ($prod['baseType'] ?? 0) === 23 && (int) ($prod['baseEntry'] ?? 0) > 0) {
+                        $bEntry = (int) $prod['baseEntry'];
+                        $bLine  = isset($prod['baseLine']) && $prod['baseLine'] !== '' ? (int) $prod['baseLine'] : null;
+                        if (!isset($quotesToValidate[$bEntry])) {
+                            $quotesToValidate[$bEntry] = [];
+                        }
+                        if ($bLine !== null) {
+                            $quotesToValidate[$bEntry][$bLine] = (float) ($prod['cantidad'] ?? 0);
+                        }
+                    }
+                }
+
+                foreach ($quotesToValidate as $qEntry => $requestedLines) {
+                    $rsQ  = @odbc_exec($conn, "SELECT \"DocNum\", \"DocStatus\", \"CANCELED\" FROM \"OQUT\" WHERE \"DocEntry\" = {$qEntry} LIMIT 1");
+                    $qRow = $rsQ ? odbc_fetch_array($rsQ) : null;
+                    if ($rsQ) {
+                        odbc_free_result($rsQ);
+                    }
+
+                    if (!$qRow) {
+                        throw new Exception("La Oferta base (DocEntry {$qEntry}) ya no existe en SAP.");
+                    }
+                    if (($qRow['CANCELED'] ?? 'N') === 'Y') {
+                        throw new Exception("No se puede enviar: la Oferta base #{$qRow['DocNum']} fue CANCELADA en SAP.");
+                    }
+                    if (($qRow['DocStatus'] ?? 'C') !== 'O') {
+                        throw new Exception("No se puede enviar: la Oferta base #{$qRow['DocNum']} ya está CERRADA en SAP.");
+                    }
+
+                    $lineNums      = !empty($requestedLines) ? array_keys($requestedLines) : null;
+                    $activeTargets = $this->findActiveTargetDocsForBase($conn, 23, $qEntry, $lineNums);
+                    if (!empty($activeTargets)) {
+                        throw new Exception(
+                            "¡Operación bloqueada! La Oferta base #{$qRow['DocNum']} ya fue ligada en SAP a: "
+                            . implode(', ', $activeTargets) . '.'
+                        );
+                    }
+
+                    if (!empty($requestedLines)) {
+                        $inLines = implode(',', array_map('intval', array_keys($requestedLines)));
+                        $rsQL    = @odbc_exec($conn, "SELECT \"LineNum\", \"ItemCode\", \"LineStatus\", \"OpenQty\" FROM \"QUT1\" WHERE \"DocEntry\" = {$qEntry} AND \"LineNum\" IN ({$inLines})");
+                        $openMap = [];
+                        if ($rsQL) {
+                            while ($ql = odbc_fetch_array($rsQL)) {
+                                $openMap[(int) $ql['LineNum']] = [
+                                    'item'   => trim($this->toUtf8($ql['ItemCode'] ?? '')),
+                                    'status' => trim((string) ($ql['LineStatus'] ?? 'C')),
+                                    'open'   => (float) ($ql['OpenQty'] ?? 0),
+                                ];
+                            }
+                            odbc_free_result($rsQL);
+                        }
+
+                        foreach ($requestedLines as $ln => $reqQty) {
+                            if (!isset($openMap[$ln])) {
+                                throw new Exception("La línea {$ln} de la Oferta #{$qRow['DocNum']} no existe en SAP.");
+                            }
+                            if ($openMap[$ln]['status'] !== 'O' || $openMap[$ln]['open'] <= 0) {
+                                throw new Exception("La partida {$openMap[$ln]['item']} de la Oferta #{$qRow['DocNum']} ya fue cerrada o ganada en SAP.");
+                            }
+                            if ($reqQty > ($openMap[$ln]['open'] + 0.0001)) {
+                                throw new Exception("Cantidad ({$reqQty}) supera el saldo abierto ({$openMap[$ln]['open']}) de {$openMap[$ln]['item']} en Oferta #{$qRow['DocNum']}.");
+                            }
+                        }
+                    }
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            $docLines = [];
+            foreach ($productos as $prod) {
+                $lineWhs = trim((string) ($prod['whsCode'] ?? '')) ?: $whsCode;
+                $lineTax = trim((string) ($prod['taxCode'] ?? '')) ?: $defaultTax;
+
+                $line = [
+                    'ItemCode'        => (string) $prod['clave'],
+                    'ItemDescription' => mb_substr((string) ($prod['descripcion'] ?? ''), 0, 100),
+                    'Quantity'        => (float) ($prod['cantidad'] ?? 0),
+                    'UnitPrice'       => (float) ($prod['precio'] ?? 0),
+                    'DiscountPercent' => (float) ($prod['descuento'] ?? 0),
+                    'TaxCode'         => $lineTax,
+                    'SalesPersonCode' => $slpCode,
+                ];
+
+                if ($lineWhs !== '') {
+                    $line['WarehouseCode'] = $lineWhs;
+                }
+                if (!empty($prod['proyecto'])) {
+                    $line['ProjectCode'] = trim((string) $prod['proyecto']);
+                }
+                if (!empty($prod['ocrCode'])) {
+                    $line['CostingCode'] = trim((string) $prod['ocrCode']);
+                }
+                if (!empty($prod['ocrCode2'])) {
+                    $line['CostingCode2'] = trim((string) $prod['ocrCode2']);
+                }
+                if (!empty($prod['ocrCode3'])) {
+                    $line['CostingCode3'] = trim((string) $prod['ocrCode3']);
+                }
+                if ((int) ($prod['baseType'] ?? 0) === 23 && (int) ($prod['baseEntry'] ?? 0) > 0 && isset($prod['baseLine']) && $prod['baseLine'] !== '') {
+                    $line['BaseType']  = 23;
+                    $line['BaseEntry'] = (int) $prod['baseEntry'];
+                    $line['BaseLine']  = (int) $prod['baseLine'];
+                }
+
+                $docLines[] = $line;
+            }
+
+            $usoCFDI = trim((string) ($order['usoCFDI'] ?? 'G01'));
+
+            $payload = [
+                'CardCode'                => (string) $order['cardCode'],
+                'DocDate'                 => substr((string) $order['fecha'], 0, 10),
+                'DocDueDate'              => substr((string) $order['fechaEntrega'], 0, 10),
+                'TaxDate'                 => substr((string) $order['fechaDocumento'], 0, 10),
+                'BPL_IDAssignedToInvoice' => $bplIdSAP,
+                'SalesPersonCode'         => $slpCode,
+                'Comments'                => mb_substr((string) ($order['observaciones'] ?: "Orden Web #{$order['codigo']}"), 0, 254),
+                'U_TipoVenta'             => (string) ($order['tipoVenta'] ?: 'C'),
+                'U_WhsCode'               => $whsCode,
+                'U_ListName'              => mb_substr((string) ($order['namePriceList'] ?? ''), 0, 30),
+                'U_RegimenFiscal'         => (string) ($order['regimenFiscal'] ?? ''),
+                'U_Timbrar'               => (($order['timbrar'] ?? 'Y') === 'N') ? 'N' : 'Y',
+                'U_UsoCFDI'               => $usoCFDI,
+                'U_B1SYS_MainUsage'       => $usoCFDI,
+                'U_CFDIVersion'           => (string) ($order['cfdiVersion'] ?: '4.0'),
+                'U_MetodoPago'            => (string) ($order['metodoPago'] ?: 'PUE'),
+                'U_Refund'                => (($order['reembolso'] ?? 'N') === 'Y') ? 'Y' : 'N',
+                'U_userName'              => mb_substr((string) user()->username, 0, 50),
+                'DocumentLines'           => $docLines,
+            ];
+
+            if ($seriesSAP > 0) {
+                $payload['Series'] = $seriesSAP;
+            }
+            if ($ownerCode !== null && $ownerCode > 0) {
+                $payload['DocumentsOwner'] = $ownerCode;
+            }
+            if (!empty($order['cntctCode'])) {
+                $payload['ContactPersonCode'] = (int) $order['cntctCode'];
+            }
+            if (!empty($order['numAtCard'])) {
+                $payload['NumAtCard'] = mb_substr((string) $order['numAtCard'], 0, 100);
+            }
+            if (!empty($order['moneda'])) {
+                $payload['DocCurrency'] = (string) $order['moneda'];
+            }
+            if ($order['groupNum'] !== null && $order['groupNum'] !== '') {
+                $payload['PaymentGroupCode'] = (int) $order['groupNum'];
+            }
+            if (!empty($order['paymentMethod'])) {
+                $payload['PaymentMethod'] = (string) $order['paymentMethod'];
+            }
+            if (!empty($order['proyecto'])) {
+                $payload['Project'] = (string) $order['proyecto'];
+            }
+            if ((float) ($order['descuentoPrcnt'] ?? 0) > 0) {
+                $payload['DiscountPercent'] = (float) $order['descuentoPrcnt'];
+            }
+            if (!empty($order['cfdiTipoRel'])) {
+                $payload['U_CFDI_TipoRel'] = (string) $order['cfdiTipoRel'];
+            }
+            if (!empty($order['cfdiRelUUID'])) {
+                $payload['U_CFDI_RelUUID'] = (string) $order['cfdiRelUUID'];
+            }
+
+            $sapRes   = $this->requestServiceLayer($idEmpresa, 'POST', 'Orders', $payload);
+            $docEntry = (int) ($sapRes['DocEntry'] ?? 0);
+            $docNum   = (int) ($sapRes['DocNum'] ?? $docEntry);
+
+            $this->salesOrdersModel->update($idOrder, [
+                'seriesSAP'    => $seriesSAP ?: ($order['seriesSAP'] ?? null),
+                'whsCode'      => $whsCode,
+                'slpCodeSAP'   => $slpCode,
+                'ownerCodeSAP' => $ownerCode,
+                'sapDocEntry'  => $docEntry,
+                'sapDocNum'    => $docNum,
+                'sapSynced'    => 1,
+                'status'       => 'ABI',
+                'updated_by'   => (int) user()->id,
+            ]);
+
+            $this->orderLogModel->record([
+                'idOrder'     => $idOrder,
+                'uuidOrder'   => $order['UUID'] ?? null,
+                'sapDocEntry' => $docEntry,
+                'sapDocNum'   => $docNum,
+                'action'      => 'SEND_SAP',
+                'description' => "Orden de Venta creada en SAP (DocNum: {$docNum}, DocEntry: {$docEntry})",
+                'payload'     => $payload,
+            ]);
+
+            $this->log->save([
+                'description' => "Orden de Venta #{$order['codigo']} enviada a SAP -> DocNum {$docNum}",
+                'user'        => user()->username,
+            ]);
+
+            return $this->response->setJSON([
+                'error'    => false,
+                'message'  => "Orden de Venta creada en SAP exitosamente (DocNum: {$docNum}).",
+                'docEntry' => $docEntry,
+                'docNum'   => $docNum,
+                'token'    => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    // =========================================================================
+    // 8. LOG DE MODIFICACIONES (MARIADB + ADOC DE SAP) Y MAPA DE RELACIONES
+    // =========================================================================
+
+    public function getOrderLogsAjax()
+    {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $order   = $this->salesOrdersModel->find($idOrder);
+
+            if (!$order) {
+                throw new Exception('Orden de Venta no encontrada.');
+            }
+
+            $localLogs = $this->orderLogModel
+                ->where('idOrder', $idOrder)
+                ->orderBy('id', 'DESC')
+                ->findAll();
+
+            foreach ($localLogs as &$l) {
+                $l['changes'] = !empty($l['changes_json']) ? json_decode($l['changes_json'], true) : null;
+            }
+            unset($l);
+
+            $sapHistory = [];
+            if ((int) ($order['sapSynced'] ?? 0) === 1 && (int) ($order['sapDocEntry'] ?? 0) > 0) {
+                try {
+                    $conn     = $this->connectODBC((int) ($order['idEmpresa'] ?? 1));
+                    $docEntry = (int) $order['sapDocEntry'];
+
+                    $sqlHist = "
+                        SELECT
+                            A.\"LogInstanc\",
+                            TO_VARCHAR(A.\"UpdateDate\", 'YYYY-MM-DD') AS \"UpdateDate\",
+                            A.\"UpdateTS\",
+                            A.\"DocStatus\",
+                            A.\"DocTotal\",
+                            A.\"Comments\",
+                            COALESCE(U.\"U_NAME\", CAST(A.\"UserSign2\" AS NVARCHAR(30))) AS \"UsuarioSAP\"
+                        FROM \"ADOC\" A
+                        LEFT JOIN \"OUSR\" U ON U.\"USERID\" = A.\"UserSign2\"
+                        WHERE A.\"ObjType\" = '17'
+                          AND A.\"DocEntry\" = {$docEntry}
+                        ORDER BY A.\"LogInstanc\" DESC
+                    ";
+
+                    $rs = @odbc_exec($conn, $sqlHist);
+                    if ($rs) {
+                        while ($row = odbc_fetch_array($rs)) {
+                            $ts  = str_pad((string) ($row['UpdateTS'] ?? '0'), 6, '0', STR_PAD_LEFT);
+                            $hms = substr($ts, 0, 2) . ':' . substr($ts, 2, 2) . ':' . substr($ts, 4, 2);
+                            $sapHistory[] = [
+                                'instancia'   => (int) ($row['LogInstanc'] ?? 0),
+                                'fecha'       => trim((string) ($row['UpdateDate'] ?? '')) . ' ' . $hms,
+                                'usuario'     => trim($this->toUtf8($row['UsuarioSAP'] ?? '')),
+                                'estatus'     => trim((string) ($row['DocStatus'] ?? '')),
+                                'total'       => round((float) ($row['DocTotal'] ?? 0), 2),
+                                'comentarios' => trim($this->toUtf8($row['Comments'] ?? '')),
+                            ];
+                        }
+                        odbc_free_result($rs);
+                    }
+                    odbc_close($conn);
+                } catch (Throwable $ignore) {
+                }
+            }
+
+            return $this->response->setJSON([
+                'error'      => false,
+                'localLogs'  => $localLogs,
+                'sapHistory' => $sapHistory,
+                'token'      => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Construye el Mapa de Relaciones completo de la Orden de Venta:
+     * OQUT -> ORDR -> @VALESINFO / OWTR / ODLN / ORDN / OINV / ORIN / ORCT.
+     */
+    public function getRelationshipMapAjax()
+    {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $order   = $this->salesOrdersModel->find($idOrder);
+
+            if (!$order) {
+                throw new Exception('Orden de Venta no encontrada.');
+            }
+
+            $nodes = [];
+            $edges = [];
+
+            if ((int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+                $localId = 'LOCAL_ORDR_' . $order['id'];
+                if (!empty($order['baseEntry'])) {
+                    $qId = 'OQUT_' . $order['baseEntry'];
+                    $nodes[$qId] = [
+                        'id'       => $qId,
+                        'group'    => 'Oferta de Venta',
+                        'objType'  => 23,
+                        'docEntry' => (int) $order['baseEntry'],
+                        'docNum'   => (string) ($order['baseDocNum'] ?: $order['baseEntry']),
+                        'fecha'    => '',
+                        'total'    => 0,
+                        'status'   => 'Base',
+                        'color'    => '#17a2b8',
+                    ];
+                    $edges[] = ['from' => $qId, 'to' => $localId, 'label' => 'Copiar de'];
+                }
+
+                $nodes[$localId] = [
+                    'id'       => $localId,
+                    'group'    => 'Orden de Venta (Borrador)',
+                    'objType'  => 17,
+                    'docEntry' => (int) $order['id'],
+                    'docNum'   => 'BOR-' . $order['codigo'],
+                    'fecha'    => (string) $order['fecha'],
+                    'total'    => (float) $order['total'],
+                    'status'   => 'Local',
+                    'color'    => '#6c757d',
+                    'current'  => true,
+                ];
+
+                return $this->response->setJSON([
+                    'error' => false,
+                    'nodes' => array_values($nodes),
+                    'edges' => $edges,
+                    'token' => csrf_hash(),
+                ]);
+            }
+
+            $conn     = $this->connectODBC((int) ($order['idEmpresa'] ?? 1));
+            $docEntry = (int) $order['sapDocEntry'];
+
+            try {
+                // 1. Orden de Venta (ORDR)
+                $rsOrd = odbc_exec($conn, "
+                    SELECT \"DocEntry\", \"DocNum\", TO_VARCHAR(\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                           \"DocTotal\", \"DocStatus\", \"CANCELED\", \"BPLName\"
+                    FROM \"ORDR\" WHERE \"DocEntry\" = {$docEntry} LIMIT 1
+                ");
+                $ordRow = $rsOrd ? odbc_fetch_array($rsOrd) : null;
+                if ($rsOrd) {
+                    odbc_free_result($rsOrd);
+                }
+
+                $ordNodeId = 'ORDR_' . $docEntry;
+                $nodes[$ordNodeId] = [
+                    'id'       => $ordNodeId,
+                    'group'    => 'Orden de Venta',
+                    'objType'  => 17,
+                    'docEntry' => $docEntry,
+                    'docNum'   => (string) ($ordRow['DocNum'] ?? $order['sapDocNum']),
+                    'fecha'    => trim((string) ($ordRow['DocDate'] ?? $order['fecha'])),
+                    'total'    => round((float) ($ordRow['DocTotal'] ?? $order['total']), 2),
+                    'status'   => ($ordRow['CANCELED'] ?? 'N') === 'Y' ? 'Cancelado' : (($ordRow['DocStatus'] ?? 'O') === 'C' ? 'Cerrado' : 'Abierto'),
+                    'branch'   => trim($this->toUtf8($ordRow['BPLName'] ?? '')),
+                    'color'    => '#a82020',
+                    'current'  => true,
+                ];
+
+                // 2. Oferta base (OQUT)
+                $rsQ = @odbc_exec($conn, "
+                    SELECT DISTINCT Q.\"DocEntry\", Q.\"DocNum\", TO_VARCHAR(Q.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                           Q.\"DocTotal\", Q.\"DocStatus\", Q.\"CANCELED\"
+                    FROM \"RDR1\" R1
+                    INNER JOIN \"OQUT\" Q ON Q.\"DocEntry\" = R1.\"BaseEntry\"
+                    WHERE R1.\"DocEntry\" = {$docEntry} AND R1.\"BaseType\" = 23
+                ");
+                if ($rsQ) {
+                    while ($q = odbc_fetch_array($rsQ)) {
+                        $qId = 'OQUT_' . $q['DocEntry'];
+                        $nodes[$qId] = [
+                            'id'       => $qId,
+                            'group'    => 'Oferta de Venta',
+                            'objType'  => 23,
+                            'docEntry' => (int) $q['DocEntry'],
+                            'docNum'   => (string) $q['DocNum'],
+                            'fecha'    => trim((string) $q['DocDate']),
+                            'total'    => round((float) $q['DocTotal'], 2),
+                            'status'   => ($q['CANCELED'] === 'Y') ? 'Cancelado' : ($q['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
+                            'color'    => '#17a2b8',
+                        ];
+                        $edges[] = ['from' => $qId, 'to' => $ordNodeId, 'label' => 'Oferta -> Pedido'];
+                    }
+                    odbc_free_result($rsQ);
+                }
+
+                // 3. Vales (@VALESINFO) y Traslados (OWTR)
+                $rsVal = @odbc_exec($conn, "
+                    SELECT
+                        COUNT(*) AS \"TotalVales\",
+                        SUM(CASE WHEN IFNULL(\"U_DOCENTRYUSO\", 0) > 0 THEN 1 ELSE 0 END) AS \"Usados\",
+                        SUM(\"U_CANT\") AS \"CantTotal\"
+                    FROM \"@VALESINFO\"
+                    WHERE \"U_DOCENTRY\" = {$docEntry}
+                      AND \"U_OBJTYPE\" = '17'
+                      AND IFNULL(\"U_CANCEL\", 'N') <> 'Y'
+                ");
+                if ($rsVal && ($v = odbc_fetch_array($rsVal))) {
+                    $totVales = (int) ($v['TotalVales'] ?? 0);
+                    odbc_free_result($rsVal);
+                    if ($totVales > 0) {
+                        $vId = 'VALES_' . $docEntry;
+                        $nodes[$vId] = [
+                            'id'       => $vId,
+                            'group'    => 'Vales (@VALESINFO)',
+                            'objType'  => 0,
+                            'docEntry' => $docEntry,
+                            'docNum'   => "{$totVales} vales ({$v['Usados']} usados)",
+                            'fecha'    => 'Cant: ' . round((float) ($v['CantTotal'] ?? 0), 2),
+                            'total'    => 0,
+                            'status'   => 'Activo',
+                            'color'    => '#6f42c1',
+                        ];
+                        $edges[] = ['from' => $ordNodeId, 'to' => $vId, 'label' => 'Vales'];
+
+                        $rsWtr = @odbc_exec($conn, "
+                            SELECT DISTINCT W.\"DocEntry\", W.\"DocNum\", TO_VARCHAR(W.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\", W.\"DocStatus\"
+                            FROM \"@VALESINFO\" V
+                            INNER JOIN \"OWTR\" W ON W.\"DocEntry\" = V.\"U_DOCENTRYUSO\"
+                            WHERE V.\"U_DOCENTRY\" = {$docEntry} AND V.\"U_OBJTYPEUSO\" = 67 AND IFNULL(V.\"U_CANCEL\", 'N') <> 'Y'
+                        ");
+                        if ($rsWtr) {
+                            while ($w = odbc_fetch_array($rsWtr)) {
+                                $wId = 'OWTR_' . $w['DocEntry'];
+                                $nodes[$wId] = [
+                                    'id'       => $wId,
+                                    'group'    => 'Traslado Stock',
+                                    'objType'  => 67,
+                                    'docEntry' => (int) $w['DocEntry'],
+                                    'docNum'   => (string) $w['DocNum'],
+                                    'fecha'    => trim((string) $w['DocDate']),
+                                    'total'    => 0,
+                                    'status'   => $w['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto',
+                                    'color'    => '#fd7e14',
+                                ];
+                                $edges[] = ['from' => $vId, 'to' => $wId, 'label' => 'Vale usado'];
+                            }
+                            odbc_free_result($rsWtr);
+                        }
+                    }
+                }
+
+                // 4. Entregas (ODLN)
+                $deliveryEntries = [];
+                $rsDln = @odbc_exec($conn, "
+                    SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                           D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\"
+                    FROM \"DLN1\" D1
+                    INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\"
+                    WHERE D1.\"BaseEntry\" = {$docEntry} AND D1.\"BaseType\" = 17
+                ");
+                if ($rsDln) {
+                    while ($d = odbc_fetch_array($rsDln)) {
+                        $dEntry = (int) $d['DocEntry'];
+                        $deliveryEntries[] = $dEntry;
+                        $dId = 'ODLN_' . $dEntry;
+                        $nodes[$dId] = [
+                            'id'       => $dId,
+                            'group'    => 'Entrega',
+                            'objType'  => 15,
+                            'docEntry' => $dEntry,
+                            'docNum'   => (string) $d['DocNum'],
+                            'fecha'    => trim((string) $d['DocDate']),
+                            'total'    => round((float) $d['DocTotal'], 2),
+                            'status'   => ($d['CANCELED'] === 'Y') ? 'Cancelado' : ($d['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
+                            'color'    => '#007bff',
+                        ];
+                        $edges[] = ['from' => $ordNodeId, 'to' => $dId, 'label' => 'Entrega'];
+                    }
+                    odbc_free_result($rsDln);
+                }
+
+                // 5. Devoluciones (ORDN)
+                if (!empty($deliveryEntries)) {
+                    $inDel = implode(',', $deliveryEntries);
+                    $rsRdn = @odbc_exec($conn, "
+                        SELECT DISTINCT R.\"DocEntry\", R.\"DocNum\", TO_VARCHAR(R.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                               R.\"DocTotal\", R.\"DocStatus\", R.\"CANCELED\", R1.\"BaseEntry\"
+                        FROM \"RDN1\" R1
+                        INNER JOIN \"ORDN\" R ON R.\"DocEntry\" = R1.\"DocEntry\"
+                        WHERE R1.\"BaseEntry\" IN ({$inDel}) AND R1.\"BaseType\" = 15
+                    ");
+                    if ($rsRdn) {
+                        while ($r = odbc_fetch_array($rsRdn)) {
+                            $rId = 'ORDN_' . $r['DocEntry'];
+                            $nodes[$rId] = [
+                                'id'       => $rId,
+                                'group'    => 'Devolución',
+                                'objType'  => 16,
+                                'docEntry' => (int) $r['DocEntry'],
+                                'docNum'   => (string) $r['DocNum'],
+                                'fecha'    => trim((string) $r['DocDate']),
+                                'total'    => round((float) $r['DocTotal'], 2),
+                                'status'   => ($r['CANCELED'] === 'Y') ? 'Cancelado' : 'Cerrado',
+                                'color'    => '#dc3545',
+                            ];
+                            $edges[] = ['from' => 'ODLN_' . $r['BaseEntry'], 'to' => $rId, 'label' => 'Devolución'];
+                        }
+                        odbc_free_result($rsRdn);
+                    }
+                }
+
+                // 6. Facturas (OINV)
+                $invoiceEntries = [];
+                $condInv = "(I1.\"BaseType\" = 17 AND I1.\"BaseEntry\" = {$docEntry})";
+                if (!empty($deliveryEntries)) {
+                    $condInv .= ' OR (I1."BaseType" = 15 AND I1."BaseEntry" IN (' . implode(',', $deliveryEntries) . '))';
+                }
+
+                $rsInv = @odbc_exec($conn, "
+                    SELECT DISTINCT I.\"DocEntry\", I.\"DocNum\", TO_VARCHAR(I.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                           I.\"DocTotal\", I.\"DocStatus\", I.\"CANCELED\", I.\"U_FolioFiscal\", I1.\"BaseType\", I1.\"BaseEntry\"
+                    FROM \"INV1\" I1
+                    INNER JOIN \"OINV\" I ON I.\"DocEntry\" = I1.\"DocEntry\"
+                    WHERE {$condInv}
+                ");
+                if ($rsInv) {
+                    while ($inv = odbc_fetch_array($rsInv)) {
+                        $iEntry = (int) $inv['DocEntry'];
+                        $invoiceEntries[$iEntry] = $iEntry;
+                        $iId     = 'OINV_' . $iEntry;
+                        $uuidSat = trim($this->toUtf8($inv['U_FolioFiscal'] ?? ''));
+
+                        $nodes[$iId] = [
+                            'id'       => $iId,
+                            'group'    => 'Factura Deudores',
+                            'objType'  => 13,
+                            'docEntry' => $iEntry,
+                            'docNum'   => (string) $inv['DocNum'],
+                            'fecha'    => trim((string) $inv['DocDate']),
+                            'total'    => round((float) $inv['DocTotal'], 2),
+                            'status'   => ($inv['CANCELED'] === 'Y') ? 'Cancelado' : ($uuidSat !== '' ? 'Timbrada' : ($inv['DocStatus'] === 'C' ? 'Pagada/Cerrada' : 'Abierta')),
+                            'uuid'     => $uuidSat,
+                            'color'    => '#28a745',
+                        ];
+
+                        $fromId  = ((int) $inv['BaseType'] === 15) ? ('ODLN_' . $inv['BaseEntry']) : $ordNodeId;
+                        $edges[] = ['from' => $fromId, 'to' => $iId, 'label' => 'Factura'];
+                    }
+                    odbc_free_result($rsInv);
+                }
+
+                // 7. Notas de Crédito (ORIN) y Pagos (ORCT)
+                if (!empty($invoiceEntries)) {
+                    $inInv = implode(',', $invoiceEntries);
+
+                    $rsNc = @odbc_exec($conn, "
+                        SELECT DISTINCT C.\"DocEntry\", C.\"DocNum\", TO_VARCHAR(C.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                               C.\"DocTotal\", C.\"DocStatus\", C.\"CANCELED\", C1.\"BaseEntry\"
+                        FROM \"RIN1\" C1
+                        INNER JOIN \"ORIN\" C ON C.\"DocEntry\" = C1.\"DocEntry\"
+                        WHERE C1.\"BaseType\" = 13 AND C1.\"BaseEntry\" IN ({$inInv})
+                    ");
+                    if ($rsNc) {
+                        while ($nc = odbc_fetch_array($rsNc)) {
+                            $ncId = 'ORIN_' . $nc['DocEntry'];
+                            $nodes[$ncId] = [
+                                'id'       => $ncId,
+                                'group'    => 'Nota de Crédito',
+                                'objType'  => 14,
+                                'docEntry' => (int) $nc['DocEntry'],
+                                'docNum'   => (string) $nc['DocNum'],
+                                'fecha'    => trim((string) $nc['DocDate']),
+                                'total'    => round((float) $nc['DocTotal'], 2),
+                                'status'   => ($nc['CANCELED'] === 'Y') ? 'Cancelado' : 'Aplicada',
+                                'color'    => '#e83e8c',
+                            ];
+                            $edges[] = ['from' => 'OINV_' . $nc['BaseEntry'], 'to' => $ncId, 'label' => 'Nota Crédito'];
+                        }
+                        odbc_free_result($rsNc);
+                    }
+
+                    $rsPay = @odbc_exec($conn, "
+                        SELECT DISTINCT P.\"DocEntry\", P.\"DocNum\", TO_VARCHAR(P.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                               R.\"SumApplied\", P.\"Canceled\", R.\"DocEntry\" AS \"InvEntry\"
+                        FROM \"RCT2\" R
+                        INNER JOIN \"ORCT\" P ON P.\"DocEntry\" = R.\"DocNum\"
+                        WHERE R.\"InvType\" = 13 AND R.\"DocEntry\" IN ({$inInv})
+                    ");
+                    if ($rsPay) {
+                        while ($p = odbc_fetch_array($rsPay)) {
+                            $pId = 'ORCT_' . $p['DocEntry'];
+                            $nodes[$pId] = [
+                                'id'       => $pId,
+                                'group'    => 'Pago Recibido',
+                                'objType'  => 24,
+                                'docEntry' => (int) $p['DocEntry'],
+                                'docNum'   => (string) $p['DocNum'],
+                                'fecha'    => trim((string) $p['DocDate']),
+                                'total'    => round((float) $p['SumApplied'], 2),
+                                'status'   => ($p['Canceled'] === 'Y') ? 'Cancelado' : 'Pagado',
+                                'color'    => '#20c997',
+                            ];
+                            $edges[] = ['from' => 'OINV_' . $p['InvEntry'], 'to' => $pId, 'label' => 'Pago'];
+                        }
+                        odbc_free_result($rsPay);
+                    }
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            $uniqueEdges = [];
+            foreach ($edges as $e) {
+                $uniqueEdges[$e['from'] . '->' . $e['to']] = $e;
+            }
+
+            return $this->response->setJSON([
+                'error' => false,
+                'nodes' => array_values($nodes),
+                'edges' => array_values($uniqueEdges),
+                'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    // =========================================================================
+    // 9. COPIAR A: ENTREGA (ODLN / 15) O FACTURA DE DEUDORES (OINV / 13)
+    // =========================================================================
+
+    public function getCopyToPreviewAjax()
+    {
+        try {
+            $idOrder    = (int) ($this->request->getPost('idOrder') ?? 0);
+            $targetType = (int) ($this->request->getPost('targetType') ?? 15);
+
+            if (!in_array($targetType, [15, 13], true)) {
+                throw new Exception('Documento destino no soportado.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('La Orden de Venta debe estar sincronizada en SAP para poder copiarla.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $docEntry  = (int) $order['sapDocEntry'];
+            $docNum    = (int) $order['sapDocNum'];
+            $bplIdSAP  = (int) ($order['bplIdSAP'] ?? 0);
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $rsHead = odbc_exec($conn, "SELECT \"DocStatus\", \"CANCELED\", \"BPLId\" FROM \"ORDR\" WHERE \"DocEntry\" = {$docEntry} LIMIT 1");
+                $head   = $rsHead ? odbc_fetch_array($rsHead) : null;
+                if ($rsHead) {
+                    odbc_free_result($rsHead);
+                }
+
+                if (!$head || $head['CANCELED'] === 'Y' || $head['DocStatus'] !== 'O') {
+                    throw new Exception("La Orden de Venta SAP #{$docNum} está cerrada o cancelada y no puede copiarse.");
+                }
+
+                $bplIdSAP = (int) ($head['BPLId'] ?? $bplIdSAP);
+
+                $rsLines = odbc_exec($conn, "
+                    SELECT
+                        L.\"LineNum\", L.\"ItemCode\", L.\"Dscription\", L.\"WhsCode\",
+                        L.\"Quantity\", L.\"OpenQty\", L.\"Price\", L.\"TaxCode\",
+                        COALESCE(W.\"OnHand\", 0) AS \"Stock\"
+                    FROM \"RDR1\" L
+                    LEFT JOIN \"OITW\" W ON W.\"ItemCode\" = L.\"ItemCode\" AND W.\"WhsCode\" = L.\"WhsCode\"
+                    WHERE L.\"DocEntry\" = {$docEntry}
+                      AND L.\"LineStatus\" = 'O'
+                      AND L.\"OpenQty\" > 0
+                    ORDER BY L.\"VisOrder\" ASC, L.\"LineNum\" ASC
+                ");
+
+                $lines = [];
+                if ($rsLines) {
+                    while ($r = odbc_fetch_array($rsLines)) {
+                        $lines[] = [
+                            'LineNum'    => (int) $r['LineNum'],
+                            'ItemCode'   => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                            'Dscription' => trim($this->toUtf8($r['Dscription'] ?? '')),
+                            'WhsCode'    => trim($this->toUtf8($r['WhsCode'] ?? '')),
+                            'Quantity'   => round((float) $r['Quantity'], 4),
+                            'OpenQty'    => round((float) $r['OpenQty'], 4),
+                            'Price'      => round((float) $r['Price'], 4),
+                            'TaxCode'    => trim($this->toUtf8($r['TaxCode'] ?? '')),
+                            'Stock'      => round((float) $r['Stock'], 2),
+                        ];
+                    }
+                    odbc_free_result($rsLines);
+                }
+
+                if (empty($lines)) {
+                    throw new Exception("La Orden de Venta SAP #{$docNum} ya no tiene partidas pendientes.");
+                }
+
+                $series = $this->getOrderSeriesSAP($idEmpresa, $bplIdSAP, (string) $targetType);
+
+                // Para Entrega (15), traer vales impresos disponibles (misma query del addon)
+                $valesDisponibles = [];
+                if ($targetType === 15) {
+                    $rsVal = @odbc_exec($conn, "
+                        SELECT v.\"Code\", v.\"U_ITEMCODE\", o.\"ItemName\",
+                               v.\"U_WHSCODE\" || '-' || v.\"U_VALE\" AS \"ValeFolio\",
+                               v.\"U_CANT\"
+                        FROM \"@VALESINFO\" v
+                        INNER JOIN \"OITM\" o ON v.\"U_ITEMCODE\" = o.\"ItemCode\"
+                        WHERE IFNULL(v.\"U_DOCENTRYUSO\", 0) = 0
+                          AND v.\"U_DOCNUM\" = '{$docNum}'
+                          AND v.\"U_IMP\" = 'Y'
+                          AND IFNULL(v.\"U_CANCEL\", 'N') = 'N'
+                        ORDER BY v.\"U_ITEMCODE\" ASC, TO_INT(v.\"U_VALE\") ASC
+                    ");
+                    if ($rsVal) {
+                        while ($v = odbc_fetch_array($rsVal)) {
+                            $valesDisponibles[] = [
+                                'Code'      => trim($this->toUtf8($v['Code'] ?? '')),
+                                'ItemCode'  => trim($this->toUtf8($v['U_ITEMCODE'] ?? '')),
+                                'ItemName'  => trim($this->toUtf8($v['ItemName'] ?? '')),
+                                'ValeFolio' => trim($this->toUtf8($v['ValeFolio'] ?? '')),
+                                'Cant'      => round((float) ($v['U_CANT'] ?? 0), 4),
+                            ];
+                        }
+                        odbc_free_result($rsVal);
+                    }
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            return $this->response->setJSON([
+                'error'            => false,
+                'targetType'       => $targetType,
+                'docNum'           => $docNum,
+                'cardCode'         => $order['cardCode'],
+                'cardName'         => $order['cardName'],
+                'series'           => $series,
+                'lines'            => $lines,
+                'valesDisponibles' => $valesDisponibles,
+                'fiscal'           => [
+                    'timbrar'       => $order['timbrar'] ?? 'Y',
+                    'usoCFDI'       => $order['usoCFDI'] ?? 'G01',
+                    'regimenFiscal' => $order['regimenFiscal'] ?? '601',
+                    'metodoPago'    => $order['metodoPago'] ?? 'PUE',
+                    'paymentMethod' => $order['paymentMethod'] ?? '03',
+                    'cfdiTipoRel'   => $order['cfdiTipoRel'] ?? '',
+                    'cfdiRelUUID'   => $order['cfdiRelUUID'] ?? '',
+                ],
+                'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function copyToSAPDocument()
+    {
+        try {
+            $idOrder    = (int) ($this->request->getPost('idOrder') ?? 0);
+            $targetType = (int) ($this->request->getPost('targetType') ?? 15);
+            $seriesSAP  = (int) ($this->request->getPost('seriesSAP') ?? 0);
+            $docDate    = trim((string) ($this->request->getPost('docDate') ?? date('Y-m-d')));
+            $comments   = trim((string) ($this->request->getPost('comments') ?? ''));
+            $linesReq   = json_decode((string) ($this->request->getPost('lines') ?? '[]'), true);
+            $valesIds   = json_decode((string) ($this->request->getPost('valesIds') ?? '[]'), true);
+
+            if (!in_array($targetType, [15, 13], true)) {
+                throw new Exception('Tipo de documento destino inválido.');
+            }
+            if (empty($linesReq) || !is_array($linesReq)) {
+                throw new Exception('Seleccione al menos una partida con cantidad mayor a cero.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('La Orden de Venta no está sincronizada en SAP.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $baseEntry = (int) $order['sapDocEntry'];
+            $baseNum   = (int) $order['sapDocNum'];
+            $bplIdSAP  = (int) ($order['bplIdSAP'] ?? 0);
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $rsOpen     = odbc_exec($conn, "SELECT \"LineNum\", \"ItemCode\", \"OpenQty\", \"LineStatus\" FROM \"RDR1\" WHERE \"DocEntry\" = {$baseEntry}");
+                $openByLine = [];
+                if ($rsOpen) {
+                    while ($r = odbc_fetch_array($rsOpen)) {
+                        $openByLine[(int) $r['LineNum']] = [
+                            'item'   => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                            'open'   => (float) ($r['OpenQty'] ?? 0),
+                            'status' => trim((string) ($r['LineStatus'] ?? 'C')),
+                        ];
+                    }
+                    odbc_free_result($rsOpen);
+                }
+
+                $docLines = [];
+                foreach ($linesReq as $lr) {
+                    $ln  = (int) ($lr['LineNum'] ?? -1);
+                    $qty = (float) ($lr['Quantity'] ?? 0);
+                    if ($qty <= 0) {
+                        continue;
+                    }
+                    if (!isset($openByLine[$ln]) || $openByLine[$ln]['status'] !== 'O') {
+                        throw new Exception("La línea {$ln} de la Orden #{$baseNum} ya está cerrada en SAP.");
+                    }
+                    if ($qty > ($openByLine[$ln]['open'] + 0.0001)) {
+                        throw new Exception("Cantidad ({$qty}) de {$openByLine[$ln]['item']} excede el pendiente ({$openByLine[$ln]['open']}).");
+                    }
+
+                    $lineItem = [
+                        'BaseType'  => 17,
+                        'BaseEntry' => $baseEntry,
+                        'BaseLine'  => $ln,
+                        'Quantity'  => $qty,
+                    ];
+                    if (!empty($lr['WhsCode'])) {
+                        $lineItem['WarehouseCode'] = trim((string) $lr['WhsCode']);
+                    }
+                    $docLines[] = $lineItem;
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            if (empty($docLines)) {
+                throw new Exception('No hay cantidades válidas mayores a cero para copiar.');
+            }
+
+            $payload = [
+                'CardCode'                => (string) $order['cardCode'],
+                'DocDate'                 => substr($docDate, 0, 10),
+                'DocDueDate'              => substr($docDate, 0, 10),
+                'TaxDate'                 => substr($docDate, 0, 10),
+                'BPL_IDAssignedToInvoice' => $bplIdSAP,
+                'Comments'                => mb_substr($comments ?: "Basado en Orden de Venta #{$baseNum}", 0, 254),
+                'U_WhsCode'               => (string) ($order['whsCode'] ?? ''),
+                'U_userName'              => mb_substr((string) user()->username, 0, 50),
+                'DocumentLines'           => $docLines,
+            ];
+
+            if ($seriesSAP > 0) {
+                $payload['Series'] = $seriesSAP;
+            }
+
+            if ($targetType === 15) {
+                $endpoint   = 'DeliveryNotes';
+                $targetName = 'Entrega de Mercancías';
+                $actionLog  = 'COPY_TO_DELIVERY';
+                $newStatus  = 'ENT';
+
+                if (!empty($valesIds) && is_array($valesIds)) {
+                    $cleanIds               = array_values(array_map('strval', $valesIds));
+                    $payload['U_JsonVales'] = json_encode($cleanIds, JSON_UNESCAPED_UNICODE);
+                }
+            } else {
+                $endpoint   = 'Invoices';
+                $targetName = 'Factura de Deudores';
+                $actionLog  = 'COPY_TO_INVOICE';
+                $newStatus  = 'FAC';
+
+                $timbrar   = trim((string) ($this->request->getPost('timbrar') ?? $order['timbrar'] ?? 'Y'));
+                $usoCFDI   = trim((string) ($this->request->getPost('usoCFDI') ?? $order['usoCFDI'] ?? 'G01'));
+                $regimen   = trim((string) ($this->request->getPost('regimenFiscal') ?? $order['regimenFiscal'] ?? '601'));
+                $metPago   = trim((string) ($this->request->getPost('metodoPago') ?? $order['metodoPago'] ?? 'PUE'));
+                $formaPago = trim((string) ($this->request->getPost('paymentMethod') ?? $order['paymentMethod'] ?? '03'));
+                $tipoRel   = trim((string) ($this->request->getPost('cfdiTipoRel') ?? $order['cfdiTipoRel'] ?? ''));
+                $relUuid   = trim((string) ($this->request->getPost('cfdiRelUUID') ?? $order['cfdiRelUUID'] ?? ''));
+
+                $payload['U_TipoVenta']       = (string) ($order['tipoVenta'] ?: 'C');
+                $payload['U_Timbrar']         = $timbrar === 'N' ? 'N' : 'Y';
+                $payload['U_UsoCFDI']         = $usoCFDI;
+                $payload['U_B1SYS_MainUsage'] = $usoCFDI;
+                $payload['U_RegimenFiscal']   = $regimen;
+                $payload['U_MetodoPago']      = $metPago;
+                $payload['U_CFDIVersion']     = (string) ($order['cfdiVersion'] ?: '4.0');
+                $payload['U_Refund']          = (string) ($order['reembolso'] ?: 'N');
+
+                if ($formaPago !== '') {
+                    $payload['PaymentMethod'] = $formaPago;
+                }
+                if ($order['groupNum'] !== null && $order['groupNum'] !== '') {
+                    $payload['PaymentGroupCode'] = (int) $order['groupNum'];
+                }
+                if ($tipoRel !== '') {
+                    $payload['U_CFDI_TipoRel'] = $tipoRel;
+                }
+                if ($relUuid !== '') {
+                    $payload['U_CFDI_RelUUID'] = $relUuid;
+                }
+            }
+
+            $sapRes    = $this->requestServiceLayer($idEmpresa, 'POST', $endpoint, $payload);
+            $newEntry  = (int) ($sapRes['DocEntry'] ?? 0);
+            $newDocNum = (int) ($sapRes['DocNum'] ?? $newEntry);
+
+            $this->salesOrdersModel->update($idOrder, ['status' => $newStatus]);
+
+            $this->orderLogModel->record([
+                'idOrder'     => $idOrder,
+                'uuidOrder'   => $order['UUID'] ?? null,
+                'sapDocEntry' => $baseEntry,
+                'sapDocNum'   => $baseNum,
+                'action'      => $actionLog,
+                'description' => "Orden SAP #{$baseNum} copiada a {$targetName} #{$newDocNum} (DocEntry: {$newEntry})",
+                'payload'     => $payload,
+            ]);
+
+            $this->log->save([
+                'description' => "Orden SAP #{$baseNum} copiada a {$targetName} #{$newDocNum}",
+                'user'        => user()->username,
+            ]);
+
+            return $this->response->setJSON([
+                'error'    => false,
+                'message'  => "{$targetName} #{$newDocNum} creada en SAP correctamente.",
+                'docEntry' => $newEntry,
+                'docNum'   => $newDocNum,
+                'token'    => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+   // =========================================================================
+    // 10. MÓDULO DE VALES (@VALESINFO + OWHS.U_folioVale)
+    // =========================================================================
+
+    public function getValesItemsAjax()
+    {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $order   = $this->salesOrdersModel->find($idOrder);
+
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('La Orden de Venta debe existir en SAP antes de generar vales.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $docEntry  = (int) $order['sapDocEntry'];
+            $docNum    = (int) $order['sapDocNum'];
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $rsAlm = odbc_exec($conn, "
+                    SELECT
+                        COALESCE(NULLIF(O.\"U_WhsCode\", ''), (SELECT TOP 1 \"WhsCode\" FROM \"RDR1\" WHERE \"DocEntry\" = O.\"DocEntry\")) AS \"WhsCode\",
+                        O.\"DocNum\"
+                    FROM \"ORDR\" O
+                    WHERE O.\"DocEntry\" = {$docEntry}
+                    LIMIT 1
+                ");
+                $rowAlm = $rsAlm ? odbc_fetch_array($rsAlm) : null;
+                if ($rsAlm) {
+                    odbc_free_result($rsAlm);
+                }
+
+                $almacen = trim($this->toUtf8($rowAlm['WhsCode'] ?? ($order['whsCode'] ?? '')));
+                $docNum  = (int) ($rowAlm['DocNum'] ?? $docNum);
+
+                $baseFolio = 0;
+                if ($almacen !== '') {
+                    $almEsc = str_replace("'", "''", $almacen);
+                    $rsFol  = @odbc_exec($conn, "SELECT IFNULL(TO_INT(\"U_folioVale\"), 0) AS \"ActualVale\" FROM \"OWHS\" WHERE \"WhsCode\" = '{$almEsc}' LIMIT 1");
+                    if ($rsFol && ($rf = odbc_fetch_array($rsFol))) {
+                        $baseFolio = (int) ($rf['ActualVale'] ?? 0);
+                        odbc_free_result($rsFol);
+                    }
+                }
+
+                $sql = "
+                    SELECT
+                        t1.\"ItemCode\",
+                        t4.\"ItemName\",
+                        t1.\"Quantity\" - IFNULL(t5.\"CANT\", 0) AS \"FALTANTE\",
+                        t1.\"Quantity\"
+                    FROM \"ORDR\" t0
+                    INNER JOIN (
+                        SELECT \"ItemCode\", SUM(\"Quantity\") AS \"Quantity\", \"DocEntry\"
+                        FROM \"RDR1\"
+                        GROUP BY \"ItemCode\", \"DocEntry\"
+                    ) t1 ON t0.\"DocEntry\" = t1.\"DocEntry\"
+                    INNER JOIN \"OITM\" t4
+                        ON t4.\"ItemCode\" = t1.\"ItemCode\"
+                       AND t4.\"QryGroup4\" = 'Y'
+                    LEFT JOIN \"QUA_ValesCant\" t5
+                        ON t5.\"ITEMCODE\" = t1.\"ItemCode\"
+                       AND t5.\"DOCENTRY\" = t0.\"DocEntry\"
+                       AND t5.\"OBJTYPE\" = t0.\"ObjType\"
+                    WHERE t0.\"DocEntry\" = {$docEntry}
+                    ORDER BY t1.\"ItemCode\" ASC
+                ";
+
+                $rs    = odbc_exec($conn, $sql);
+                $items = [];
+                if ($rs) {
+                    while ($r = odbc_fetch_array($rs)) {
+                        $code     = trim($this->toUtf8($r['ItemCode'] ?? ''));
+                        $name     = trim($this->toUtf8($r['ItemName'] ?? ''));
+                        $faltante = round((float) ($r['FALTANTE'] ?? 0), 4);
+                        $qtyTotal = round((float) ($r['Quantity'] ?? 0), 4);
+
+                        $items[] = [
+                            'ItemCode' => $code,
+                            'ItemName' => $name,
+                            'Faltante' => $faltante,
+                            'Quantity' => $qtyTotal,
+                            'text'     => "{$code} - {$name} ({$faltante}) [{$qtyTotal}]",
+                        ];
+                    }
+                    odbc_free_result($rs);
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            return $this->response->setJSON([
+                'error'     => false,
+                'docEntry'  => $docEntry,
+                'docNum'    => $docNum,
+                'objType'   => '17',
+                'almacen'   => $almacen,
+                'baseFolio' => $baseFolio,
+                'items'     => $items,
+                'token'     => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function getValesListAjax()
+    {
+        try {
+            $idOrder  = (int) ($this->request->getPost('idOrder') ?? 0);
+            $itemCode = trim((string) ($this->request->getPost('itemCode') ?? ''));
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
+                throw new Exception('Orden de Venta no sincronizada en SAP.');
+            }
+            if ($itemCode === '') {
+                return $this->response->setJSON([
+                    'error' => false,
+                    'vales' => [],
+                    'total' => 0,
+                    'token' => csrf_hash(),
+                ]);
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $docNum    = (int) $order['sapDocNum'];
+            $itemEsc   = str_replace("'", "''", $itemCode);
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $sql = "
+                    SELECT
+                        T0.\"Code\",
+                        T0.\"U_ITEMCODE\" AS \"ItemCode\",
+                        T1.\"ItemName\",
+                        T0.\"U_WHSCODE\" AS \"WhsCode\",
+                        T0.\"U_VALE\" AS \"Vale\",
+                        T0.\"U_CANT\" AS \"Cant\",
+                        IFNULL(T0.\"U_IMP\", 'N') AS \"Impreso\",
+                        IFNULL(T0.\"U_CANCEL\", 'N') AS \"Cancelado\",
+                        IFNULL(T0.\"U_DOCENTRYUSO\", 0) AS \"DocEntryUso\",
+                        COALESCE(
+                            (
+                                SELECT TOP 1 D.\"WhsCode\" || '-' || CAST(O.\"DocNum\" AS NVARCHAR(30))
+                                FROM \"ODLN\" O
+                                INNER JOIN \"DLN1\" D ON O.\"DocEntry\" = D.\"DocEntry\"
+                                WHERE O.\"DocEntry\" = T0.\"U_DOCENTRYUSO\" AND D.\"ItemCode\" = T0.\"U_ITEMCODE\"
+                            ),
+                            (
+                                SELECT TOP 1 'TR-' || CAST(W.\"DocNum\" AS NVARCHAR(30))
+                                FROM \"OWTR\" W
+                                WHERE W.\"DocEntry\" = T0.\"U_DOCENTRYUSO\" AND T0.\"U_OBJTYPEUSO\" = 67
+                            ),
+                            ''
+                        ) AS \"Usado\"
+                    FROM \"@VALESINFO\" T0
+                    INNER JOIN \"OITM\" T1 ON T0.\"U_ITEMCODE\" = T1.\"ItemCode\"
+                    WHERE T0.\"U_DOCNUM\" = '{$docNum}'
+                      AND T0.\"U_ITEMCODE\" = '{$itemEsc}'
+                    ORDER BY TO_INT(T0.\"U_VALE\") ASC
+                ";
+
+                $rs    = odbc_exec($conn, $sql);
+                $vales = [];
+                $total = 0.0;
+
+                if ($rs) {
+                    while ($r = odbc_fetch_array($rs)) {
+                        $canc = strtoupper(trim((string) ($r['Cancelado'] ?? 'N')));
+                        $cant = (float) ($r['Cant'] ?? 0);
+                        if ($canc !== 'Y') {
+                            $total += $cant;
+                        }
+
+                        $vales[] = [
+                            'Code'        => trim($this->toUtf8($r['Code'] ?? '')),
+                            'ItemCode'    => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                            'ItemName'    => trim($this->toUtf8($r['ItemName'] ?? '')),
+                            'WhsCode'     => trim($this->toUtf8($r['WhsCode'] ?? '')),
+                            'Vale'        => trim($this->toUtf8($r['Vale'] ?? '')),
+                            'Cant'        => round($cant, 4),
+                            'Impreso'     => strtoupper(trim((string) ($r['Impreso'] ?? 'N'))),
+                            'Cancelado'   => $canc,
+                            'DocEntryUso' => (int) ($r['DocEntryUso'] ?? 0),
+                            'Usado'       => trim($this->toUtf8($r['Usado'] ?? '')),
+                        ];
+                    }
+                    odbc_free_result($rs);
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            return $this->response->setJSON([
+                'error' => false,
+                'vales' => $vales,
+                'total' => round($total, 4),
+                'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function createValesAjax()
+    {
+        try {
+            $idOrder     = (int) ($this->request->getPost('idOrder') ?? 0);
+            $itemCode    = trim((string) ($this->request->getPost('itemCode') ?? ''));
+            $almacen     = trim((string) ($this->request->getPost('almacen') ?? ''));
+            $nuevosVales = json_decode((string) ($this->request->getPost('nuevosVales') ?? '[]'), true);
+
+            if ($itemCode === '' || $almacen === '') {
+                throw new Exception('Artículo y almacén son obligatorios para generar vales.');
+            }
+            if (empty($nuevosVales) || !is_array($nuevosVales)) {
+                throw new Exception('No hay vales nuevos por crear.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('La Orden de Venta debe estar sincronizada en SAP.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $docEntry  = (int) $order['sapDocEntry'];
+            $docNum    = (string) $order['sapDocNum'];
+            $itemEsc   = str_replace("'", "''", $itemCode);
+            $almEsc    = str_replace("'", "''", $almacen);
+
+            $cantNuevaTotal = 0.0;
+            foreach ($nuevosVales as $nv) {
+                $c = (float) ($nv['cant'] ?? 0);
+                if ($c <= 0) {
+                    throw new Exception('Todos los vales deben tener cantidad mayor a cero.');
+                }
+                $cantNuevaTotal += $c;
+            }
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $rsLim = odbc_exec($conn, "
+                    SELECT
+                        (SELECT COALESCE(SUM(\"Quantity\"), 0) FROM \"RDR1\" WHERE \"DocEntry\" = {$docEntry} AND \"ItemCode\" = '{$itemEsc}') AS \"MaxPermitido\",
+                        (SELECT COALESCE(SUM(\"U_CANT\"), 0) FROM \"@VALESINFO\" WHERE \"U_DOCNUM\" = '{$docNum}' AND \"U_ITEMCODE\" = '{$itemEsc}' AND IFNULL(\"U_CANCEL\", 'N') <> 'Y') AS \"AcumuladoActual\"
+                    FROM DUMMY
+                ");
+                $lim = $rsLim ? odbc_fetch_array($rsLim) : null;
+                if ($rsLim) {
+                    odbc_free_result($rsLim);
+                }
+
+                $maxPermitido    = (float) ($lim['MaxPermitido'] ?? 0);
+                $acumuladoActual = (float) ($lim['AcumuladoActual'] ?? 0);
+
+                if ($maxPermitido <= 0) {
+                    throw new Exception("El artículo {$itemCode} no se encontró en la Orden #{$docNum}.");
+                }
+                if (($acumuladoActual + $cantNuevaTotal) > ($maxPermitido + 0.0001)) {
+                    throw new Exception(
+                        '¡Validación denegada! El acumulado (' . round($acumuladoActual + $cantNuevaTotal, 2)
+                        . ') excede el límite permitido [' . round($maxPermitido, 2) . '].'
+                    );
+                }
+
+                $rsFol  = odbc_exec($conn, "SELECT IFNULL(TO_INT(\"U_folioVale\"), 0) AS \"ActualVale\" FROM \"OWHS\" WHERE \"WhsCode\" = '{$almEsc}' LIMIT 1");
+                $rowFol = $rsFol ? odbc_fetch_array($rsFol) : null;
+                if ($rsFol) {
+                    odbc_free_result($rsFol);
+                }
+                if (!$rowFol) {
+                    throw new Exception("No se encontró el almacén '{$almacen}' en SAP.");
+                }
+
+                $numVale      = (int) ($rowFol['ActualVale'] ?? 0);
+                $folioInicial = $numVale;
+
+                $folioValeType = 'N';
+                $rsType        = @odbc_exec($conn, "SELECT \"TypeID\" FROM \"CUFD\" WHERE \"TableID\" = 'OWHS' AND \"AliasID\" = 'folioVale' LIMIT 1");
+                if ($rsType && ($rt = odbc_fetch_array($rsType))) {
+                    $folioValeType = strtoupper(trim((string) ($rt['TypeID'] ?? 'N')));
+                    odbc_free_result($rsType);
+                }
+
+                $rsCode   = @odbc_exec($conn, "SELECT IFNULL(MAX(CASE WHEN \"Code\" LIKE_REGEXPR '^[0-9]+$' THEN TO_INT(\"Code\") ELSE 0 END), 0) AS \"MaxCode\" FROM \"@VALESINFO\"");
+                $nextCode = ($rsCode && ($rc = odbc_fetch_array($rsCode))) ? (int) $rc['MaxCode'] : 0;
+                if ($rsCode) {
+                    odbc_free_result($rsCode);
+                }
+
+                $fechaHoy    = date('Y-m-d');
+                $registrosSL = [];
+
+                foreach ($nuevosVales as $nv) {
+                    $cant = (float) $nv['cant'];
+
+                    $numVale++;
+                    while (true) {
+                        $rsDup = odbc_exec($conn, "SELECT COUNT(*) AS \"Existe\" FROM \"@VALESINFO\" WHERE \"U_VALE\" = '{$numVale}' AND \"U_WHSCODE\" = '{$almEsc}'");
+                        $rDup  = $rsDup ? odbc_fetch_array($rsDup) : ['Existe' => 0];
+                        if ($rsDup) {
+                            odbc_free_result($rsDup);
+                        }
+                        if ((int) ($rDup['Existe'] ?? 0) > 0) {
+                            $numVale++;
+                        } else {
+                            break;
+                        }
+                    }
+
+                    $nextCode++;
+                    while (true) {
+                        $rsCDup = odbc_exec($conn, "SELECT COUNT(*) AS \"Existe\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$nextCode}'");
+                        $rCDup  = $rsCDup ? odbc_fetch_array($rsCDup) : ['Existe' => 0];
+                        if ($rsCDup) {
+                            odbc_free_result($rsCDup);
+                        }
+                        if ((int) ($rCDup['Existe'] ?? 0) > 0) {
+                            $nextCode++;
+                        } else {
+                            break;
+                        }
+                    }
+
+                    $registrosSL[] = [
+                        'Code'          => (string) $nextCode,
+                        'Name'          => (string) $nextCode,
+                        'U_OBJTYPE'     => '17',
+                        'U_DOCNUM'      => $docNum,
+                        'U_ITEMCODE'    => $itemCode,
+                        'U_VALE'        => (string) $numVale,
+                        'U_CANT'        => $cant,
+                        'U_IMP'         => 'N',
+                        'U_CANCEL'      => 'N',
+                        'U_DOCENTRYUSO' => 0,
+                        'U_WHSCODE'     => $almacen,
+                        'U_DOCDATE'     => $fechaHoy,
+                        'U_DOCENTRY'    => $docEntry,
+                    ];
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            $session = $this->openServiceLayerSession($idEmpresa);
+            $creados = [];
+            try {
+                foreach ($registrosSL as $reg) {
+                    $this->callServiceLayerWithSession($session, 'POST', 'U_VALESINFO', $reg);
+                    $creados[] = $reg['U_VALE'];
+                }
+
+                if ($numVale > $folioInicial) {
+                    $valFolio = ($folioValeType === 'N') ? $numVale : (string) $numVale;
+                    $whsKey   = rawurlencode($almacen);
+                    $this->callServiceLayerWithSession($session, 'PATCH', "Warehouses('{$whsKey}')", [
+                        'U_folioVale' => $valFolio,
+                    ]);
+                }
+            } finally {
+                $this->closeServiceLayerSession($session);
+            }
+
+            $this->orderLogModel->record([
+                'idOrder'     => $idOrder,
+                'uuidOrder'   => $order['UUID'] ?? null,
+                'sapDocEntry' => $docEntry,
+                'sapDocNum'   => (int) $docNum,
+                'action'      => 'VALES_CREATE',
+                'description' => 'Se generaron ' . count($creados) . " vales para {$itemCode} (Almacén {$almacen}, Folios: " . implode(', ', $creados) . ')',
+                'changes'     => [
+                    'itemCode'    => $itemCode,
+                    'almacen'     => $almacen,
+                    'folios'      => $creados,
+                    'cantTotal'   => $cantNuevaTotal,
+                    'nuevoConsec' => $numVale,
+                ],
+            ]);
+
+            return $this->response->setJSON([
+                'error'      => false,
+                'message'    => '¡Vales guardados en @VALESINFO y consecutivo actualizado en OWHS!',
+                'folios'     => $creados,
+                'nuevoFolio' => $numVale,
+                'token'      => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function cancelValesAjax()
+    {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $codes   = json_decode((string) ($this->request->getPost('codes') ?? '[]'), true);
+
+            if (empty($codes) || !is_array($codes)) {
+                throw new Exception('Seleccione al menos un vale para cancelar.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
+                throw new Exception('Orden de Venta no sincronizada en SAP.');
+            }
+
+            $idEmpresa  = (int) ($order['idEmpresa'] ?? 1);
+            $validCodes = [];
+            $warnings   = [];
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                foreach ($codes as $code) {
+                    $cClean = str_replace("'", "''", trim((string) $code));
+                    if ($cClean === '') {
+                        continue;
+                    }
+
+                    $rs  = odbc_exec($conn, "SELECT \"Code\", \"U_VALE\", IFNULL(\"U_CANCEL\", 'N') AS \"Canc\", IFNULL(\"U_DOCENTRYUSO\", 0) AS \"Uso\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$cClean}' LIMIT 1");
+                    $row = $rs ? odbc_fetch_array($rs) : null;
+                    if ($rs) {
+                        odbc_free_result($rs);
+                    }
+
+                    if (!$row) {
+                        $warnings[] = "Vale Code {$code} no encontrado.";
+                        continue;
+                    }
+                    if (strtoupper(trim((string) $row['Canc'])) === 'Y') {
+                        $warnings[] = "El vale #{$row['U_VALE']} ya está cancelado.";
+                        continue;
+                    }
+                    if ((int) ($row['Uso'] ?? 0) > 0) {
+                        $warnings[] = "El vale #{$row['U_VALE']} ya fue usado en doc {$row['Uso']}.";
+                        continue;
+                    }
+
+                    $validCodes[] = ['code' => trim((string) $row['Code']), 'vale' => trim((string) $row['U_VALE'])];
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            if (empty($validCodes)) {
+                throw new Exception(!empty($warnings) ? implode(' ', $warnings) : 'No hay vales elegibles para cancelar.');
+            }
+
+            $session = $this->openServiceLayerSession($idEmpresa);
+            try {
+                foreach ($validCodes as $vc) {
+                    $key = rawurlencode($vc['code']);
+                    $this->callServiceLayerWithSession($session, 'PATCH', "U_VALESINFO('{$key}')", [
+                        'U_CANCEL' => 'Y',
+                    ]);
+                }
+            } finally {
+                $this->closeServiceLayerSession($session);
+            }
+
+            $foliosCanc = array_column($validCodes, 'vale');
+            $this->orderLogModel->record([
+                'idOrder'     => $idOrder,
+                'uuidOrder'   => $order['UUID'] ?? null,
+                'sapDocEntry' => (int) $order['sapDocEntry'],
+                'sapDocNum'   => (int) $order['sapDocNum'],
+                'action'      => 'VALES_CANCEL',
+                'description' => 'Se cancelaron los vales: ' . implode(', ', $foliosCanc),
+                'changes'     => ['cancelados' => $foliosCanc, 'avisos' => $warnings],
+            ]);
+
+            $msg = 'Se cancelaron ' . count($foliosCanc) . ' vale(s) correctamente.';
+            if (!empty($warnings)) {
+                $msg .= ' Avisos: ' . implode(' ', $warnings);
+            }
+
+            return $this->response->setJSON([
+                'error'   => false,
+                'message' => $msg,
+                'token'   => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function reprintValesAjax()
+    {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $codes   = json_decode((string) ($this->request->getPost('codes') ?? '[]'), true);
+
+            if (empty($codes) || !is_array($codes)) {
+                throw new Exception('Seleccione al menos un vale para habilitar reimpresión.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
+                throw new Exception('Orden de Venta no sincronizada en SAP.');
+            }
+
+            $idEmpresa  = (int) ($order['idEmpresa'] ?? 1);
+            $validCodes = [];
+            $warnings   = [];
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                foreach ($codes as $code) {
+                    $cClean = str_replace("'", "''", trim((string) $code));
+                    if ($cClean === '') {
+                        continue;
+                    }
+
+                    $rs  = odbc_exec($conn, "SELECT \"Code\", \"U_VALE\", IFNULL(\"U_IMP\", 'N') AS \"Imp\", IFNULL(\"U_CANCEL\", 'N') AS \"Canc\", IFNULL(\"U_DOCENTRYUSO\", 0) AS \"Uso\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$cClean}' LIMIT 1");
+                    $row = $rs ? odbc_fetch_array($rs) : null;
+                    if ($rs) {
+                        odbc_free_result($rs);
+                    }
+
+                    if (!$row) {
+                        continue;
+                    }
+                    if (strtoupper(trim((string) $row['Canc'])) === 'Y') {
+                        $warnings[] = "El vale #{$row['U_VALE']} está cancelado.";
+                        continue;
+                    }
+                    if (strtoupper(trim((string) $row['Imp'])) !== 'Y') {
+                        $warnings[] = "El vale #{$row['U_VALE']} no está marcado como impreso.";
+                        continue;
+                    }
+                    if ((int) ($row['Uso'] ?? 0) > 0) {
+                        $warnings[] = "El vale #{$row['U_VALE']} ya fue usado en doc {$row['Uso']}.";
+                        continue;
+                    }
+
+                    $validCodes[] = ['code' => trim((string) $row['Code']), 'vale' => trim((string) $row['U_VALE'])];
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            if (empty($validCodes)) {
+                throw new Exception(!empty($warnings) ? implode(' ', $warnings) : 'No hay vales elegibles para reimprimir.');
+            }
+
+            $session = $this->openServiceLayerSession($idEmpresa);
+            try {
+                foreach ($validCodes as $vc) {
+                    $key = rawurlencode($vc['code']);
+                    $this->callServiceLayerWithSession($session, 'PATCH', "U_VALESINFO('{$key}')", [
+                        'U_IMP' => 'N',
+                    ]);
+                }
+            } finally {
+                $this->closeServiceLayerSession($session);
+            }
+
+            $foliosReimp = array_column($validCodes, 'vale');
+            $this->orderLogModel->record([
+                'idOrder'     => $idOrder,
+                'uuidOrder'   => $order['UUID'] ?? null,
+                'sapDocEntry' => (int) $order['sapDocEntry'],
+                'sapDocNum'   => (int) $order['sapDocNum'],
+                'action'      => 'VALES_REPRINT',
+                'description' => 'Se restableció U_IMP=N para reimpresión en vales: ' . implode(', ', $foliosReimp),
+            ]);
+
+            return $this->response->setJSON([
+                'error'   => false,
+                'message' => 'Se habilitó la reimpresión para ' . count($foliosReimp) . ' vale(s).',
+                'token'   => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'   => true,
+                'message' => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
+
+    // =========================================================================
+    // 11. CONEXIONES ODBC Y SERVICE LAYER (SESIÓN REUTILIZABLE + PATCH/204)
+    // =========================================================================
+
+    private function connectODBC(int $idEmpresa = 0)
+    {
+        $tableSL = $this->serviceLayerModel->table ?? 'sapservicelayer';
+        $builder = $this->serviceLayerModel->builder();
+        if ($idEmpresa > 0) {
+            $this->applyCompanyFilter($builder, $tableSL, $idEmpresa);
+        }
+        $dataConect = $builder->where('deleted_at', null)->get()->getRowArray()
+            ?: $this->serviceLayerModel->where('deleted_at', null)->first();
+
+        if (!$dataConect) {
+            throw new Exception('No se encontró configuración de conexión SAP.');
+        }
+
+        $conn = odbc_connect(
+            $dataConect['nameODBC'],
+            $dataConect['userODBC'],
+            $dataConect['passwordODBC']
+        );
+
+        if (!$conn) {
+            throw new Exception('Error conexión ODBC: ' . odbc_errormsg());
+        }
+
+        if (!odbc_exec($conn, 'SET SCHEMA "' . $dataConect['companyDB'] . '"')) {
+            throw new Exception('Error SET SCHEMA: ' . odbc_errormsg($conn));
+        }
+
+        return $conn;
+    }
+
+    private function openServiceLayerSession(int $idEmpresa): array
+    {
+        $tableSL = $this->serviceLayerModel->table ?? 'sapservicelayer';
+        $builder = $this->serviceLayerModel->builder();
+        if ($idEmpresa > 0) {
+            $this->applyCompanyFilter($builder, $tableSL, $idEmpresa);
+        }
+        $dataConect = $builder->where('deleted_at', null)->get()->getRowArray()
+            ?: $this->serviceLayerModel->where('deleted_at', null)->first();
+
+        if (!$dataConect) {
+            throw new Exception('No se encontró configuración de Service Layer.');
+        }
+
+        $baseUrl     = trim((string) ($dataConect['urlServiceLayer'] ?? $dataConect['url'] ?? ''), " \t\n\r\0\x0B/");
+        $port        = trim((string) ($dataConect['port'] ?? $dataConect['portServiceLayer'] ?? ''));
+        $companyDB   = trim((string) ($dataConect['companyDB'] ?? $dataConect['CompanyDB'] ?? ''));
+        $userSAP     = trim((string) ($dataConect['username'] ?? $dataConect['userSAP'] ?? $dataConect['user'] ?? ''));
+        $passwordSAP = (string) ($dataConect['password'] ?? $dataConect['passwordSAP'] ?? '');
+
+        if ($companyDB === '' || $userSAP === '' || $passwordSAP === '') {
+            throw new Exception('Credenciales de Service Layer incompletas (companyDB, username o password).');
+        }
+
+        if ($port !== '' && strpos($baseUrl, ':' . $port) === false) {
+            if (preg_match('#^(https?://[^/]+)(/.*)?$#i', $baseUrl, $m)) {
+                $baseUrl = $m[1] . ':' . $port . ($m[2] ?? '');
+            }
+        }
+        if (strpos($baseUrl, '/b1s/v') === false) {
+            $baseUrl .= '/b1s/v1';
+        }
+
+        $loginPayload = json_encode([
+            'CompanyDB' => $companyDB,
+            'UserName'  => $userSAP,
+            'Password'  => $passwordSAP,
+        ], JSON_UNESCAPED_UNICODE);
+
+        $chLogin = curl_init("{$baseUrl}/Login");
+        curl_setopt_array($chLogin, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $loginPayload,
+            CURLOPT_HTTPHEADER     => [
+                'Content-Type: application/json',
+                'Content-Length: ' . strlen($loginPayload),
+            ],
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => false,
+            CURLOPT_HEADER         => true,
+            CURLOPT_TIMEOUT        => 30,
+        ]);
+
+        $loginResult   = curl_exec($chLogin);
+        $curlErrLogin  = curl_error($chLogin);
+        $httpCodeLogin = curl_getinfo($chLogin, CURLINFO_HTTP_CODE);
+        $headerSize    = curl_getinfo($chLogin, CURLINFO_HEADER_SIZE);
+        $headersLogin  = substr((string) $loginResult, 0, $headerSize);
+        $bodyLogin     = substr((string) $loginResult, $headerSize);
+        curl_close($chLogin);
+
+        if ($loginResult === false) {
+            throw new Exception("No se pudo conectar al Service Layer ({$baseUrl}): {$curlErrLogin}");
+        }
+
+        if ($httpCodeLogin < 200 || $httpCodeLogin >= 300) {
+            $err = json_decode($bodyLogin, true)['error']['message']['value'] ?? $bodyLogin;
+            throw new Exception("Error Login Service Layer ({$userSAP} / {$companyDB}): {$err}");
+        }
+
+        preg_match_all('/^Set-Cookie:\s*([^;]*)/mi', $headersLogin, $matches);
+        $cookies = implode('; ', $matches[1] ?? []);
+
+        return [
+            'baseUrl' => $baseUrl,
+            'cookies' => $cookies,
+        ];
+    }
+
+    private function callServiceLayerWithSession(array $session, string $method, string $endpoint, array $payload = []): array
+    {
+        $verb    = strtoupper($method);
+        $headers = ["Cookie: {$session['cookies']}"];
+        $opts    = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CUSTOMREQUEST  => $verb,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => false,
+            CURLOPT_TIMEOUT        => 60,
+        ];
+
+        if ($verb !== 'GET' && $verb !== 'DELETE') {
+            $jsonBody                 = json_encode($payload, JSON_UNESCAPED_UNICODE);
+            $headers[]                = 'Content-Type: application/json';
+            $headers[]                = 'Content-Length: ' . strlen($jsonBody);
+            $opts[CURLOPT_POSTFIELDS] = $jsonBody;
+        }
+        $opts[CURLOPT_HTTPHEADER] = $headers;
+
+        $ch = curl_init($session['baseUrl'] . '/' . ltrim($endpoint, '/'));
+        curl_setopt_array($ch, $opts);
+        $result   = curl_exec($ch);
+        $curlErr  = curl_error($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($result === false) {
+            throw new Exception("Error de red en Service Layer ({$endpoint}): {$curlErr}");
+        }
+
+        if ($httpCode === 204) {
+            return [];
+        }
+
+        $decoded = json_decode((string) $result, true);
+        if ($httpCode < 200 || $httpCode >= 300) {
+            $msg = $decoded['error']['message']['value'] ?? $result;
+            throw new Exception("SAP rechazó {$endpoint} ({$httpCode}): {$msg}");
+        }
+
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    private function closeServiceLayerSession(array $session): void
+    {
+        if (empty($session['baseUrl']) || empty($session['cookies'])) {
+            return;
+        }
+        $chLogout = curl_init("{$session['baseUrl']}/Logout");
+        curl_setopt_array($chLogout, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_HTTPHEADER     => ["Cookie: {$session['cookies']}"],
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => false,
+            CURLOPT_TIMEOUT        => 5,
+        ]);
+        @curl_exec($chLogout);
+        curl_close($chLogout);
+    }
+
+    private function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, array $payload = []): array
+    {
+        $session = $this->openServiceLayerSession($idEmpresa);
+        try {
+            return $this->callServiceLayerWithSession($session, $method, $endpoint, $payload);
+        } finally {
+            $this->closeServiceLayerSession($session);
+        }
+    }
+
+    private function toUtf8($value): string
+    {
+        if (is_null($value)) {
+            return '';
+        }
+        if (mb_check_encoding((string) $value, 'UTF-8')) {
+            return (string) $value;
+        }
+        return mb_convert_encoding((string) $value, 'UTF-8', 'ISO-8859-1');
+    }
+}

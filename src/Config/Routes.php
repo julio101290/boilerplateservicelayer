@@ -987,9 +987,9 @@ $routes->group('admin', function ($routes) {
                 $routes->get('report', 'SupplierStatementSAPController::report');
             });
 
-$routes->group('inventoryMovementsSAP', [
+    $routes->group('inventoryMovementsSAP', [
         'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-        'filter'    => 'permission:inventoryMovementsSAP-permission',
+        'filter' => 'permission:inventoryMovementsSAP-permission',
             ], function ($routes) {
                 $routes->get('/', 'InventoryMovementsSAPController::index');
                 $routes->post('getBranchesAjax', 'InventoryMovementsSAPController::getBranchesAjax');
@@ -1002,5 +1002,49 @@ $routes->group('inventoryMovementsSAP', [
                 $routes->post('getChangeLogAjax', 'InventoryMovementsSAPController::getChangeLogAjax');
                 $routes->get('report', 'InventoryMovementsSAPController::report');
                 $routes->get('exportCsv', 'InventoryMovementsSAPController::exportCsv');
+            });
+
+    // =========================================================================
+    // ÓRDENES DE VENTA SAP (ORDR) + VALES + COPIAR DE / A + MAPA RELACIONES
+    // =========================================================================
+    $routes->group('salesOrdersSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:salesOrdersSAP-permission',
+            ], static function ($routes) {
+                $routes->get('', 'SalesOrdersSAPController::index');
+                $routes->get('newOrder', 'SalesOrdersSAPController::newOrder');
+                $routes->get('edit/(:segment)', 'SalesOrdersSAPController::editOrder/$1');
+
+                // Contexto y catálogos ODBC
+                $routes->post('getUserContextAjax', 'SalesOrdersSAPController::getUserContextAjax');
+                $routes->post('getClientsSAPAjax', 'SalesOrdersSAPController::getClientsSAPAjax');
+                $routes->post('getClientDataSAPAjax', 'SalesOrdersSAPController::getClientDataSAPAjax');
+                $routes->post('getProductsSAPAjax', 'SalesOrdersSAPController::getProductsSAPAjax');
+                $routes->post('getCatalogsSAPAjax', 'SalesOrdersSAPController::getCatalogsSAPAjax');
+
+                // Copiar de Oferta (OQUT)
+                $routes->post('getOpenQuotesSAPAjax', 'SalesOrdersSAPController::getOpenQuotesSAPAjax');
+                $routes->post('getQuoteLinesSAPAjax', 'SalesOrdersSAPController::getQuoteLinesSAPAjax');
+
+                // CRUD local, Log y Envío a SAP (ORDR)
+                $routes->post('save', 'SalesOrdersSAPController::save');
+                $routes->post('showOrderDetails', 'SalesOrdersSAPController::showOrderDetails');
+                $routes->post('sendToSAP', 'SalesOrdersSAPController::sendToSAP');
+                $routes->delete('delete/(:num)', 'SalesOrdersSAPController::delete/$1');
+
+                // Log de modificaciones y Mapa de Relaciones
+                $routes->post('getOrderLogsAjax', 'SalesOrdersSAPController::getOrderLogsAjax');
+                $routes->post('getRelationshipMapAjax', 'SalesOrdersSAPController::getRelationshipMapAjax');
+
+                // Copiar A (Entrega ODLN / Factura OINV)
+                $routes->post('getCopyToPreviewAjax', 'SalesOrdersSAPController::getCopyToPreviewAjax');
+                $routes->post('copyToSAPDocument', 'SalesOrdersSAPController::copyToSAPDocument');
+
+                // Módulo de Vales (@VALESINFO + OWHS.U_folioVale)
+                $routes->post('getValesItemsAjax', 'SalesOrdersSAPController::getValesItemsAjax');
+                $routes->post('getValesListAjax', 'SalesOrdersSAPController::getValesListAjax');
+                $routes->post('createValesAjax', 'SalesOrdersSAPController::createValesAjax');
+                $routes->post('cancelValesAjax', 'SalesOrdersSAPController::cancelValesAjax');
+                $routes->post('reprintValesAjax', 'SalesOrdersSAPController::reprintValesAjax');
             });
 });
