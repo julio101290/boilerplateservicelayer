@@ -1334,7 +1334,7 @@ class QuotesSAPController extends BaseController {
         $puestoVendedor = 'Asesor Comercial';
         $idUsuarioCreador = (int) ($vendedor->id ?? $quote['idVendedor'] ?? 0);
         if ($idUsuarioCreador > 0 && service('authorization')->inGroup('Gerentes-de-ventas', $idUsuarioCreador)) {
-            $puestoVendedor = 'Gerente comercial';
+            $puestoVendedor = 'Gerente de ventas';
         }
 
         $metodoPagoDesc = $this->resolverDescripcionCatalogoSAT('metodoPago', (string) ($quote['metodoPago'] ?? ''));
