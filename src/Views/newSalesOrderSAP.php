@@ -74,7 +74,7 @@
                     <input type="hidden" id="listaProductos" name="listaProductos" value='<?= esc(json_encode($productos, JSON_UNESCAPED_UNICODE)) ?>'>
 
                     <!-- Banner visible cuando la Orden proviene de una Oferta (Copiar de) -->
-                    <div id="bannerBaseQuote" class="alert alert-info py-1 px-2 mb-3 d-flex justify-content-between align-items-center <?= empty($baseDocNum) ? 'd-none' : '' ?>">
+                    <div id="bannerBaseQuote" class="alert alert-info py-1 px-2 mb-3 justify-content-between align-items-center <?= empty($baseDocNum) ? 'd-none' : 'd-flex' ?>">
                         <div>
                             <i class="fas fa-link mr-1"></i>
                             <strong>Documento Base:</strong> Oferta de Venta SAP <strong>#<span id="lblBaseDocNum"><?= esc($baseDocNum) ?></span></strong>
@@ -657,7 +657,8 @@
                 data: function (params) {
                     return csrfData({
                         searchTerm: params.term || '',
-                        idEmpresa: $('#idEmpresa').val()
+                        idEmpresa: $('#idEmpresa').val(),
+                        bplIdSAP:   $('#bplIdSAP').val()
                     });
                 },
                 processResults: function (res) {
@@ -692,12 +693,24 @@
             if (porcIva !== undefined) {
                 $('#porcIva').val(porcIva);
             }
+            
+            if (!isInitializing) {
+                $('#cardCode').val(null).trigger('change');
+                $('#cardName, #rfc').val('');
+            }
+            
             cargarContextoUsuario(false);
         });
 
         $('#seriesSAP').on('change', function () {
             var sName = $(this).find('option:selected').attr('data-seriesname') || '';
             $('#seriesName').val(sName);
+        });
+        
+        $('#cardCode').on('select2:select', function (e) {
+            var d = e.params.data || {};
+            if (d.cardName) $('#cardName').val(d.cardName);
+            if (d.rfc !== undefined) $('#rfc').val(d.rfc);
         });
 
         $('#idPriceList').on('change', function () {
@@ -863,7 +876,7 @@
                 $('#baseDocNum').val(h.baseDocNum || docNum);
                 $('#lblBaseDocNum').text(h.baseDocNum || docNum);
                 $('#lblBaseEntry').text(h.baseEntry || docEntry);
-                $('#bannerBaseQuote').removeClass('d-none');
+                $('#bannerBaseQuote').removeClass('d-none').addClass('d-flex');
 
                 if (h.numAtCard)     $('#numAtCard').val(h.numAtCard);
                 if (h.groupNum)      $('#groupNum').val(String(h.groupNum)).trigger('change');
@@ -893,7 +906,7 @@
 
         $('#btnClearBaseQuote').on('click', function () {
             $('#baseType, #baseEntry, #baseDocNum').val('');
-            $('#bannerBaseQuote').addClass('d-none');
+            $('#bannerBaseQuote').removeClass('d-flex').addClass('d-none');
             $('.linea-basetype, .linea-baseentry, .linea-baseline').val('');
             serializarPartidas();
             Toast.fire({ icon: 'info', title: 'Oferta base desvinculada. La orden se enviará independiente.' });

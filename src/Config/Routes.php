@@ -1046,5 +1046,7 @@ $routes->group('admin', function ($routes) {
                 $routes->post('createValesAjax', 'SalesOrdersSAPController::createValesAjax');
                 $routes->post('cancelValesAjax', 'SalesOrdersSAPController::cancelValesAjax');
                 $routes->post('reprintValesAjax', 'SalesOrdersSAPController::reprintValesAjax');
+                
+                $routes->get('printVales/(:num)', 'SalesOrdersSAPController::printVales/$1');
             });
 });

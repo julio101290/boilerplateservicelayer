@@ -289,6 +289,10 @@
                         <button type="button" id="btnReimpVales" class="btn btn-warning btn-sm">
                             <i class="fas fa-print mr-1"></i> Habilitar Reimpresión
                         </button>
+                        
+                        <button type="button" id="btnImprimirValesPDF" class="btn btn-info btn-sm ml-1">
+                            <i class="fas fa-file-pdf mr-1"></i> Imprimir Vales PDF
+                        </button>
                     </div>
                     <div class="form-inline">
                         <label class="mr-2 font-weight-bold mb-0">Total activo:</label>
@@ -1151,6 +1155,36 @@
                     Swal.fire('Validación', res.message, 'warning');
                 }
             }, 'json');
+        });
+        
+        
+        $('#btnImprimirValesPDF').on('click', function () {
+            var idOrder = valesState.idOrder;
+            if (!idOrder) return;
+
+            // Si hay checkboxes seleccionados de vales ya guardados en SAP, imprime esos;
+            // si no seleccionó ninguno, imprime todos los pendientes (U_IMP = N) del artículo actual
+            var selCodes = valesState.rows
+                .filter(r => r.sel && r.esNuevo === 0 && r.cancelado !== 'Y')
+                .map(r => r.code);
+
+            var params = ['markPrinted=1', 'v=' + Date.now()];
+            if (selCodes.length > 0) {
+                params.push('codes=' + encodeURIComponent(selCodes.join(',')));
+            } else {
+                var itemCode = $('#valesCbArt').val();
+                if (itemCode) {
+                    params.push('itemCode=' + encodeURIComponent(itemCode));
+                }
+            }
+
+            var url = "<?= base_url('admin/salesOrdersSAP/printVales') ?>/" + idOrder + '?' + params.join('&');
+            window.open(url, '_blank');
+
+            // Refrescar el grid a los 2 segundos para que aparezca Impreso = Y
+            setTimeout(function () {
+                $('#valesCbArt').trigger('change');
+            }, 2200);
         });
 
         $('#btnCrearValesSAP').on('click', function () {

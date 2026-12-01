@@ -18,8 +18,8 @@ use julio101290\boilerplateservicelayer\Models\User_pricelistModel;
 use julio101290\boilerplateservicelayer\Models\QuotesSAPModel;
 use julio101290\boilerplateservicelayer\Libraries\QuoteTemplateSecurity;
 
-class QuotesSAPController extends BaseController
-{
+class QuotesSAPController extends BaseController {
+
     use ResponseTrait;
 
     protected $log;
@@ -34,18 +34,17 @@ class QuotesSAPController extends BaseController
     protected $quotesSAPModel;
     public $catalogosSAT;
 
-    public function __construct()
-    {
-        $this->log                 = new LogModel();
-        $this->empresa             = new EmpresasModel();
-        $this->sucursales          = new BranchofficesModel();
-        $this->serviceLayerModel   = new SapservicelayerModel();
-        $this->users               = new UserModel();
-        $this->userSapLink         = new User_sap_linkModel();
-        $this->employeeSapLink     = new Employee_sap_linkModel();
+    public function __construct() {
+        $this->log = new LogModel();
+        $this->empresa = new EmpresasModel();
+        $this->sucursales = new BranchofficesModel();
+        $this->serviceLayerModel = new SapservicelayerModel();
+        $this->users = new UserModel();
+        $this->userSapLink = new User_sap_linkModel();
+        $this->employeeSapLink = new Employee_sap_linkModel();
         $this->linkSapBranchOffice = new Link_sap_branchofficeModel();
-        $this->userPricelistModel  = new User_pricelistModel();
-        $this->quotesSAPModel      = new QuotesSAPModel();
+        $this->userPricelistModel = new User_pricelistModel();
+        $this->quotesSAPModel = new QuotesSAPModel();
 
         if (class_exists('\julio101290\boilerplateCFDI\Libraries\CatalogosSAT')) {
             $this->catalogosSAT = new \julio101290\boilerplateCFDI\Libraries\CatalogosSAT();
@@ -58,8 +57,7 @@ class QuotesSAPController extends BaseController
      * Filtra de forma segura por empresa detectando automáticamente si la columna
      * en la tabla se llama `idEmpresa`, `companie` o `idCompany`.
      */
-    private function applyCompanyFilter($target, string $tableName, $companyVal)
-    {
+    private function applyCompanyFilter($target, string $tableName, $companyVal) {
         $db = \Config\Database::connect();
         if (!$db->tableExists($tableName)) {
             return $target;
@@ -89,35 +87,34 @@ class QuotesSAPController extends BaseController
     // 1. LISTADO PRINCIPAL DE COTIZACIONES SAP (DATATABLE MARIADB + FLUJO SAP)
     // =========================================================================
 
-    public function index()
-    {
+    public function index() {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $idUser              = (int) user()->id;
+        $idUser = (int) user()->id;
         $titulos["empresas"] = $this->empresa->mdlEmpresasPorUsuario($idUser);
-        $empresasID          = count($titulos["empresas"]) === 0 ? [0] : array_column($titulos["empresas"], "id");
+        $empresasID = count($titulos["empresas"]) === 0 ? [0] : array_column($titulos["empresas"], "id");
 
         // Sucursales a las que el usuario tiene derecho
         $allowedBranches = $this->getAllowedBranchIdsForUser($idUser, $empresasID);
-        $canViewAll      = has_permission('quotesSAP-view-all') || in_groups('super-admin');
-        $canAuthorize    = has_permission('quotesSAP-authorize') || in_groups('super-admin');
+        $canViewAll = has_permission('quotesSAP-view-all') || in_groups('super-admin');
+        $canAuthorize = has_permission('quotesSAP-authorize') || in_groups('super-admin');
 
         if ($this->request->isAJAX()) {
             $request = service('request');
 
-            $draw         = (int) $request->getGet('draw');
-            $start        = (int) $request->getGet('start');
-            $length       = (int) $request->getGet('length');
-            $searchValue  = trim($request->getGet('search')['value'] ?? '');
-            $fechaIni     = trim($request->getGet('fechaInicial') ?? '');
-            $fechaFin     = trim($request->getGet('fechaFinal') ?? '');
+            $draw = (int) $request->getGet('draw');
+            $start = (int) $request->getGet('start');
+            $length = (int) $request->getGet('length');
+            $searchValue = trim($request->getGet('search')['value'] ?? '');
+            $fechaIni = trim($request->getGet('fechaInicial') ?? '');
+            $fechaFin = trim($request->getGet('fechaFinal') ?? '');
             $statusFilter = trim($request->getGet('status') ?? '');
 
             $orderColumnIndex = (int) ($request->getGet('order')[0]['column'] ?? 0);
-            $orderDir         = strtolower($request->getGet('order')[0]['dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+            $orderDir = strtolower($request->getGet('order')[0]['dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
 
             $columns = [
                 'id',
@@ -164,23 +161,23 @@ class QuotesSAPController extends BaseController
 
             if ($searchValue !== '') {
                 $builder->groupStart()
-                    ->like('codigo', $searchValue)
-                    ->orLike('cardCode', $searchValue)
-                    ->orLike('cardName', $searchValue)
-                    ->orLike('cotizarA', $searchValue)
-                    ->orLike('nombreVendedor', $searchValue)
-                    ->orLike('sapDocNum', $searchValue)
-                    ->orLike('folioFacturaStatus', $searchValue)
-                    ->groupEnd();
+                        ->like('codigo', $searchValue)
+                        ->orLike('cardCode', $searchValue)
+                        ->orLike('cardName', $searchValue)
+                        ->orLike('cotizarA', $searchValue)
+                        ->orLike('nombreVendedor', $searchValue)
+                        ->orLike('sapDocNum', $searchValue)
+                        ->orLike('folioFacturaStatus', $searchValue)
+                        ->groupEnd();
             }
 
             $recordsFiltered = $builder->countAllResults(false);
 
             $data = $builder
-                ->orderBy($orderField, $orderDir)
-                ->limit($length, $start)
-                ->get()
-                ->getResultArray();
+                    ->orderBy($orderField, $orderDir)
+                    ->limit($length, $start)
+                    ->get()
+                    ->getResultArray();
 
             // Consultar en SAP HANA si las cotizaciones sincronizadas ya tienen Pedido (ORDR) o Factura (OINV)
             $data = $this->enrichQuotesWithSAPFlow($data);
@@ -193,7 +190,7 @@ class QuotesSAPController extends BaseController
                 }
 
                 if (!empty($row['sapInvoiceNum'])) {
-                    $row['statusComputed']     = 'FAC';
+                    $row['statusComputed'] = 'FAC';
                     $row['folioFacturaStatus'] = (string) $row['sapInvoiceNum'];
                 } elseif (!empty($row['sapOrderNum'])) {
                     $row['statusComputed'] = 'PED';
@@ -212,15 +209,15 @@ class QuotesSAPController extends BaseController
             unset($row);
 
             return $this->response->setJSON([
-                'draw'            => $draw,
-                'recordsTotal'    => $recordsTotal,
-                'recordsFiltered' => $recordsFiltered,
-                'data'            => $data
+                        'draw' => $draw,
+                        'recordsTotal' => $recordsTotal,
+                        'recordsFiltered' => $recordsFiltered,
+                        'data' => $data
             ]);
         }
 
-        $titulos["title"]        = 'Administración de Cotizaciones SAP';
-        $titulos["subtitle"]     = 'Control de cotizaciones por sucursal y lista de precios';
+        $titulos["title"] = 'Administración de Cotizaciones SAP';
+        $titulos["subtitle"] = 'Control de cotizaciones por sucursal y lista de precios';
         $titulos["canAuthorize"] = $canAuthorize;
 
         return view('julio101290\boilerplateservicelayer\Views\quotesSAP', $titulos);
@@ -230,15 +227,14 @@ class QuotesSAPController extends BaseController
      * Consulta en lote por ODBC en SAP HANA si las cotizaciones (OQUT) ya pasaron
      * a Orden de Venta (ORDR) o Factura de Deudores (OINV) y sincroniza el estatus local.
      */
-    private function enrichQuotesWithSAPFlow(array $rows): array
-    {
+    private function enrichQuotesWithSAPFlow(array $rows): array {
         if (empty($rows)) {
             return $rows;
         }
 
         $byCompany = [];
         foreach ($rows as $idx => $r) {
-            $rows[$idx]['sapOrderNum']   = '';
+            $rows[$idx]['sapOrderNum'] = '';
             $rows[$idx]['sapInvoiceNum'] = '';
 
             if ((int) ($r['sapSynced'] ?? 0) === 1 && (int) ($r['sapDocEntry'] ?? 0) > 0) {
@@ -258,7 +254,7 @@ class QuotesSAPController extends BaseController
             }
 
             try {
-                $conn   = $this->connectODBC((int) $idEmpresa);
+                $conn = $this->connectODBC((int) $idEmpresa);
                 $inList = implode(',', array_map('intval', $docEntries));
 
                 $sql = "
@@ -302,6 +298,7 @@ class QuotesSAPController extends BaseController
                 }
                 odbc_close($conn);
             } catch (Throwable $ignore) {
+                
             }
         }
 
@@ -312,12 +309,12 @@ class QuotesSAPController extends BaseController
             }
             if (!empty($r['sapInvoiceNum']) && ($r['status'] !== 'FAC' || $r['folioFacturaStatus'] !== $r['sapInvoiceNum'])) {
                 $this->quotesSAPModel->update($idQuote, [
-                    'status'             => 'FAC',
+                    'status' => 'FAC',
                     'folioFacturaStatus' => (string) $r['sapInvoiceNum']
                 ]);
             } elseif (empty($r['sapInvoiceNum']) && !empty($r['sapOrderNum']) && $r['status'] !== 'PED' && $r['status'] !== 'FAC') {
                 $this->quotesSAPModel->update($idQuote, [
-                    'status'             => 'PED',
+                    'status' => 'PED',
                     'folioFacturaStatus' => (string) $r['sapOrderNum']
                 ]);
             }
@@ -330,37 +327,35 @@ class QuotesSAPController extends BaseController
     // 2. CREAR / EDITAR COTIZACIÓN SAP
     // =========================================================================
 
-    public function newQuote()
-    {
+    public function newQuote() {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $idUser   = (int) user()->id;
+        $idUser = (int) user()->id;
         $userName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
 
-        $titulos             = $this->buildQuoteFormData($idUser, $userName);
-        $titulos["title"]    = "Crear Cotización SAP";
+        $titulos = $this->buildQuoteFormData($idUser, $userName);
+        $titulos["title"] = "Crear Cotización SAP";
         $titulos["subtitle"] = "Captura de cotización";
 
         return view('julio101290\boilerplateservicelayer\Views\newQuoteSAP', $titulos);
     }
 
-    public function editQuote($uuid)
-    {
+    public function editQuote($uuid) {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $idUser   = (int) user()->id;
+        $idUser = (int) user()->id;
         $userName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
 
-        $empresas        = $this->empresa->mdlEmpresasPorUsuario($idUser);
-        $empresasID      = count($empresas) === 0 ? [0] : array_column($empresas, "id");
+        $empresas = $this->empresa->mdlEmpresasPorUsuario($idUser);
+        $empresasID = count($empresas) === 0 ? [0] : array_column($empresas, "id");
         $allowedBranches = $this->getAllowedBranchIdsForUser($idUser, $empresasID);
-        $canViewAll      = has_permission('quotesSAP-view-all') || in_groups('super-admin');
+        $canViewAll = has_permission('quotesSAP-view-all') || in_groups('super-admin');
 
         $this->applyCompanyFilter($this->quotesSAPModel, 'quotes_sap', $empresasID);
         $this->quotesSAPModel->whereIn('idSucursal', $allowedBranches);
@@ -375,19 +370,18 @@ class QuotesSAPController extends BaseController
             return redirect()->to(base_url('admin/quotesSAP'))->with('error', 'Cotización no encontrada o sin permiso de acceso.');
         }
 
-        $titulos             = $this->buildQuoteFormData($idUser, $userName, $quote);
-        $titulos["title"]    = "Editar Cotización #" . $quote["codigo"];
+        $titulos = $this->buildQuoteFormData($idUser, $userName, $quote);
+        $titulos["title"] = "Editar Cotización #" . $quote["codigo"];
         $titulos["subtitle"] = "Cliente: " . $quote["cardCode"] . " - " . $quote["cardName"];
 
         return view('julio101290\boilerplateservicelayer\Views\newQuoteSAP', $titulos);
     }
 
-    private function buildQuoteFormData(int $idUser, string $userName, ?array $quote = null): array
-    {
-        $empresas    = $this->empresa->mdlEmpresasPorUsuario($idUser);
-        $idEmpresa   = $quote ? (int) ($quote['idEmpresa'] ?? $quote['companie'] ?? 1) : (int) ($empresas[0]['id'] ?? 1);
+    private function buildQuoteFormData(int $idUser, string $userName, ?array $quote = null): array {
+        $empresas = $this->empresa->mdlEmpresasPorUsuario($idUser);
+        $idEmpresa = $quote ? (int) ($quote['idEmpresa'] ?? $quote['companie'] ?? 1) : (int) ($empresas[0]['id'] ?? 1);
         $fechaActual = date('Y-m-d');
-        $fechaVenc   = date('Y-m-d', strtotime($fechaActual . ' + 7 days'));
+        $fechaVenc = date('Y-m-d', strtotime($fechaActual . ' + 7 days'));
 
         $metodosPago = [
             ['id' => 'PUE', 'texto' => 'Pago en una sola exhibición'],
@@ -412,37 +406,37 @@ class QuotesSAPController extends BaseController
         ];
 
         return [
-            'empresas'         => $empresas,
-            'idQuote'          => $quote['id'] ?? 0,
-            'idEmpresa'        => $idEmpresa,
-            'idSucursal'       => $quote['idSucursal'] ?? 0,
-            'whsCode'          => $quote['whsCode'] ?? '',
-            'idPriceList'      => $quote['idPriceList'] ?? 0,
-            'idVendedor'       => $quote['idVendedor'] ?? $idUser,
-            'nombreVendedor'   => $quote['nombreVendedor'] ?? $userName,
-            'codigo'           => $quote['codigo'] ?? 1,
-            'cardCode'         => $quote['cardCode'] ?? '',
-            'cardName'         => $quote['cardName'] ?? '',
-            'fecha'            => $quote['fecha'] ?? $fechaActual,
+            'empresas' => $empresas,
+            'idQuote' => $quote['id'] ?? 0,
+            'idEmpresa' => $idEmpresa,
+            'idSucursal' => $quote['idSucursal'] ?? 0,
+            'whsCode' => $quote['whsCode'] ?? '',
+            'idPriceList' => $quote['idPriceList'] ?? 0,
+            'idVendedor' => $quote['idVendedor'] ?? $idUser,
+            'nombreVendedor' => $quote['nombreVendedor'] ?? $userName,
+            'codigo' => $quote['codigo'] ?? 1,
+            'cardCode' => $quote['cardCode'] ?? '',
+            'cardName' => $quote['cardName'] ?? '',
+            'fecha' => $quote['fecha'] ?? $fechaActual,
             'fechaVencimiento' => $quote['fechaVencimiento'] ?? $fechaVenc,
-            'cotizarA'         => $quote['cotizarA'] ?? '',
-            'observaciones'    => $quote['observaciones'] ?? '',
-            'plazoEntrega'     => $quote['plazoEntrega'] ?? '',
-            'codigoPostal'     => $quote['codigoPostal'] ?? '',
-            'telefono'         => $quote['telefono'] ?? '',
-            'metodoPago'       => $quote['metodoPago'] ?? 'PUE',
-            'formaPago'        => $quote['formaPago'] ?? '03',
-            'usoCFDI'          => $quote['usoCFDI'] ?? 'G01',
-            'porcIva'          => $quote['porcIva'] ?? 16,
-            'neto'             => number_format((float) ($quote['neto'] ?? 0), 2, '.', ''),
-            'impuesto'         => number_format((float) ($quote['impuesto'] ?? 0), 2, '.', ''),
-            'total'            => number_format((float) ($quote['total'] ?? 0), 2, '.', ''),
-            'productos'        => !empty($quote['productos']) ? json_decode($quote['productos'], true) : [],
-            'sapSynced'        => (int) ($quote['sapSynced'] ?? 0),
-            'uuid'             => $quote['UUID'] ?? generaUUID(),
-            'metodosPago'      => $metodosPago,
-            'formasPago'       => $formasPago,
-            'usosCFDI'         => $usosCFDI,
+            'cotizarA' => $quote['cotizarA'] ?? '',
+            'observaciones' => $quote['observaciones'] ?? '',
+            'plazoEntrega' => $quote['plazoEntrega'] ?? '',
+            'codigoPostal' => $quote['codigoPostal'] ?? '',
+            'telefono' => $quote['telefono'] ?? '',
+            'metodoPago' => $quote['metodoPago'] ?? 'PUE',
+            'formaPago' => $quote['formaPago'] ?? '03',
+            'usoCFDI' => $quote['usoCFDI'] ?? 'G01',
+            'porcIva' => $quote['porcIva'] ?? 16,
+            'neto' => number_format((float) ($quote['neto'] ?? 0), 2, '.', ''),
+            'impuesto' => number_format((float) ($quote['impuesto'] ?? 0), 2, '.', ''),
+            'total' => number_format((float) ($quote['total'] ?? 0), 2, '.', ''),
+            'productos' => !empty($quote['productos']) ? json_decode($quote['productos'], true) : [],
+            'sapSynced' => (int) ($quote['sapSynced'] ?? 0),
+            'uuid' => $quote['UUID'] ?? generaUUID(),
+            'metodosPago' => $metodosPago,
+            'formasPago' => $formasPago,
+            'usosCFDI' => $usosCFDI,
         ];
     }
 
@@ -450,11 +444,10 @@ class QuotesSAPController extends BaseController
     // 3. PERMISOS POR USUARIO: SUCURSALES, LISTAS DE PRECIOS Y ALMACENES
     // =========================================================================
 
-    public function getUserContextAjax()
-    {
+    public function getUserContextAjax() {
         try {
-            $idUser     = (int) user()->id;
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? $this->request->getPost('companie') ?? 0);
+            $idUser = (int) user()->id;
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? $this->request->getPost('companie') ?? 0);
             $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
 
             $sucursales = $this->getUserBranchesWithSAP($idUser, $idEmpresa);
@@ -464,37 +457,36 @@ class QuotesSAPController extends BaseController
             }
 
             $listasPrecios = $this->getUserPriceLists($idUser, $idEmpresa);
-            $almacenes     = $this->getUserWarehouses($idUser, $idEmpresa, $idSucursal);
-            $nextFolio     = $this->quotesSAPModel->getNextFolio($idEmpresa, $idSucursal);
+            $almacenes = $this->getUserWarehouses($idUser, $idEmpresa, $idSucursal);
+            $nextFolio = $this->quotesSAPModel->getNextFolio($idEmpresa, $idSucursal);
 
             return $this->response->setJSON([
-                'error'         => false,
-                'token'         => csrf_hash(),
-                'sucursales'    => $sucursales,
-                'listasPrecios' => $listasPrecios,
-                'almacenes'     => $almacenes,
-                'nextFolio'     => $nextFolio,
+                        'error' => false,
+                        'token' => csrf_hash(),
+                        'sucursales' => $sucursales,
+                        'listasPrecios' => $listasPrecios,
+                        'almacenes' => $almacenes,
+                        'nextFolio' => $nextFolio,
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash()
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash()
             ]);
         }
     }
 
-    private function getAllowedBranchIdsForUser(int $idUser, array $empresasID): array
-    {
+    private function getAllowedBranchIdsForUser(int $idUser, array $empresasID): array {
         $db = \Config\Database::connect();
 
         if ($db->tableExists('usuarios_sucursal')) {
             $rows = $db->table('usuarios_sucursal')
-                ->select('idSucursal')
-                ->where('idUsuario', $idUser)
-                ->where('status', 'on')
-                ->get()
-                ->getResultArray();
+                    ->select('idSucursal')
+                    ->where('idUsuario', $idUser)
+                    ->where('status', 'on')
+                    ->get()
+                    ->getResultArray();
 
             if (!empty($rows)) {
                 return array_column($rows, 'idSucursal');
@@ -508,18 +500,17 @@ class QuotesSAPController extends BaseController
         return !empty($rows) ? array_column($rows, 'id') : [0];
     }
 
-    private function getUserBranchesWithSAP(int $idUser, int $idEmpresa): array
-    {
-        $db         = \Config\Database::connect();
+    private function getUserBranchesWithSAP(int $idUser, int $idEmpresa): array {
+        $db = \Config\Database::connect();
         $allowedIds = $this->getAllowedBranchIdsForUser($idUser, [$idEmpresa]);
 
         $builder = $this->sucursales->builder();
         $this->applyCompanyFilter($builder, 'branchoffices', $idEmpresa);
         $localBranches = $builder
-            ->whereIn('id', $allowedIds)
-            ->where('deleted_at', null)
-            ->get()
-            ->getResultArray();
+                ->whereIn('id', $allowedIds)
+                ->where('deleted_at', null)
+                ->get()
+                ->getResultArray();
 
         if (empty($localBranches)) {
             return [];
@@ -539,12 +530,12 @@ class QuotesSAPController extends BaseController
         $sapIvaByBpl = [];
         try {
             $conn = $this->connectODBC($idEmpresa);
-            $rs   = @odbc_exec($conn, 'SELECT "BPLId", "BPLName", "U_Impuesto" FROM "OBPL" WHERE "Disabled" = \'N\'');
+            $rs = @odbc_exec($conn, 'SELECT "BPLId", "BPLName", "U_Impuesto" FROM "OBPL" WHERE "Disabled" = \'N\'');
             if ($rs) {
                 while ($row = odbc_fetch_array($rs)) {
                     $bplId = (int) $row['BPLId'];
                     $sapIvaByBpl[$bplId] = [
-                        'name'    => $this->toUtf8($row['BPLName'] ?? ''),
+                        'name' => $this->toUtf8($row['BPLName'] ?? ''),
                         'porcIva' => isset($row['U_Impuesto']) ? (float) $row['U_Impuesto'] : 16.0
                     ];
                 }
@@ -552,29 +543,29 @@ class QuotesSAPController extends BaseController
             }
             odbc_close($conn);
         } catch (Throwable $ignore) {
+            
         }
 
         $result = [];
         foreach ($localBranches as $br) {
-            $idSuc    = (int) $br['id'];
-            $bplId    = $mapBpl[$idSuc] ?? (int) ($br['key'] ?? $idSuc);
+            $idSuc = (int) $br['id'];
+            $bplId = $mapBpl[$idSuc] ?? (int) ($br['key'] ?? $idSuc);
             $ivaLocal = isset($br['tax']) && is_numeric($br['tax']) && (float) $br['tax'] > 0 ? (float) $br['tax'] : null;
-            $ivaSap   = $ivaLocal ?? ($sapIvaByBpl[$bplId]['porcIva'] ?? 16.0);
-            $nombre   = ($br['key'] ?? $idSuc) . ' - ' . ($br['name'] ?? $sapIvaByBpl[$bplId]['name'] ?? 'Sucursal');
+            $ivaSap = $ivaLocal ?? ($sapIvaByBpl[$bplId]['porcIva'] ?? 16.0);
+            $nombre = ($br['key'] ?? $idSuc) . ' - ' . ($br['name'] ?? $sapIvaByBpl[$bplId]['name'] ?? 'Sucursal');
 
             $result[] = [
                 'idSucursal' => $idSuc,
-                'bplIdSAP'   => $bplId,
-                'text'       => $nombre,
-                'porcIva'    => $ivaSap
+                'bplIdSAP' => $bplId,
+                'text' => $nombre,
+                'porcIva' => $ivaSap
             ];
         }
 
         return $result;
     }
 
-    private function getUserPriceLists(int $idUser, int $idEmpresa): array
-    {
+    private function getUserPriceLists(int $idUser, int $idEmpresa): array {
         $db = \Config\Database::connect();
         if (!$db->tableExists('user_pricelist')) {
             return [];
@@ -585,43 +576,40 @@ class QuotesSAPController extends BaseController
 
         if ($db->fieldExists('iduser', 'user_pricelist')) {
             $builder->groupStart()
-                ->where('iduser', $idUser)
-                ->orWhere('iduser', 0)
-            ->groupEnd();
+                    ->where('iduser', $idUser)
+                    ->orWhere('iduser', 0)
+                    ->groupEnd();
         }
 
         $rows = $builder
-            ->where('deleted_at', null)
-            ->orderBy('idPriceList', 'ASC')
-            ->get()
-            ->getResultArray();
+                ->where('deleted_at', null)
+                ->orderBy('idPriceList', 'ASC')
+                ->get()
+                ->getResultArray();
 
         $lists = [];
         foreach ($rows as $r) {
             $lists[] = [
-                'id'   => $r['idPriceList'],
-                'text' => !empty($r['namePriceList'])
-                    ? $r['namePriceList']
-                    : ($r['idPriceList'] . ' - Lista ' . $r['idPriceList'])
+                'id' => $r['idPriceList'],
+                'text' => !empty($r['namePriceList']) ? $r['namePriceList'] : ($r['idPriceList'] . ' - Lista ' . $r['idPriceList'])
             ];
         }
 
         return $lists;
     }
 
-    private function getUserWarehouses(int $idUser, int $idEmpresa, int $idSucursal): array
-    {
+    private function getUserWarehouses(int $idUser, int $idEmpresa, int $idSucursal): array {
         $bplIdSAP = 0;
-        $db       = \Config\Database::connect();
+        $db = \Config\Database::connect();
 
         if ($db->tableExists('link_sap_branchoffice')) {
             $enlBuilder = $this->linkSapBranchOffice->builder();
             $this->applyCompanyFilter($enlBuilder, 'link_sap_branchoffice', $idEmpresa);
             $enlace = $enlBuilder
-                ->where('idBranchOffice', $idSucursal)
-                ->where('deleted_at', null)
-                ->get()
-                ->getRowArray();
+                    ->where('idBranchOffice', $idSucursal)
+                    ->where('deleted_at', null)
+                    ->get()
+                    ->getRowArray();
 
             if ($enlace && !empty($enlace['idBranchOfficeSAP'])) {
                 $bplIdSAP = (int) $enlace['idBranchOfficeSAP'];
@@ -631,9 +619,9 @@ class QuotesSAPController extends BaseController
         $allowedWhsCodes = [];
         foreach (['user_warehouse', 'usuarios_almacen', 'user_warehouses'] as $whsTable) {
             if ($db->tableExists($whsTable)) {
-                $fields  = $db->getFieldNames($whsTable);
+                $fields = $db->getFieldNames($whsTable);
                 $userCol = in_array('iduser', $fields) ? 'iduser' : (in_array('idUsuario', $fields) ? 'idUsuario' : 'idUser');
-                $whsCol  = in_array('whsCode', $fields) ? 'whsCode' : (in_array('idAlmacen', $fields) ? 'idAlmacen' : 'warehouse');
+                $whsCol = in_array('whsCode', $fields) ? 'whsCode' : (in_array('idAlmacen', $fields) ? 'idAlmacen' : 'warehouse');
 
                 $q = $db->table($whsTable)->where($userCol, $idUser);
                 $this->applyCompanyFilter($q, $whsTable, $idEmpresa);
@@ -650,7 +638,7 @@ class QuotesSAPController extends BaseController
 
         $warehouses = [];
         try {
-            $conn  = $this->connectODBC($idEmpresa);
+            $conn = $this->connectODBC($idEmpresa);
             $where = ' WHERE "Locked" = \'N\' ';
 
             if ($bplIdSAP > 0) {
@@ -659,17 +647,17 @@ class QuotesSAPController extends BaseController
 
             if (!empty($allowedWhsCodes)) {
                 $escapedCodes = array_map(fn($c) => "'" . str_replace("'", "''", trim((string) $c)) . "'", $allowedWhsCodes);
-                $where       .= ' AND "WhsCode" IN (' . implode(',', $escapedCodes) . ') ';
+                $where .= ' AND "WhsCode" IN (' . implode(',', $escapedCodes) . ') ';
             }
 
             $sql = 'SELECT "WhsCode", "WhsName" FROM "OWHS" ' . $where . ' ORDER BY "WhsCode" ASC';
-            $rs  = odbc_exec($conn, $sql);
+            $rs = odbc_exec($conn, $sql);
             if ($rs) {
                 while ($row = odbc_fetch_array($rs)) {
-                    $code         = trim($this->toUtf8($row['WhsCode']));
-                    $name         = trim($this->toUtf8($row['WhsName']));
+                    $code = trim($this->toUtf8($row['WhsCode']));
+                    $name = trim($this->toUtf8($row['WhsName']));
                     $warehouses[] = [
-                        'id'   => $code,
+                        'id' => $code,
                         'text' => "{$code} - {$name}"
                     ];
                 }
@@ -687,32 +675,31 @@ class QuotesSAPController extends BaseController
     // 4. BUSCADORES AJAX SAP: CLIENTES (OCRD) Y PRODUCTOS CON PRECIO > 0
     // =========================================================================
 
-    public function getClientsSAPAjax()
-    {
+    public function getClientsSAPAjax() {
         try {
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
             $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
 
-            $conn  = $this->connectODBC($idEmpresa);
+            $conn = $this->connectODBC($idEmpresa);
             $where = ' WHERE "CardType" = \'C\' AND "validFor" = \'Y\' AND "frozenFor" = \'N\' ';
 
             if ($searchTerm !== '') {
                 $escaped = str_replace("'", "''", $searchTerm);
-                $where  .= " AND (UPPER(\"CardCode\") LIKE UPPER('%{$escaped}%') OR UPPER(\"CardName\") LIKE UPPER('%{$escaped}%') OR UPPER(\"LicTradNum\") LIKE UPPER('%{$escaped}%')) ";
+                $where .= " AND (UPPER(\"CardCode\") LIKE UPPER('%{$escaped}%') OR UPPER(\"CardName\") LIKE UPPER('%{$escaped}%') OR UPPER(\"LicTradNum\") LIKE UPPER('%{$escaped}%')) ";
             }
 
             $sql = 'SELECT "CardCode", "CardName", "LicTradNum" FROM "OCRD" ' . $where . ' ORDER BY "CardName" ASC LIMIT 30';
-            $rs  = odbc_exec($conn, $sql);
+            $rs = odbc_exec($conn, $sql);
 
             $results = [];
             if ($rs) {
                 while ($row = odbc_fetch_array($rs)) {
-                    $code      = trim($this->toUtf8($row['CardCode']));
-                    $name      = trim($this->toUtf8($row['CardName']));
-                    $rfc       = trim($this->toUtf8($row['LicTradNum'] ?? ''));
+                    $code = trim($this->toUtf8($row['CardCode']));
+                    $name = trim($this->toUtf8($row['CardName']));
+                    $rfc = trim($this->toUtf8($row['LicTradNum'] ?? ''));
                     $results[] = [
-                        'id'       => $code,
-                        'text'     => "{$code} - {$name}" . ($rfc ? " ({$rfc})" : ''),
+                        'id' => $code,
+                        'text' => "{$code} - {$name}" . ($rfc ? " ({$rfc})" : ''),
                         'cardName' => $name
                     ];
                 }
@@ -721,25 +708,24 @@ class QuotesSAPController extends BaseController
             odbc_close($conn);
 
             return $this->response->setJSON([
-                'token'   => csrf_hash(),
-                'results' => $results
+                        'token' => csrf_hash(),
+                        'results' => $results
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON(['token' => csrf_hash(), 'results' => []]);
         }
     }
 
-    public function getClientDataSAPAjax()
-    {
+    public function getClientDataSAPAjax() {
         try {
             $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
-            $cardCode  = trim((string) ($this->request->getPost('cardCode') ?? ''));
+            $cardCode = trim((string) ($this->request->getPost('cardCode') ?? ''));
 
             if ($cardCode === '') {
                 return $this->response->setJSON(['token' => csrf_hash(), 'telefono' => '', 'codigoPostal' => '']);
             }
 
-            $conn      = $this->connectODBC($idEmpresa);
+            $conn = $this->connectODBC($idEmpresa);
             $codeClean = str_replace("'", "''", $cardCode);
 
             $sql = "
@@ -749,19 +735,19 @@ class QuotesSAPController extends BaseController
                 LIMIT 1
             ";
 
-            $rs   = odbc_exec($conn, $sql);
+            $rs = odbc_exec($conn, $sql);
             $data = [
-                'cardName'     => '',
-                'telefono'     => '',
+                'cardName' => '',
+                'telefono' => '',
                 'codigoPostal' => '',
-                'listNum'      => ''
+                'listNum' => ''
             ];
 
             if ($rs && ($row = odbc_fetch_array($rs))) {
-                $data['cardName']     = trim($this->toUtf8($row['CardName'] ?? ''));
-                $data['telefono']     = trim($this->toUtf8($row['Phone1'] ?: ($row['Cellular'] ?? '')));
+                $data['cardName'] = trim($this->toUtf8($row['CardName'] ?? ''));
+                $data['telefono'] = trim($this->toUtf8($row['Phone1'] ?: ($row['Cellular'] ?? '')));
                 $data['codigoPostal'] = trim($this->toUtf8($row['ZipCode'] ?? ''));
-                $data['listNum']      = (int) ($row['ListNum'] ?? 0);
+                $data['listNum'] = (int) ($row['ListNum'] ?? 0);
                 odbc_free_result($rs);
             }
             odbc_close($conn);
@@ -773,56 +759,51 @@ class QuotesSAPController extends BaseController
         }
     }
 
-    public function getProductsSAPAjax()
-    {
-        $idUser      = (int) user()->id;
-        $idEmpresa   = (int) ($this->request->getPost('idEmpresa') ?? 0);
+    public function getProductsSAPAjax() {
+        $idUser = (int) user()->id;
+        $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
         $idPriceList = (int) ($this->request->getPost('idPriceList') ?? 0);
-        $whsCode     = trim((string) ($this->request->getPost('whsCode') ?? ''));
-        $draw        = (int) ($this->request->getPost('draw') ?? 1);
-        $start       = (int) ($this->request->getPost('start') ?? 0);
-        $length      = (int) ($this->request->getPost('length') ?? 10);
+        $whsCode = trim((string) ($this->request->getPost('whsCode') ?? ''));
+        $draw = (int) ($this->request->getPost('draw') ?? 1);
+        $start = (int) ($this->request->getPost('start') ?? 0);
+        $length = (int) ($this->request->getPost('length') ?? 10);
         $searchValue = trim((string) ($this->request->getPost('search')['value'] ?? ''));
 
         $plBuilder = $this->userPricelistModel->builder();
         $this->applyCompanyFilter($plBuilder, 'user_pricelist', $idEmpresa);
         $hasAccessList = $plBuilder
-            ->groupStart()
+                ->groupStart()
                 ->where('iduser', $idUser)
                 ->orWhere('iduser', 0)
-            ->groupEnd()
-            ->where('idPriceList', $idPriceList)
-            ->where('deleted_at', null)
-            ->get()
-            ->getRowArray();
+                ->groupEnd()
+                ->where('idPriceList', $idPriceList)
+                ->where('deleted_at', null)
+                ->get()
+                ->getRowArray();
 
         if (!$hasAccessList || $idPriceList <= 0) {
             return $this->response->setJSON([
-                'draw'            => $draw,
-                'recordsTotal'    => 0,
-                'recordsFiltered' => 0,
-                'data'            => [],
-                'token'           => csrf_hash()
+                        'draw' => $draw,
+                        'recordsTotal' => 0,
+                        'recordsFiltered' => 0,
+                        'data' => [],
+                        'token' => csrf_hash()
             ]);
         }
 
         try {
-            $conn     = $this->connectODBC($idEmpresa);
+            $conn = $this->connectODBC($idEmpresa);
             $whsClean = str_replace("'", "''", $whsCode);
 
-            $joinWhs   = $whsClean !== ''
-                ? " LEFT JOIN \"OITW\" T2 ON T0.\"ItemCode\" = T2.\"ItemCode\" AND T2.\"WhsCode\" = '{$whsClean}' "
-                : "";
-            $selectWhs = $whsClean !== ''
-                ? ' COALESCE(T2."OnHand", 0) AS "Stock" '
-                : ' COALESCE(T0."OnHand", 0) AS "Stock" ';
+            $joinWhs = $whsClean !== '' ? " LEFT JOIN \"OITW\" T2 ON T0.\"ItemCode\" = T2.\"ItemCode\" AND T2.\"WhsCode\" = '{$whsClean}' " : "";
+            $selectWhs = $whsClean !== '' ? ' COALESCE(T2."OnHand", 0) AS "Stock" ' : ' COALESCE(T0."OnHand", 0) AS "Stock" ';
 
             // Excluir artículos con precio <= 0
             $where = " WHERE T0.\"SellItem\" = 'Y' AND T0.\"validFor\" = 'Y' AND T0.\"frozenFor\" = 'N' AND T1.\"PriceList\" = {$idPriceList} AND T1.\"Price\" > 0 ";
 
             if ($searchValue !== '') {
                 $escaped = str_replace("'", "''", $searchValue);
-                $where  .= " AND (UPPER(T0.\"ItemCode\") LIKE UPPER('%{$escaped}%') OR UPPER(T0.\"ItemName\") LIKE UPPER('%{$escaped}%')) ";
+                $where .= " AND (UPPER(T0.\"ItemCode\") LIKE UPPER('%{$escaped}%') OR UPPER(T0.\"ItemName\") LIKE UPPER('%{$escaped}%')) ";
             }
 
             $sqlCount = "
@@ -831,8 +812,8 @@ class QuotesSAPController extends BaseController
                 INNER JOIN \"ITM1\" T1 ON T0.\"ItemCode\" = T1.\"ItemCode\"
                 {$where}
             ";
-            $rsCount      = odbc_exec($conn, $sqlCount);
-            $rowCount     = $rsCount ? odbc_fetch_array($rsCount) : ['Total' => 0];
+            $rsCount = odbc_exec($conn, $sqlCount);
+            $rowCount = $rsCount ? odbc_fetch_array($rsCount) : ['Total' => 0];
             $recordsTotal = (int) ($rowCount['Total'] ?? 0);
             if ($rsCount) {
                 odbc_free_result($rsCount);
@@ -858,22 +839,22 @@ class QuotesSAPController extends BaseController
             ";
 
             $rsData = odbc_exec($conn, $sqlPaged);
-            $data   = [];
+            $data = [];
 
             if ($rsData) {
                 while ($row = odbc_fetch_array($rsData)) {
                     $itemCode = trim($this->toUtf8($row['ItemCode']));
                     $itemName = trim($this->toUtf8($row['ItemName']));
-                    $unidad   = trim($this->toUtf8($row['InvntryUom'] ?: ($row['SalUnitMsr'] ?? 'PZA')));
-                    $price    = round((float) ($row['Price'] ?? 0), 2);
-                    $stock    = round((float) ($row['Stock'] ?? 0), 2);
+                    $unidad = trim($this->toUtf8($row['InvntryUom'] ?: ($row['SalUnitMsr'] ?? 'PZA')));
+                    $price = round((float) ($row['Price'] ?? 0), 2);
+                    $stock = round((float) ($row['Stock'] ?? 0), 2);
 
                     $data[] = [
                         'ItemCode' => $itemCode,
                         'ItemName' => $itemName,
-                        'Unidad'   => $unidad ?: 'PZA',
-                        'Price'    => $price,
-                        'Stock'    => $stock,
+                        'Unidad' => $unidad ?: 'PZA',
+                        'Price' => $price,
+                        'Stock' => $stock,
                     ];
                 }
                 odbc_free_result($rsData);
@@ -881,20 +862,20 @@ class QuotesSAPController extends BaseController
             odbc_close($conn);
 
             return $this->response->setJSON([
-                'draw'            => $draw,
-                'recordsTotal'    => $recordsTotal,
-                'recordsFiltered' => $recordsTotal,
-                'data'            => $data,
-                'token'           => csrf_hash()
+                        'draw' => $draw,
+                        'recordsTotal' => $recordsTotal,
+                        'recordsFiltered' => $recordsTotal,
+                        'data' => $data,
+                        'token' => csrf_hash()
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'draw'            => $draw,
-                'recordsTotal'    => 0,
-                'recordsFiltered' => 0,
-                'data'            => [],
-                'error'           => $e->getMessage(),
-                'token'           => csrf_hash()
+                        'draw' => $draw,
+                        'recordsTotal' => 0,
+                        'recordsFiltered' => 0,
+                        'data' => [],
+                        'error' => $e->getMessage(),
+                        'token' => csrf_hash()
             ]);
         }
     }
@@ -903,27 +884,26 @@ class QuotesSAPController extends BaseController
     // 5. GUARDAR, AUTORIZAR, ELIMINAR Y ENVIAR A SAP SERVICE LAYER (OQUT)
     // =========================================================================
 
-    public function save()
-    {
+    public function save() {
         $auth = service('authentication');
         if (!$auth->check()) {
             return $this->response->setJSON(['error' => true, 'message' => 'Sesión expirada.', 'token' => csrf_hash()]);
         }
 
-        $idUser   = (int) user()->id;
+        $idUser = (int) user()->id;
         $userName = user()->username;
         $fullName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
-        $datos    = $this->request->getPost();
+        $datos = $this->request->getPost();
 
         try {
-            $idQuote     = (int) ($datos['idQuote'] ?? 0);
-            $idEmpresa   = (int) ($datos['idEmpresa'] ?? 0);
-            $idSucursal  = (int) ($datos['idSucursal'] ?? 0);
+            $idQuote = (int) ($datos['idQuote'] ?? 0);
+            $idEmpresa = (int) ($datos['idEmpresa'] ?? 0);
+            $idSucursal = (int) ($datos['idSucursal'] ?? 0);
             $idPriceList = (int) ($datos['idPriceList'] ?? 0);
-            $whsCode     = trim((string) ($datos['whsCode'] ?? ''));
-            $cardCode    = trim((string) ($datos['cardCode'] ?? ''));
-            $uuid        = trim((string) ($datos['UUID'] ?? generaUUID()));
-            $productos   = json_decode((string) ($datos['listaProductos'] ?? '[]'), true);
+            $whsCode = trim((string) ($datos['whsCode'] ?? ''));
+            $cardCode = trim((string) ($datos['cardCode'] ?? ''));
+            $uuid = trim((string) ($datos['UUID'] ?? generaUUID()));
+            $productos = json_decode((string) ($datos['listaProductos'] ?? '[]'), true);
 
             if ($idEmpresa <= 0 || $idSucursal <= 0 || $idPriceList <= 0) {
                 throw new Exception('Seleccione Empresa, Sucursal y Lista de Precios válidas.');
@@ -936,8 +916,8 @@ class QuotesSAPController extends BaseController
             }
 
             $sucursalRow = $this->sucursales->find($idSucursal);
-            $tplName     = !empty($sucursalRow['quoteTemplate']) ? $sucursalRow['quoteTemplate'] : 'quote_pdf_template.html';
-            $tplCheck    = QuoteTemplateSecurity::validateTemplate($tplName);
+            $tplName = !empty($sucursalRow['quoteTemplate']) ? $sucursalRow['quoteTemplate'] : 'quote_pdf_template.html';
+            $tplCheck = QuoteTemplateSecurity::validateTemplate($tplName);
             if (!$tplCheck['valid']) {
                 throw new Exception($tplCheck['error']);
             }
@@ -945,29 +925,29 @@ class QuotesSAPController extends BaseController
             $plBuilder = $this->userPricelistModel->builder();
             $this->applyCompanyFilter($plBuilder, 'user_pricelist', $idEmpresa);
             $validList = $plBuilder
-                ->groupStart()
+                    ->groupStart()
                     ->where('iduser', $idUser)
                     ->orWhere('iduser', 0)
-                ->groupEnd()
-                ->where('idPriceList', $idPriceList)
-                ->where('deleted_at', null)
-                ->get()
-                ->getRowArray();
+                    ->groupEnd()
+                    ->where('idPriceList', $idPriceList)
+                    ->where('deleted_at', null)
+                    ->get()
+                    ->getRowArray();
 
             if (!$validList) {
                 throw new Exception('No tienes permiso para cotizar con la Lista de Precios seleccionada.');
             }
 
-            $db       = \Config\Database::connect();
+            $db = \Config\Database::connect();
             $bplIdSAP = $idSucursal;
             if ($db->tableExists('link_sap_branchoffice')) {
                 $enlBuilder = $this->linkSapBranchOffice->builder();
                 $this->applyCompanyFilter($enlBuilder, 'link_sap_branchoffice', $idEmpresa);
                 $enlaceSucursal = $enlBuilder
-                    ->where('idBranchOffice', $idSucursal)
-                    ->where('deleted_at', null)
-                    ->get()
-                    ->getRowArray();
+                        ->where('idBranchOffice', $idSucursal)
+                        ->where('deleted_at', null)
+                        ->get()
+                        ->getRowArray();
                 if ($enlaceSucursal && !empty($enlaceSucursal['idBranchOfficeSAP'])) {
                     $bplIdSAP = (int) $enlaceSucursal['idBranchOfficeSAP'];
                 }
@@ -981,102 +961,100 @@ class QuotesSAPController extends BaseController
             $codigo = $existing ? (int) $existing['codigo'] : $this->quotesSAPModel->getNextFolio($idEmpresa, $idSucursal);
 
             $saveData = [
-                'idEmpresa'        => $idEmpresa,
-                'idSucursal'       => $idSucursal,
-                'bplIdSAP'         => $bplIdSAP,
-                'whsCode'          => $whsCode,
-                'idPriceList'      => $idPriceList,
-                'namePriceList'    => $validList['namePriceList'] ?? (string) $idPriceList,
-                'idVendedor'       => $existing['idVendedor'] ?? $idUser,
-                'nombreVendedor'   => $existing['nombreVendedor'] ?? $fullName,
-                'codigo'           => $codigo,
-                'cardCode'         => $cardCode,
-                'cardName'         => trim((string) ($datos['cardName'] ?? '')),
-                'fecha'            => !empty($datos['fecha']) ? date('Y-m-d', strtotime($datos['fecha'])) : date('Y-m-d'),
+                'idEmpresa' => $idEmpresa,
+                'idSucursal' => $idSucursal,
+                'bplIdSAP' => $bplIdSAP,
+                'whsCode' => $whsCode,
+                'idPriceList' => $idPriceList,
+                'namePriceList' => $validList['namePriceList'] ?? (string) $idPriceList,
+                'idVendedor' => $existing['idVendedor'] ?? $idUser,
+                'nombreVendedor' => $existing['nombreVendedor'] ?? $fullName,
+                'codigo' => $codigo,
+                'cardCode' => $cardCode,
+                'cardName' => trim((string) ($datos['cardName'] ?? '')),
+                'fecha' => !empty($datos['fecha']) ? date('Y-m-d', strtotime($datos['fecha'])) : date('Y-m-d'),
                 'fechaVencimiento' => !empty($datos['fechaVencimiento']) ? date('Y-m-d', strtotime($datos['fechaVencimiento'])) : date('Y-m-d', strtotime('+7 days')),
-                'cotizarA'         => trim((string) ($datos['cotizarA'] ?? '')),
-                'observaciones'    => trim((string) ($datos['observaciones'] ?? '')),
-                'plazoEntrega'     => trim((string) ($datos['plazoEntrega'] ?? '')),
-                'codigoPostal'     => trim((string) ($datos['codigoPostal'] ?? '')),
-                'telefono'         => trim((string) ($datos['telefono'] ?? '')),
-                'metodoPago'       => trim((string) ($datos['metodoPago'] ?? 'PUE')),
-                'formaPago'        => trim((string) ($datos['formaPago'] ?? '03')),
-                'usoCFDI'          => trim((string) ($datos['usoCFDI'] ?? 'G01')),
-                'porcIva'          => (float) ($datos['porcIva'] ?? 16),
-                'neto'             => (float) ($datos['neto'] ?? 0),
-                'impuesto'         => (float) ($datos['impuesto'] ?? 0),
-                'total'            => (float) ($datos['total'] ?? 0),
-                'productos'        => json_encode($productos, JSON_UNESCAPED_UNICODE),
-                'UUID'             => $uuid,
+                'cotizarA' => trim((string) ($datos['cotizarA'] ?? '')),
+                'observaciones' => trim((string) ($datos['observaciones'] ?? '')),
+                'plazoEntrega' => trim((string) ($datos['plazoEntrega'] ?? '')),
+                'codigoPostal' => trim((string) ($datos['codigoPostal'] ?? '')),
+                'telefono' => trim((string) ($datos['telefono'] ?? '')),
+                'metodoPago' => trim((string) ($datos['metodoPago'] ?? 'PUE')),
+                'formaPago' => trim((string) ($datos['formaPago'] ?? '03')),
+                'usoCFDI' => trim((string) ($datos['usoCFDI'] ?? 'G01')),
+                'porcIva' => (float) ($datos['porcIva'] ?? 16),
+                'neto' => (float) ($datos['neto'] ?? 0),
+                'impuesto' => (float) ($datos['impuesto'] ?? 0),
+                'total' => (float) ($datos['total'] ?? 0),
+                'productos' => json_encode($productos, JSON_UNESCAPED_UNICODE),
+                'UUID' => $uuid,
             ];
 
             if (!$existing) {
                 $saveData['status'] = 'PEN';
                 $this->quotesSAPModel->insert($saveData);
                 $idQuote = (int) $this->quotesSAPModel->getInsertID();
-                $msgLog  = "Se creó cotización #{$codigo} UUID: {$uuid}";
+                $msgLog = "Se creó cotización #{$codigo} UUID: {$uuid}";
             } else {
                 $idQuote = (int) $existing['id'];
                 $this->quotesSAPModel->update($idQuote, $saveData);
-                $msgLog  = "Se actualizó cotización #{$codigo} UUID: {$uuid}";
+                $msgLog = "Se actualizó cotización #{$codigo} UUID: {$uuid}";
             }
 
             $this->log->save([
                 'description' => $msgLog,
-                'user'        => $userName
+                'user' => $userName
             ]);
 
             return $this->response->setJSON([
-                'error'   => false,
-                'message' => "Cotización #{$codigo} guardada correctamente.",
-                'idQuote' => $idQuote,
-                'uuid'    => $uuid,
-                'token'   => csrf_hash()
+                        'error' => false,
+                        'message' => "Cotización #{$codigo} guardada correctamente.",
+                        'idQuote' => $idQuote,
+                        'uuid' => $uuid,
+                        'token' => csrf_hash()
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash()
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash()
             ]);
         }
     }
 
-    public function showQuoteDetails()
-    {
+    public function showQuoteDetails() {
         $idQuote = (int) ($this->request->getPost('idQuote') ?? 0);
-        $quote   = $this->quotesSAPModel->find($idQuote);
+        $quote = $this->quotesSAPModel->find($idQuote);
 
         $items = ($quote && !empty($quote['productos'])) ? json_decode($quote['productos'], true) : [];
-        $out   = [];
+        $out = [];
 
         foreach ($items as $idx => $it) {
             $out[] = [
-                'renglon'     => $idx + 1,
-                'clave'       => $it['clave'] ?? '',
+                'renglon' => $idx + 1,
+                'clave' => $it['clave'] ?? '',
                 'descripcion' => $it['descripcion'] ?? '',
-                'unidad'      => $it['unidad'] ?? 'PZA',
-                'cantidad'    => number_format((float) ($it['cantidad'] ?? 0), 2),
-                'precio'      => '$' . number_format((float) ($it['precio'] ?? 0), 2),
-                'total'       => '$' . number_format((float) ($it['total'] ?? 0), 2),
+                'unidad' => $it['unidad'] ?? 'PZA',
+                'cantidad' => number_format((float) ($it['cantidad'] ?? 0), 2),
+                'precio' => '$' . number_format((float) ($it['precio'] ?? 0), 2),
+                'total' => '$' . number_format((float) ($it['total'] ?? 0), 2),
             ];
         }
 
         return $this->response->setJSON([
-            'data'  => $out,
-            'token' => csrf_hash()
+                    'data' => $out,
+                    'token' => csrf_hash()
         ]);
     }
 
-    public function changeStatus()
-    {
+    public function changeStatus() {
         try {
             if (!has_permission('quotesSAP-authorize') && !in_groups('super-admin')) {
                 throw new Exception('No tienes permiso (quotesSAP-authorize) para autorizar o cambiar el estatus de cotizaciones.');
             }
 
-            $idQuote      = (int) ($this->request->getPost('idQuote') ?? 0);
-            $status       = strtoupper(trim((string) ($this->request->getPost('status') ?? 'PEN')));
+            $idQuote = (int) ($this->request->getPost('idQuote') ?? 0);
+            $status = strtoupper(trim((string) ($this->request->getPost('status') ?? 'PEN')));
             $folioFactura = trim((string) ($this->request->getPost('folioFacturaStatus') ?? ''));
 
             $quote = $this->quotesSAPModel->find($idQuote);
@@ -1085,31 +1063,30 @@ class QuotesSAPController extends BaseController
             }
 
             $this->quotesSAPModel->update($idQuote, [
-                'status'             => $status,
+                'status' => $status,
                 'folioFacturaStatus' => $folioFactura
             ]);
 
             $this->log->save([
                 'description' => "Cambio de estatus cotización #{$quote['codigo']} a {$status}",
-                'user'        => user()->username
+                'user' => user()->username
             ]);
 
             return $this->response->setJSON([
-                'error'   => false,
-                'message' => 'Estatus actualizado correctamente.',
-                'token'   => csrf_hash()
+                        'error' => false,
+                        'message' => 'Estatus actualizado correctamente.',
+                        'token' => csrf_hash()
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash()
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash()
             ]);
         }
     }
 
-    public function delete($id)
-    {
+    public function delete($id) {
         $quote = $this->quotesSAPModel->find($id);
         if (!$quote) {
             return $this->failNotFound('Cotización no encontrada.');
@@ -1124,7 +1101,7 @@ class QuotesSAPController extends BaseController
 
         $this->log->save([
             'description' => "Se eliminó cotización #{$quote['codigo']}: " . json_encode($quote),
-            'user'        => user()->username
+            'user' => user()->username
         ]);
 
         return $this->respondDeleted($quote, 'Cotización eliminada correctamente.');
@@ -1135,19 +1112,18 @@ class QuotesSAPController extends BaseController
      * Busca en `employee_sap_link` y resuelve si el código guardado es un empID (OHEM)
      * o directamente un SlpCode (OSLP).
      */
-    private function resolveLinkedSlpCode(int $idEmpresa, int $idVendedor): ?int
-    {
-        $db        = \Config\Database::connect();
+    private function resolveLinkedSlpCode(int $idEmpresa, int $idVendedor): ?int {
+        $db = \Config\Database::connect();
         $rawSapEmp = null;
 
         if ($db->tableExists('employee_sap_link')) {
             $builder = $this->employeeSapLink->builder();
             $this->applyCompanyFilter($builder, 'employee_sap_link', $idEmpresa);
             $linkRow = $builder
-                ->where('iduser', $idVendedor)
-                ->where('deleted_at', null)
-                ->get()
-                ->getRowArray();
+                    ->where('iduser', $idVendedor)
+                    ->where('deleted_at', null)
+                    ->get()
+                    ->getRowArray();
 
             if ($linkRow && isset($linkRow['sapemployee']) && trim((string) $linkRow['sapemployee']) !== '' && (int) $linkRow['sapemployee'] > 0) {
                 $rawSapEmp = (int) $linkRow['sapemployee'];
@@ -1165,7 +1141,7 @@ class QuotesSAPController extends BaseController
 
             // 1. Intentar obtener el SlpCode desde OHEM ("salesPrson") cuando se enlazó con OHEM."empID"
             $sqlOhem = "SELECT \"salesPrson\" FROM \"OHEM\" WHERE \"empID\" = {$rawSapEmp} LIMIT 1";
-            $rsOhem  = @odbc_exec($conn, $sqlOhem);
+            $rsOhem = @odbc_exec($conn, $sqlOhem);
             if ($rsOhem && ($rowOhem = odbc_fetch_array($rsOhem))) {
                 $salesPrson = (int) ($rowOhem['salesPrson'] ?? -1);
                 odbc_free_result($rsOhem);
@@ -1177,7 +1153,7 @@ class QuotesSAPController extends BaseController
 
             // 2. Si no tiene salesPrson en OHEM o se enlazó directo a OSLP, verificar si existe como SlpCode en OSLP
             $sqlOslp = "SELECT \"SlpCode\" FROM \"OSLP\" WHERE \"SlpCode\" = {$rawSapEmp} AND \"SlpCode\" > 0 LIMIT 1";
-            $rsOslp  = @odbc_exec($conn, $sqlOslp);
+            $rsOslp = @odbc_exec($conn, $sqlOslp);
             if ($rsOslp && ($rowOslp = odbc_fetch_array($rsOslp))) {
                 $slpCode = (int) ($rowOslp['SlpCode'] ?? -1);
                 odbc_free_result($rsOslp);
@@ -1196,11 +1172,10 @@ class QuotesSAPController extends BaseController
         return $rawSapEmp;
     }
 
-    public function sendToSAP()
-    {
+    public function sendToSAP() {
         try {
             $idQuote = (int) ($this->request->getPost('idQuote') ?? 0);
-            $quote   = $this->quotesSAPModel->find($idQuote);
+            $quote = $this->quotesSAPModel->find($idQuote);
 
             if (!$quote) {
                 throw new Exception('No se encontró la cotización.');
@@ -1220,13 +1195,13 @@ class QuotesSAPController extends BaseController
                 throw new Exception('La cotización no tiene partidas para enviar a SAP.');
             }
 
-            $idEmpresa  = (int) ($quote['idEmpresa'] ?? 1);
+            $idEmpresa = (int) ($quote['idEmpresa'] ?? 1);
             $idSucursal = (int) ($quote['idSucursal'] ?? 1);
             $idVendedor = (int) ($quote['idVendedor'] ?? user()->id);
-            $bplIdSAP   = (int) ($quote['bplIdSAP'] ?: $idSucursal);
-            $whsCode    = trim((string) ($quote['whsCode'] ?? ''));
-            $porcIva    = (float) ($quote['porcIva'] ?? 16);
-            $taxCode    = $porcIva == 8 ? 'IVA8' : ($porcIva == 0 ? 'IVA0' : 'IVA16');
+            $bplIdSAP = (int) ($quote['bplIdSAP'] ?: $idSucursal);
+            $whsCode = trim((string) ($quote['whsCode'] ?? ''));
+            $porcIva = (float) ($quote['porcIva'] ?? 16);
+            $taxCode = $porcIva == 8 ? 'IVA8' : ($porcIva == 0 ? 'IVA0' : 'IVA16');
 
             // Validar que el usuario/vendedor tenga su empleado de ventas enlazado
             $slpCode = $this->resolveLinkedSlpCode($idEmpresa, $idVendedor);
@@ -1258,16 +1233,17 @@ class QuotesSAPController extends BaseController
 
                 odbc_close($conn);
             } catch (Throwable $ignoreOdbc) {
+                
             }
 
             $docLines = [];
             foreach ($productos as $prod) {
                 $line = [
-                    'ItemCode'        => $prod['clave'],
+                    'ItemCode' => $prod['clave'],
                     'ItemDescription' => mb_substr((string) $prod['descripcion'], 0, 100),
-                    'Quantity'        => (float) $prod['cantidad'],
-                    'UnitPrice'       => (float) $prod['precio'],
-                    'TaxCode'         => $taxCode,
+                    'Quantity' => (float) $prod['cantidad'],
+                    'UnitPrice' => (float) $prod['precio'],
+                    'TaxCode' => $taxCode,
                     'SalesPersonCode' => $slpCode, // SlpCode a nivel partida
                 ];
                 if ($whsCode !== '') {
@@ -1277,36 +1253,36 @@ class QuotesSAPController extends BaseController
             }
 
             $payload = [
-                'CardCode'                => $quote['cardCode'],
-                'DocDate'                 => substr((string) $quote['fecha'], 0, 10),
-                'DocDueDate'              => substr((string) $quote['fechaVencimiento'], 0, 10),
-                'TaxDate'                 => substr((string) $quote['fecha'], 0, 10),
+                'CardCode' => $quote['cardCode'],
+                'DocDate' => substr((string) $quote['fecha'], 0, 10),
+                'DocDueDate' => substr((string) $quote['fechaVencimiento'], 0, 10),
+                'TaxDate' => substr((string) $quote['fecha'], 0, 10),
                 'BPL_IDAssignedToInvoice' => $bplIdSAP,
-                'SalesPersonCode'         => $slpCode, // En Service Layer SalesPersonCode equivale a OQUT.SlpCode
-                'Comments'                => mb_substr("Cotización Web #{$quote['codigo']} | {$quote['observaciones']}", 0, 254),
-                'DocumentLines'           => $docLines
+                'SalesPersonCode' => $slpCode, // En Service Layer SalesPersonCode equivale a OQUT.SlpCode
+                'Comments' => mb_substr("Cotización Web #{$quote['codigo']} | {$quote['observaciones']}", 0, 254),
+                'DocumentLines' => $docLines
             ];
 
-            $sapRes   = $this->requestServiceLayer($idEmpresa, 'POST', 'Quotations', $payload);
+            $sapRes = $this->requestServiceLayer($idEmpresa, 'POST', 'Quotations', $payload);
             $docEntry = (int) ($sapRes['DocEntry'] ?? 0);
-            $docNum   = (int) ($sapRes['DocNum'] ?? $docEntry);
+            $docNum = (int) ($sapRes['DocNum'] ?? $docEntry);
 
             $this->quotesSAPModel->update($idQuote, [
                 'sapDocEntry' => $docEntry,
-                'sapDocNum'   => $docNum,
-                'sapSynced'   => 1
+                'sapDocNum' => $docNum,
+                'sapSynced' => 1
             ]);
 
             return $this->response->setJSON([
-                'error'   => false,
-                'message' => "Cotización creada en SAP exitosamente (DocNum: {$docNum}).",
-                'token'   => csrf_hash()
+                        'error' => false,
+                        'message' => "Cotización creada en SAP exitosamente (DocNum: {$docNum}).",
+                        'token' => csrf_hash()
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash()
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash()
             ]);
         }
     }
@@ -1315,70 +1291,69 @@ class QuotesSAPController extends BaseController
     // 6. ESCÁNER DE ARCHIVOS EN WRITABLE, PDF ANTI-CACHÉ Y ENLACE PÚBLICO WHATSAPP
     // =========================================================================
 
-    public function getTemplatesListAjax()
-    {
+    public function getTemplatesListAjax() {
         return $this->response->setJSON([
-            'results' => QuoteTemplateSecurity::listAvailableTemplates(),
-            'token'   => csrf_hash()
+                    'results' => QuoteTemplateSecurity::listAvailableTemplates(),
+                    'token' => csrf_hash()
         ]);
     }
 
-    public function report(string $uuid)
-    {
+    public function report(string $uuid) {
         $quote = $this->quotesSAPModel->where('UUID', $uuid)->first();
         if (!$quote) {
             return redirect()->to(base_url('admin/quotesSAP'))->with('error', 'Cotización no encontrada.');
         }
 
-        $idEmpresa  = (int) ($quote['idEmpresa'] ?? 1);
+        $idEmpresa = (int) ($quote['idEmpresa'] ?? 1);
         $idSucursal = (int) $quote['idSucursal'];
-        $bplIdSAP   = (int) ($quote['bplIdSAP'] ?: $idSucursal);
+        $bplIdSAP = (int) ($quote['bplIdSAP'] ?: $idSucursal);
 
-        $datosEmpresa  = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
+        $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
         $sucursalLocal = $this->sucursales->find($idSucursal);
         $nombreEmpresa = !empty($datosEmpresa['nombre']) ? $datosEmpresa['nombre'] : 'MI EMPRESA SA DE CV';
 
-        $nombrePlantilla = !empty($sucursalLocal['quoteTemplate'])
-            ? trim((string) $sucursalLocal['quoteTemplate'])
-            : 'quote_pdf_template.html';
+        $nombrePlantilla = !empty($sucursalLocal['quoteTemplate']) ? trim((string) $sucursalLocal['quoteTemplate']) : 'quote_pdf_template.html';
 
         $validacion = QuoteTemplateSecurity::validateTemplate($nombrePlantilla);
         if (!$validacion['valid']) {
             return $this->response
-                ->setStatusCode(400)
-                ->setBody('Error de seguridad en plantilla: ' . esc($validacion['error']));
+                            ->setStatusCode(400)
+                            ->setBody('Error de seguridad en plantilla: ' . esc($validacion['error']));
         }
         $templateHtml = $validacion['content'];
 
-        $vendedor       = $this->users->find($quote['idVendedor']);
-        $nombreVendedor = $vendedor
-            ? (trim(($vendedor->firstname ?? '') . ' ' . ($vendedor->lastname ?? '')) ?: ($vendedor->username ?? $quote['nombreVendedor']))
-            : ($quote['nombreVendedor'] ?? '');
+        $vendedor = $this->users->find($quote['idVendedor']);
+        $nombreVendedor = $vendedor ? (trim(($vendedor->firstname ?? '') . ' ' . ($vendedor->lastname ?? '')) ?: ($vendedor->username ?? $quote['nombreVendedor'])) : ($quote['nombreVendedor'] ?? '');
 
-        $iniciales          = $this->obtenerInicialesVendedor($nombreVendedor);
-        $valorVenta         = $iniciales . '-' . str_pad((string) $quote['codigo'], 5, '0', STR_PAD_LEFT);
-        $telefonoVendedor   = $vendedor->phone ?? $vendedor->telefono ?? '';
-        $emailVendedor      = $vendedor->email ?? '';
+        $iniciales = $this->obtenerInicialesVendedor($nombreVendedor);
+        $valorVenta = $iniciales . '-' . str_pad((string) $quote['codigo'], 5, '0', STR_PAD_LEFT);
+        $telefonoVendedor = $vendedor->phone ?? $vendedor->telefono ?? '';
+        $emailVendedor = $vendedor->email ?? '';
         $correoVendedorHtml = strlen($emailVendedor) > 3 ? "<br> Correo Electronico: " . esc($emailVendedor) : '';
-        $puestoVendedor     = 'Asesor Comercial';
+
+        $puestoVendedor = 'Asesor Comercial';
+        $idUsuarioCreador = (int) ($vendedor->id ?? $quote['idVendedor'] ?? 0);
+        if ($idUsuarioCreador > 0 && service('authorization')->inGroup('Gerentes-de-ventas', $idUsuarioCreador)) {
+            $puestoVendedor = 'Gerente comercial';
+        }
 
         $metodoPagoDesc = $this->resolverDescripcionCatalogoSAT('metodoPago', (string) ($quote['metodoPago'] ?? ''));
-        $formaPagoDesc  = $this->resolverDescripcionCatalogoSAT('formaPago', (string) ($quote['formaPago'] ?? ''));
-        $usoCFDIDesc    = $this->resolverDescripcionCatalogoSAT('usoCFDI', (string) ($quote['usoCFDI'] ?? ''));
+        $formaPagoDesc = $this->resolverDescripcionCatalogoSAT('formaPago', (string) ($quote['formaPago'] ?? ''));
+        $usoCFDIDesc = $this->resolverDescripcionCatalogoSAT('usoCFDI', (string) ($quote['usoCFDI'] ?? ''));
 
-        $clienteSAP  = ['CardName' => $quote['cardName'], 'Phone1' => $quote['telefono'], 'EmailAddress' => ''];
+        $clienteSAP = ['CardName' => $quote['cardName'], 'Phone1' => $quote['telefono'], 'EmailAddress' => ''];
         $sucursalSAP = ['Street' => '', 'Block' => '', 'City' => ''];
         $unidadesSAP = [];
-        $productos   = json_decode($quote['productos'], true) ?: [];
+        $productos = json_decode($quote['productos'], true) ?: [];
 
         try {
             $conn = $this->connectODBC($idEmpresa);
 
             $cardCodeClean = str_replace("'", "''", trim((string) $quote['cardCode']));
-            $rsCli         = @odbc_exec($conn, "SELECT \"CardName\", \"Phone1\", \"EmailAddress\" FROM \"OCRD\" WHERE \"CardCode\" = '{$cardCodeClean}' LIMIT 1");
+            $rsCli = @odbc_exec($conn, "SELECT \"CardName\", \"Phone1\", \"EmailAddress\" FROM \"OCRD\" WHERE \"CardCode\" = '{$cardCodeClean}' LIMIT 1");
             if ($rsCli && ($rowCli = odbc_fetch_array($rsCli))) {
-                $clienteSAP['CardName']     = trim($this->toUtf8($rowCli['CardName'] ?? $quote['cardName']));
-                $clienteSAP['Phone1']       = trim($this->toUtf8($rowCli['Phone1'] ?? $quote['telefono']));
+                $clienteSAP['CardName'] = trim($this->toUtf8($rowCli['CardName'] ?? $quote['cardName']));
+                $clienteSAP['Phone1'] = trim($this->toUtf8($rowCli['Phone1'] ?? $quote['telefono']));
                 $clienteSAP['EmailAddress'] = trim($this->toUtf8($rowCli['EmailAddress'] ?? ''));
                 odbc_free_result($rsCli);
             }
@@ -1386,19 +1361,19 @@ class QuotesSAPController extends BaseController
             $rsSuc = @odbc_exec($conn, "SELECT \"Street\", \"Block\", \"City\" FROM \"OBPL\" WHERE \"BPLId\" = {$bplIdSAP} LIMIT 1");
             if ($rsSuc && ($rowSuc = odbc_fetch_array($rsSuc))) {
                 $sucursalSAP['Street'] = trim($this->toUtf8($rowSuc['Street'] ?? ''));
-                $sucursalSAP['Block']  = trim($this->toUtf8($rowSuc['Block'] ?? ''));
-                $sucursalSAP['City']   = trim($this->toUtf8($rowSuc['City'] ?? ''));
+                $sucursalSAP['Block'] = trim($this->toUtf8($rowSuc['Block'] ?? ''));
+                $sucursalSAP['City'] = trim($this->toUtf8($rowSuc['City'] ?? ''));
                 odbc_free_result($rsSuc);
             }
 
             $clavesProd = array_filter(array_column($productos, 'clave'));
             if (!empty($clavesProd)) {
                 $inClaves = implode(',', array_map(fn($c) => "'" . str_replace("'", "''", trim((string) $c)) . "'", $clavesProd));
-                $rsUom    = @odbc_exec($conn, "SELECT \"ItemCode\", \"InvntryUom\", \"SalUnitMsr\" FROM \"OITM\" WHERE \"ItemCode\" IN ({$inClaves})");
+                $rsUom = @odbc_exec($conn, "SELECT \"ItemCode\", \"InvntryUom\", \"SalUnitMsr\" FROM \"OITM\" WHERE \"ItemCode\" IN ({$inClaves})");
                 if ($rsUom) {
                     while ($rowUom = odbc_fetch_array($rsUom)) {
-                        $codeU               = trim($this->toUtf8($rowUom['ItemCode']));
-                        $uom                 = trim($this->toUtf8($rowUom['InvntryUom'] ?: ($rowUom['SalUnitMsr'] ?? 'PZA')));
+                        $codeU = trim($this->toUtf8($rowUom['ItemCode']));
+                        $uom = trim($this->toUtf8($rowUom['InvntryUom'] ?: ($rowUom['SalUnitMsr'] ?? 'PZA')));
                         $unidadesSAP[$codeU] = $uom;
                     }
                     odbc_free_result($rsUom);
@@ -1407,34 +1382,29 @@ class QuotesSAPController extends BaseController
 
             odbc_close($conn);
         } catch (Throwable $ignoreOdbc) {
+            
         }
 
-        $direccionSucursal = !empty($sucursalLocal['customAddressQuote'])
-            ? esc($sucursalLocal['customAddressQuote'])
-            : esc(trim($sucursalSAP['Street'] . ' ' . $sucursalSAP['Block'] . ' ' . $sucursalSAP['City']));
+        $direccionSucursal = !empty($sucursalLocal['customAddressQuote']) ? esc($sucursalLocal['customAddressQuote']) : esc(trim($sucursalSAP['Street'] . ' ' . $sucursalSAP['Block'] . ' ' . $sucursalSAP['City']));
 
-        $telefonosSucursal = !empty($sucursalLocal['customPhonesQuote'])
-            ? esc($sucursalLocal['customPhonesQuote'])
-            : esc($sucursalLocal['phone'] ?? $sucursalLocal['telefono'] ?? '');
+        $telefonosSucursal = !empty($sucursalLocal['customPhonesQuote']) ? esc($sucursalLocal['customPhonesQuote']) : esc($sucursalLocal['phone'] ?? $sucursalLocal['telefono'] ?? '');
 
-        $ciudadSucursal  = esc($sucursalSAP['City'] ?: ($sucursalLocal['city'] ?? ''));
+        $ciudadSucursal = esc($sucursalSAP['City'] ?: ($sucursalLocal['city'] ?? ''));
         $leyendaSucursal = $sucursalLocal['quoteLegend'] ?? '';
         $noRefacturacion = esc($sucursalLocal['noReinvoiceNotice'] ?? '');
 
         $htmlBloqueProductos = '';
-        $contador            = 0;
+        $contador = 0;
         foreach ($productos as $item) {
             $contador++;
-            $bgStyle = ($contador % 2 === 0)
-                ? 'background-color:#ecf0f1; padding: 3px 4px 3px;'
-                : 'background-color:white; padding: 3px 4px 3px;';
+            $bgStyle = ($contador % 2 === 0) ? 'background-color:#ecf0f1; padding: 3px 4px 3px;' : 'background-color:white; padding: 3px 4px 3px;';
 
-            $clave         = esc($item['clave'] ?? '');
-            $descripcion   = esc($item['descripcion'] ?? '');
-            $cantidad      = esc($item['cantidad'] ?? 1);
-            $unidad        = esc($unidadesSAP[$item['clave'] ?? ''] ?? ($item['unidad'] ?? 'PZA'));
+            $clave = esc($item['clave'] ?? '');
+            $descripcion = esc($item['descripcion'] ?? '');
+            $cantidad = esc($item['cantidad'] ?? 1);
+            $unidad = esc($unidadesSAP[$item['clave'] ?? ''] ?? ($item['unidad'] ?? 'PZA'));
             $valorUnitario = number_format((float) ($item['precio'] ?? 0), 2);
-            $precioTotal   = number_format((float) ($item['total'] ?? 0), 2);
+            $precioTotal = number_format((float) ($item['total'] ?? 0), 2);
 
             $htmlBloqueProductos .= <<<EOF
 <table style="font-size:8px; padding:5px 10px;">
@@ -1462,55 +1432,55 @@ EOF;
             array_unshift($rutasLogoEmpresa, 'public/images/logo/' . $datosEmpresa['rfc'] . '_logo.png');
         }
 
-        $logoHeaderPath  = $this->prepararImagenTCPDF($rutasLogoEmpresa, 'pdf_logo_header_' . $idEmpresa);
+        $logoHeaderPath = $this->prepararImagenTCPDF($rutasLogoEmpresa, 'pdf_logo_header_' . $idEmpresa);
         $logoCalidadPath = $this->prepararImagenTCPDF([
             'writable/templates/quotes/calidadGusa.png',
             'writable/templates/quotes/logoCalidad.png',
             'public/img/calidadGusa.png',
             'public/images/calidadGusa.png'
-        ], 'pdf_logo_calidad_' . $idEmpresa);
+                ], 'pdf_logo_calidad_' . $idEmpresa);
 
-        $logoHeaderHtml  = $logoHeaderPath ? '<img src="' . $logoHeaderPath . '" style="width:130px;">' : '';
+        $logoHeaderHtml = $logoHeaderPath ? '<img src="' . $logoHeaderPath . '" style="width:130px;">' : '';
         $logoCalidadHtml = $logoCalidadPath ? '<img src="' . $logoCalidadPath . '" style="width:100px;">' : '';
 
         $fechaCorta = substr((string) $quote['fecha'], 0, 10);
-        $fechaVenc  = substr((string) $quote['fechaVencimiento'], 0, 10);
-        $fechaHum   = function_exists('fechaHumanizada') ? fechaHumanizada($fechaCorta) : $this->formatearFechaHumanizada($fechaCorta);
+        $fechaVenc = substr((string) $quote['fechaVencimiento'], 0, 10);
+        $fechaHum = function_exists('fechaHumanizada') ? fechaHumanizada($fechaCorta) : $this->formatearFechaHumanizada($fechaCorta);
 
         $nombreClienteMostrar = !empty($quote['cotizarA']) ? esc($quote['cotizarA']) : esc($clienteSAP['CardName']);
-        $telefonoCliente      = !empty($quote['telefono']) ? esc($quote['telefono']) : esc($clienteSAP['Phone1']);
+        $telefonoCliente = !empty($quote['telefono']) ? esc($quote['telefono']) : esc($clienteSAP['Phone1']);
 
         $reemplazos = [
-            '{{COLOR_PRIMARIO}}'       => '#a82020',
-            '{{LOGO_HEADER_HTML}}'     => $logoHeaderHtml,
-            '{{LOGO_CALIDAD_HTML}}'    => $logoCalidadHtml,
-            '{{NOMBRE_EMPRESA}}'       => esc($nombreEmpresa),
-            '{{DIRECCION_SUCURSAL}}'   => $direccionSucursal,
-            '{{TELEFONOS_SUCURSAL}}'   => $telefonosSucursal,
-            '{{CIUDAD_SUCURSAL}}'      => $ciudadSucursal,
-            '{{FOLIO_COTIZACION}}'     => esc($valorVenta),
-            '{{FECHA_HUMANIZADA}}'     => esc($fechaHum),
-            '{{NOMBRE_CLIENTE}}'       => $nombreClienteMostrar,
-            '{{TELEFONO_CLIENTE}}'     => $telefonoCliente,
-            '{{EMAIL_CLIENTE}}'        => esc($clienteSAP['EmailAddress']),
-            '{{OBSERVACIONES}}'        => esc($quote['observaciones'] ?? ''),
-            '{{CODIGO_POSTAL}}'        => esc($quote['codigoPostal'] ?? ''),
-            '{{METODO_PAGO}}'          => esc($metodoPagoDesc),
-            '{{USO_CFDI}}'             => esc($usoCFDIDesc),
-            '{{FORMA_PAGO}}'           => esc($formaPagoDesc),
-            '{{NOMBRE_VENDEDOR}}'      => esc($nombreVendedor),
-            '{{FECHA}}'                => esc($fechaCorta),
-            '{{FECHA_VENCIMIENTO}}'    => esc($fechaVenc),
-            '{{COTIZAR_A}}'            => esc($quote['cotizarA'] ?? ''),
-            '{{BLOQUE_PRODUCTOS}}'     => $htmlBloqueProductos,
-            '{{SUBTOTAL}}'             => number_format((float) $quote['neto'], 2),
-            '{{IVA}}'                  => number_format((float) $quote['impuesto'], 2),
-            '{{TOTAL}}'                => number_format((float) $quote['total'], 2),
-            '{{NO_REFACTURACION}}'     => $noRefacturacion,
-            '{{TELEFONO_VENDEDOR}}'    => esc($telefonoVendedor),
-            '{{PUESTO_VENDEDOR}}'      => esc($puestoVendedor),
+            '{{COLOR_PRIMARIO}}' => '#a82020',
+            '{{LOGO_HEADER_HTML}}' => $logoHeaderHtml,
+            '{{LOGO_CALIDAD_HTML}}' => $logoCalidadHtml,
+            '{{NOMBRE_EMPRESA}}' => esc($nombreEmpresa),
+            '{{DIRECCION_SUCURSAL}}' => $direccionSucursal,
+            '{{TELEFONOS_SUCURSAL}}' => $telefonosSucursal,
+            '{{CIUDAD_SUCURSAL}}' => $ciudadSucursal,
+            '{{FOLIO_COTIZACION}}' => esc($valorVenta),
+            '{{FECHA_HUMANIZADA}}' => esc($fechaHum),
+            '{{NOMBRE_CLIENTE}}' => $nombreClienteMostrar,
+            '{{TELEFONO_CLIENTE}}' => $telefonoCliente,
+            '{{EMAIL_CLIENTE}}' => esc($clienteSAP['EmailAddress']),
+            '{{OBSERVACIONES}}' => esc($quote['observaciones'] ?? ''),
+            '{{CODIGO_POSTAL}}' => esc($quote['codigoPostal'] ?? ''),
+            '{{METODO_PAGO}}' => esc($metodoPagoDesc),
+            '{{USO_CFDI}}' => esc($usoCFDIDesc),
+            '{{FORMA_PAGO}}' => esc($formaPagoDesc),
+            '{{NOMBRE_VENDEDOR}}' => esc($nombreVendedor),
+            '{{FECHA}}' => esc($fechaCorta),
+            '{{FECHA_VENCIMIENTO}}' => esc($fechaVenc),
+            '{{COTIZAR_A}}' => esc($quote['cotizarA'] ?? ''),
+            '{{BLOQUE_PRODUCTOS}}' => $htmlBloqueProductos,
+            '{{SUBTOTAL}}' => number_format((float) $quote['neto'], 2),
+            '{{IVA}}' => number_format((float) $quote['impuesto'], 2),
+            '{{TOTAL}}' => number_format((float) $quote['total'], 2),
+            '{{NO_REFACTURACION}}' => $noRefacturacion,
+            '{{TELEFONO_VENDEDOR}}' => esc($telefonoVendedor),
+            '{{PUESTO_VENDEDOR}}' => esc($puestoVendedor),
             '{{CORREO_VENDEDOR_HTML}}' => $correoVendedorHtml,
-            '{{LEYENDA_SUCURSAL}}'     => $leyendaSucursal,
+            '{{LEYENDA_SUCURSAL}}' => $leyendaSucursal,
         ];
 
         $htmlFinal = strtr($templateHtml, $reemplazos);
@@ -1538,51 +1508,48 @@ EOF;
             mkdir($pdfDir, 0775, true);
         }
 
-        $fileName  = "COTIZACION_{$valorVenta}.pdf";
+        $fileName = "COTIZACION_{$valorVenta}.pdf";
         $pdfBinary = $pdf->Output($fileName, 'S');
         file_put_contents($pdfDir . $fileName, $pdfBinary);
 
         $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
 
         return $this->response
-            ->setStatusCode(200)
-            ->setHeader('Content-Type', 'application/pdf')
-            ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
-            ->setHeader('Content-Length', (string) strlen($pdfBinary))
-            ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-            ->setHeader('Pragma', 'no-cache')
-            ->setHeader('Expires', '0')
-            ->setBody($pdfBinary);
+                        ->setStatusCode(200)
+                        ->setHeader('Content-Type', 'application/pdf')
+                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
+                        ->setHeader('Content-Length', (string) strlen($pdfBinary))
+                        ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                        ->setHeader('Pragma', 'no-cache')
+                        ->setHeader('Expires', '0')
+                        ->setBody($pdfBinary);
     }
 
-    private function generatePublicPdfToken(string $uuid): string
-    {
+    private function generatePublicPdfToken(string $uuid): string {
         $encConfig = config('Encryption');
-        $secret    = !empty($encConfig->key) ? $encConfig->key : 'QuotesSAP_PublicPDF_Secret_Key';
+        $secret = !empty($encConfig->key) ? $encConfig->key : 'QuotesSAP_PublicPDF_Secret_Key';
         return substr(hash_hmac('sha256', $uuid, $secret), 0, 16);
     }
 
-    public function publicReport(string $uuid, string $token)
-    {
+    public function publicReport(string $uuid, string $token) {
         if (!hash_equals($this->generatePublicPdfToken($uuid), $token)) {
             return $this->response
-                ->setStatusCode(403)
-                ->setBody('Enlace de cotización inválido.');
+                            ->setStatusCode(403)
+                            ->setBody('Enlace de cotización inválido.');
         }
 
         $quote = $this->quotesSAPModel->where('UUID', $uuid)->first();
         if (!$quote) {
             return $this->response
-                ->setStatusCode(404)
-                ->setBody('Cotización no encontrada.');
+                            ->setStatusCode(404)
+                            ->setBody('Cotización no encontrada.');
         }
 
         return $this->report($uuid);
     }
 
-    private function obtenerInicialesVendedor(string $nombreCompleto): string
-    {
-        $partes    = preg_split('/\s+/', trim($nombreCompleto));
+    private function obtenerInicialesVendedor(string $nombreCompleto): string {
+        $partes = preg_split('/\s+/', trim($nombreCompleto));
         $iniciales = '';
         foreach ($partes as $p) {
             if ($p !== '') {
@@ -1592,8 +1559,7 @@ EOF;
         return $iniciales ?: 'COT';
     }
 
-    private function resolverDescripcionCatalogoSAT(string $tipo, string $clave): string
-    {
+    private function resolverDescripcionCatalogoSAT(string $tipo, string $clave): string {
         if ($clave === '') {
             return '';
         }
@@ -1625,8 +1591,7 @@ EOF;
         return $mapas[$tipo][$clave] ?? $clave;
     }
 
-    private function formatearFechaHumanizada(string $fechaYmd): string
-    {
+    private function formatearFechaHumanizada(string $fechaYmd): string {
         $meses = [
             1 => 'enero', 2 => 'febrero', 3 => 'marzo', 4 => 'abril',
             5 => 'mayo', 6 => 'junio', 7 => 'julio', 8 => 'agosto',
@@ -1643,12 +1608,11 @@ EOF;
      * Localiza la imagen y genera una copia optimizada en JPG dentro de FCPATH (public/images/logo/)
      * para evitar el bug de DOCUMENT_ROOT y el fallo de canal alfa PNG en TCPDF.
      */
-    private function prepararImagenTCPDF(array $rutasRelativas, string $cachePrefix): string
-    {
+    private function prepararImagenTCPDF(array $rutasRelativas, string $cachePrefix): string {
         $archivoOrigen = '';
         foreach ($rutasRelativas as $rel) {
             $candidatoRoot = ROOTPATH . ltrim($rel, '/\\');
-            $candidatoFc   = FCPATH . ltrim(preg_replace('#^public/#', '', $rel), '/\\');
+            $candidatoFc = FCPATH . ltrim(preg_replace('#^public/#', '', $rel), '/\\');
 
             if (is_file($candidatoRoot)) {
                 $archivoOrigen = $candidatoRoot;
@@ -1673,13 +1637,13 @@ EOF;
 
         if (!is_file($destinoJpg) || filemtime($archivoOrigen) > filemtime($destinoJpg)) {
             if (function_exists('imagecreatefromstring')) {
-                $raw    = @file_get_contents($archivoOrigen);
+                $raw = @file_get_contents($archivoOrigen);
                 $srcImg = $raw ? @imagecreatefromstring($raw) : false;
                 if ($srcImg !== false) {
-                    $w      = imagesx($srcImg);
-                    $h      = imagesy($srcImg);
+                    $w = imagesx($srcImg);
+                    $h = imagesy($srcImg);
                     $canvas = imagecreatetruecolor($w, $h);
-                    $white  = imagecolorallocate($canvas, 255, 255, 255);
+                    $white = imagecolorallocate($canvas, 255, 255, 255);
                     imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
                     imagecopy($canvas, $srcImg, 0, 0, 0, 0, $w, $h);
                     @imagejpeg($canvas, $destinoJpg, 95);
@@ -1689,7 +1653,7 @@ EOF;
             }
 
             if (!is_file($destinoJpg)) {
-                $ext          = pathinfo($archivoOrigen, PATHINFO_EXTENSION) ?: 'png';
+                $ext = pathinfo($archivoOrigen, PATHINFO_EXTENSION) ?: 'png';
                 $destinoCopia = $publicCacheDir . $cachePrefix . '.' . $ext;
                 @copy($archivoOrigen, $destinoCopia);
                 return is_file($destinoCopia) ? $destinoCopia : $archivoOrigen;
@@ -1703,24 +1667,22 @@ EOF;
     // 7. CONEXIONES ODBC Y SERVICE LAYER
     // =========================================================================
 
-    private function connectODBC(int $idEmpresa = 0)
-    {
+    private function connectODBC(int $idEmpresa = 0) {
         $tableSL = $this->serviceLayerModel->table ?? 'sapservicelayer';
         $builder = $this->serviceLayerModel->builder();
         if ($idEmpresa > 0) {
             $this->applyCompanyFilter($builder, $tableSL, $idEmpresa);
         }
-        $dataConect = $builder->where('deleted_at', null)->get()->getRowArray()
-            ?: $this->serviceLayerModel->where('deleted_at', null)->first();
+        $dataConect = $builder->where('deleted_at', null)->get()->getRowArray() ?: $this->serviceLayerModel->where('deleted_at', null)->first();
 
         if (!$dataConect) {
             throw new Exception('No se encontró configuración de conexión SAP.');
         }
 
         $conn = odbc_connect(
-            $dataConect['nameODBC'],
-            $dataConect['userODBC'],
-            $dataConect['passwordODBC']
+                $dataConect['nameODBC'],
+                $dataConect['userODBC'],
+                $dataConect['passwordODBC']
         );
 
         if (!$conn) {
@@ -1734,24 +1696,22 @@ EOF;
         return $conn;
     }
 
-    private function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, array $payload = []): array
-    {
+    private function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, array $payload = []): array {
         $tableSL = $this->serviceLayerModel->table ?? 'sapservicelayer';
         $builder = $this->serviceLayerModel->builder();
         if ($idEmpresa > 0) {
             $this->applyCompanyFilter($builder, $tableSL, $idEmpresa);
         }
-        $dataConect = $builder->where('deleted_at', null)->get()->getRowArray()
-            ?: $this->serviceLayerModel->where('deleted_at', null)->first();
+        $dataConect = $builder->where('deleted_at', null)->get()->getRowArray() ?: $this->serviceLayerModel->where('deleted_at', null)->first();
 
         if (!$dataConect) {
             throw new Exception('No se encontró configuración de Service Layer.');
         }
 
-        $baseUrl     = trim((string) ($dataConect['urlServiceLayer'] ?? $dataConect['url'] ?? ''), " \t\n\r\0\x0B/");
-        $port        = trim((string) ($dataConect['port'] ?? $dataConect['portServiceLayer'] ?? ''));
-        $companyDB   = trim((string) ($dataConect['companyDB'] ?? $dataConect['CompanyDB'] ?? ''));
-        $userSAP     = trim((string) ($dataConect['username'] ?? $dataConect['userSAP'] ?? $dataConect['user'] ?? ''));
+        $baseUrl = trim((string) ($dataConect['urlServiceLayer'] ?? $dataConect['url'] ?? ''), " \t\n\r\0\x0B/");
+        $port = trim((string) ($dataConect['port'] ?? $dataConect['portServiceLayer'] ?? ''));
+        $companyDB = trim((string) ($dataConect['companyDB'] ?? $dataConect['CompanyDB'] ?? ''));
+        $userSAP = trim((string) ($dataConect['username'] ?? $dataConect['userSAP'] ?? $dataConect['user'] ?? ''));
         $passwordSAP = (string) ($dataConect['password'] ?? $dataConect['passwordSAP'] ?? '');
 
         if ($companyDB === '' || $userSAP === '' || $passwordSAP === '') {
@@ -1769,31 +1729,31 @@ EOF;
 
         $loginPayload = json_encode([
             'CompanyDB' => $companyDB,
-            'UserName'  => $userSAP,
-            'Password'  => $passwordSAP
-        ], JSON_UNESCAPED_UNICODE);
+            'UserName' => $userSAP,
+            'Password' => $passwordSAP
+                ], JSON_UNESCAPED_UNICODE);
 
         $chLogin = curl_init("{$baseUrl}/Login");
         curl_setopt_array($chLogin, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => $loginPayload,
-            CURLOPT_HTTPHEADER     => [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $loginPayload,
+            CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'Content-Length: ' . strlen($loginPayload)
             ],
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_HEADER         => true,
-            CURLOPT_TIMEOUT        => 30
+            CURLOPT_HEADER => true,
+            CURLOPT_TIMEOUT => 30
         ]);
 
-        $loginResult   = curl_exec($chLogin);
-        $curlErrLogin  = curl_error($chLogin);
+        $loginResult = curl_exec($chLogin);
+        $curlErrLogin = curl_error($chLogin);
         $httpCodeLogin = curl_getinfo($chLogin, CURLINFO_HTTP_CODE);
-        $headerSize    = curl_getinfo($chLogin, CURLINFO_HEADER_SIZE);
-        $headersLogin  = substr((string) $loginResult, 0, $headerSize);
-        $bodyLogin     = substr((string) $loginResult, $headerSize);
+        $headerSize = curl_getinfo($chLogin, CURLINFO_HEADER_SIZE);
+        $headersLogin = substr((string) $loginResult, 0, $headerSize);
+        $bodyLogin = substr((string) $loginResult, $headerSize);
         curl_close($chLogin);
 
         if ($loginResult === false) {
@@ -1813,30 +1773,30 @@ EOF;
         $chDoc = curl_init("{$baseUrl}/" . ltrim($endpoint, '/'));
         curl_setopt_array($chDoc, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CUSTOMREQUEST  => strtoupper($method),
-            CURLOPT_POSTFIELDS     => $jsonBody,
-            CURLOPT_HTTPHEADER     => [
+            CURLOPT_CUSTOMREQUEST => strtoupper($method),
+            CURLOPT_POSTFIELDS => $jsonBody,
+            CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'Content-Length: ' . strlen($jsonBody),
                 "Cookie: {$cookies}"
             ],
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_TIMEOUT        => 60
+            CURLOPT_TIMEOUT => 60
         ]);
 
-        $docResult   = curl_exec($chDoc);
+        $docResult = curl_exec($chDoc);
         $httpCodeDoc = curl_getinfo($chDoc, CURLINFO_HTTP_CODE);
         curl_close($chDoc);
 
         $chLogout = curl_init("{$baseUrl}/Logout");
         curl_setopt_array($chLogout, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST           => true,
-            CURLOPT_HTTPHEADER     => ["Cookie: {$cookies}"],
+            CURLOPT_POST => true,
+            CURLOPT_HTTPHEADER => ["Cookie: {$cookies}"],
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_TIMEOUT        => 5
+            CURLOPT_TIMEOUT => 5
         ]);
         @curl_exec($chLogout);
         curl_close($chLogout);
@@ -1850,8 +1810,7 @@ EOF;
         return is_array($decoded) ? $decoded : [];
     }
 
-    private function toUtf8($value): string
-    {
+    private function toUtf8($value): string {
         if (is_null($value)) {
             return '';
         }
