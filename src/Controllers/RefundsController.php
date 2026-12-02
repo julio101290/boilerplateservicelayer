@@ -738,8 +738,9 @@ class RefundsController extends BaseController {
             $refund['U_Total'] = round($totalCalculado, 2);
 
             // =================================================================
-            // FASE 2: RESOLVER O CREAR ENCABEZADO @QSYS_GLO_VOUC CON TOTAL FINAL
+            // FASE 2: RESOLVER O CREAR ENCABEZADO @QSYS_GLO_VOUC CON FOLIO LIBRE
             // =================================================================
+            $folioAnterior = (string) $refund['U_Folio'];
             $headerResolution = $this->resolverEncabezadoVoucherSAP($conn, $refund, $bplIdSAP, $userName);
             $nextVoucherCode = $headerResolution['code'];
             $folioFinal = $headerResolution['folio'];
@@ -747,9 +748,22 @@ class RefundsController extends BaseController {
             $createdInSAP['voucherCode'] = (string) $nextVoucherCode;
             $createdInSAP['voucherWasCreated'] = $headerResolution['wasCreated'];
 
-            if ($folioFinal !== $refund['U_Folio']) {
+            if ($folioFinal !== $folioAnterior) {
                 $refund['U_Folio'] = $folioFinal;
                 $this->refundsModel->update($idRefund, ['U_Folio' => $folioFinal]);
+
+                // Actualizar también el folio nuevo en las líneas de póliza ya preparadas
+                if ($preparedNotaPoliza !== null && !empty($preparedNotaPoliza['payload']['JournalEntryLines'])) {
+                    foreach ($preparedNotaPoliza['payload']['JournalEntryLines'] as &$jLine) {
+                        if (!empty($jLine['U_GLO_CodeMov']) && $jLine['U_GLO_CodeMov'] === $folioAnterior) {
+                            $jLine['U_GLO_CodeMov'] = $folioFinal;
+                        }
+                        if (!empty($jLine['LineMemo']) && strpos($jLine['LineMemo'], $folioAnterior) !== false) {
+                            $jLine['LineMemo'] = mb_substr(str_replace($folioAnterior, $folioFinal, $jLine['LineMemo']), 0, 50);
+                        }
+                    }
+                    unset($jLine);
+                }
             }
 
             $lineUpdatesDB = [];
@@ -955,69 +969,62 @@ class RefundsController extends BaseController {
         }
     }
 
+    /**
+     * Verifica si un folio ya está ocupado en SAP (@QSYS_GLO_VOUC)
+     * o en otro registro distinto de MariaDB.
+     */
+    private function folioEstaOcupado($conn, string $folio, int $excludeIdRefund = 0): bool {
+        $folioClean = str_replace("'", "''", trim($folio));
+
+        // 1. Verificar en SAP (@QSYS_GLO_VOUC) sin importar si tiene 0 o más líneas
+        $sqlSap = "SELECT \"Code\" FROM \"@QSYS_GLO_VOUC\" WHERE \"U_Folio\" = '{$folioClean}' LIMIT 1";
+        $rsSap = odbc_exec($conn, $sqlSap);
+        $existeSap = ($rsSap && odbc_fetch_array($rsSap));
+        if ($rsSap) {
+            odbc_free_result($rsSap);
+        }
+        if ($existeSap) {
+            return true;
+        }
+
+        // 2. Verificar en MariaDB (excluyendo el registro actual)
+        $builder = $this->refundsModel->builder();
+        $builder->where('U_Folio', trim($folio))
+                ->where('deleted_at', null);
+        if ($excludeIdRefund > 0) {
+            $builder->where('id !=', $excludeIdRefund);
+        }
+
+        return $builder->countAllResults() > 0;
+    }
+
     private function resolverEncabezadoVoucherSAP($conn, array $refund, int $bplIdSAP, string $userName): array {
-        $folioActual = trim((string) $refund['U_Folio']);
+        $idRefund = (int) ($refund['id'] ?? 0);
+        $folioActual = trim((string) ($refund['U_Folio'] ?? ''));
         $area = trim((string) ($refund['U_Area'] ?? ''));
         if ($area === '0') {
             $area = '';
         }
         $sapTypeVoucher = ((int) ($refund['U_TypeVoucher'] ?? 1) === 2) ? 1 : 0;
 
-        $folioClean = str_replace("'", "''", $folioActual);
-        $sqlCheck = "
-            SELECT T0.\"Code\",
-                   (SELECT COUNT(*) FROM \"@QSYS_GLO_VODE\" T1 WHERE T1.\"U_CodeVoucher\" = T0.\"Code\") AS \"CantLineas\"
-            FROM \"@QSYS_GLO_VOUC\" T0
-            WHERE T0.\"U_Folio\" = '{$folioClean}'
-            LIMIT 1
-        ";
-
-        $rsCheck = odbc_exec($conn, $sqlCheck);
-        $rowCheck = $rsCheck ? odbc_fetch_array($rsCheck) : null;
-        if ($rsCheck) {
-            odbc_free_result($rsCheck);
-        }
-
-        // CASO 1: Ya existe en @QSYS_GLO_VOUC con 0 líneas en @QSYS_GLO_VODE -> Reutilizar su Code
-        if ($rowCheck && !empty($rowCheck['Code']) && (int) ($rowCheck['CantLineas'] ?? 0) === 0) {
-            $existingCode = trim($this->toUtf8($rowCheck['Code']));
-
-            $patchPayload = [
-                'U_Area' => $area,
-                'U_Employee' => (string) $refund['U_Employee'],
-                'U_Coments' => mb_substr((string) ($refund['U_Coments'] ?? ''), 0, 64),
-                'U_Date' => date('Y-m-d', strtotime($refund['U_Date'])),
-                'U_Total' => round((float) $refund['total'], 2),
-                'U_Status' => (int) ($refund['U_Status'] ?? 1),
-                'U_UserCode' => $userName,
-                'U_CodeMov' => (string) ($refund['U_CodeMov'] ?? ''),
-                'U_TypeVoucher' => $sapTypeVoucher,
-                'U_Branch' => (string) $bplIdSAP
-            ];
-
-            try {
-                $this->requestUdtByKey('PATCH', 'U_QSYS_GLO_VOUC', $existingCode, $patchPayload);
-            } catch (Throwable $ignorePatch) {
-                
-            }
-
-            return [
-                'code' => $existingCode,
-                'folio' => $folioActual,
-                'wasCreated' => false
-            ];
-        }
-
-        // CASO 2: El U_Folio ya existe en SAP con líneas -> Calcular siguiente folio libre
-        if ($rowCheck && !empty($rowCheck['Code']) && (int) ($rowCheck['CantLineas'] ?? 0) > 0) {
+        // Validar si el folio actual está vacío o ya fue tomado por otro usuario en SAP o MariaDB
+        if ($folioActual === '' || $folioActual === '0' || $this->folioEstaOcupado($conn, $folioActual, $idRefund)) {
             if (!empty($refund['U_CodeMov'])) {
-                throw new Exception("El comprobante de viáticos con folio '{$folioActual}' ya fue registrado previamente en SAP (Code: {$rowCheck['Code']}).");
+                throw new Exception("El comprobante de viáticos con folio '{$folioActual}' ya existe en SAP y no puede duplicarse.");
             }
+
+            // Calcular siguiente consecutivo y avanzar hasta garantizar un folio 100% libre
             $nextFreeNum = $this->getNextFolioByArea((int) $refund['idEmpresa'], $area, (int) $refund['U_TypeVoucher']);
-            $folioActual = "CG_{$area}_{$nextFreeNum}";
+            do {
+                $folioActual = "CG_{$area}_{$nextFreeNum}";
+                $ocupado = $this->folioEstaOcupado($conn, $folioActual, $idRefund);
+                if ($ocupado) {
+                    $nextFreeNum++;
+                }
+            } while ($ocupado);
         }
 
-        // CASO 3: Insertar nuevo encabezado en @QSYS_GLO_VOUC
+        // Insertar siempre un encabezado nuevo en @QSYS_GLO_VOUC con el folio libre
         $nextVoucherCode = $this->getNextUdtCodeODBC($conn, '@QSYS_GLO_VOUC');
 
         $voucherPayload = [
@@ -1540,6 +1547,7 @@ class RefundsController extends BaseController {
             ]);
         }
     }
+
     // =========================================================================
     // 6. PREPARACIÓN Y VALIDACIÓN EN SECO DE FACTURAS XML Y PÓLIZAS DE NOTAS
     // =========================================================================
