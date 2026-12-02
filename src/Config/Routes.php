@@ -86,7 +86,7 @@ $routes->group('admin', function ($routes) {
         'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
     ]);
 
-// Autorizar Purchase Order (PATCH via controlador)
+    // Autorizar Purchase Order (PATCH via controlador)
     $routes->post('servicelayer/authorizePO',
             'PurchaseAuthController::authorizeOrder',
             [
@@ -101,7 +101,7 @@ $routes->group('admin', function ($routes) {
             ]
     );
 
-// Obtener/mostrar líneas del PO (DataTables / modal)
+    // Obtener/mostrar líneas del PO (DataTables / modal)
     $routes->post('servicelayer/showlistProductsPO',
             'PurchaseAuthController::showPOItems',
             [
@@ -109,7 +109,7 @@ $routes->group('admin', function ($routes) {
             ]
     );
 
-// Select2 users (reutiliza el método getUsersAjaxSelect2 si lo tienes)
+    // Select2 users (reutiliza el método getUsersAjaxSelect2 si lo tienes)
     $routes->post('servicelayer/getUsersAjaxSelect2',
             'PurchaseOrderAuthController::getUsersAjaxSelect2',
             [
@@ -199,14 +199,14 @@ $routes->group('admin', function ($routes) {
     $routes->post('servicelayer/refundsauth/authorizeVoucher'
             , 'RefundsAuthController::authorizeVoucher'
             , [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
             ]
     );
 
     $routes->post('servicelayer/refundsauth/showVoucherDetails'
             , 'RefundsAuthController::showVoucherDetails'
             , [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
             ]
     );
 
@@ -223,9 +223,52 @@ $routes->group('admin', function ($routes) {
             , ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
     );
 
+    $routes->post('servicelayer/refunds/sendToSAP'
+            , 'RefundsController::sendToSAP'
+            , [
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'filter' => 'permission:refundssendsap-permission'
+            ]
+    );
+
+    $routes->post('servicelayer/refunds/notifyVoucher'
+            , 'RefundsController::notifyVoucher'
+            , [
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'filter' => 'permission:refundsnotify-permission'
+            ]
+    );
+
     $routes->post('servicelayer/refunds/authorizeVoucher'
             , 'RefundsController::authorizeVoucher'
-            , ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
+            , [
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'filter' => 'permission:refundsauth-permission'
+            ]
+    );
+
+    $routes->post('servicelayer/refunds/rejectVoucher'
+            , 'RefundsController::rejectVoucher'
+            , [
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'filter' => 'permission:refundsauth-permission'
+            ]
+    );
+
+    $routes->post('servicelayer/refunds/payRefundInvoicesSAP'
+            , 'RefundsController::payRefundInvoicesSAP'
+            , [
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'filter' => 'permission:refundspay-permission'
+            ]
+    );
+
+    $routes->post('servicelayer/refunds/payRefundToEmployeeSAP'
+            , 'RefundsController::payRefundToEmployeeSAP'
+            , [
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+                'filter' => 'permission:refundspay-permission'
+            ]
     );
 
     $routes->post('servicelayer/refunds/showVoucherDetails'
@@ -306,7 +349,7 @@ $routes->group('admin', function ($routes) {
     $routes->get('servicelayer/employees/getDepartmentsAjax', 'EmployeeSAPController::getDepartmentsAjax', ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']);
     $routes->get('servicelayer/employees/getPositionsAjax', 'EmployeeSAPController::getPositionsAjax', ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']);
 
-// ==========================================
+    // ==========================================
     // RUTAS PARA ARTÍCULOS SAP (OITM)
     // ==========================================
     // Consulta rápida vía ODBC para Select2 general
@@ -319,8 +362,8 @@ $routes->group('admin', function ($routes) {
     $routes->get('servicelayer/materials'
             , 'SapMaterialController::index'
             , [
-        'filter' => 'permission:SAPMaterials-permission',
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+                'filter' => 'permission:SAPMaterials-permission',
+                'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
             ]
     );
 
@@ -351,12 +394,6 @@ $routes->group('admin', function ($routes) {
     // Búsqueda AJAX para selects dentro de otros formularios
     $routes->post('servicelayer/materials/getMaterialsAjaxSelect2'
             , 'SapMaterialController::getItemsAjax'
-            , ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
-    );
-
-    // Catálogo de Unidades de Medida (OUOM) para Select2
-    $routes->get('servicelayer/materials/getUnitsAjax'
-            , 'SapMaterialController::getUnitsAjax'
             , ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
     );
 
@@ -474,7 +511,7 @@ $routes->group('admin', function ($routes) {
             ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
     );
 
-    //FACTURA DE PROVEEDOR
+    // FACTURA DE PROVEEDOR
     $routes->resource('vendorInvoice', [
         'filter' => 'permission:vendorinvoice-permission',
         'controller' => 'VendorInvoiceController',
@@ -532,7 +569,7 @@ $routes->group('admin', function ($routes) {
             ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
     );
 
-// Pagos
+    // Pagos
     $routes->post('payments/save',
             'PaymentsController::save',
             ['namespace' => 'julio101290\boilerplatesells\Controllers']
@@ -548,7 +585,7 @@ $routes->group('admin', function ($routes) {
             ['namespace' => 'julio101290\boilerplatesells\Controllers']
     );
 
-// Enlace y gestión XML / CFDI
+    // Enlace y gestión XML / CFDI
     $routes->get('xmlenlace/getXMLEnlazados/(:any)',
             'VendorInvoiceController::getXMLEnlazados/$1',
             ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
@@ -627,7 +664,7 @@ $routes->group('admin', function ($routes) {
             ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
     );
 
-// =====================================================================
+    // =====================================================================
     // RUTAS DEL MÓDULO DE REEMBOLSOS Y COMPROBACIÓN DE GASTOS SAP
     // =====================================================================
     $routes->get('refunds', 'RefundsController::index', [
@@ -654,24 +691,30 @@ $routes->group('admin', function ($routes) {
         'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
     ]);
 
-    // Sincronización y Operaciones de Escritura vía SAP Service Layer
+    // Sincronización y Operaciones de Escritura vía SAP Service Layer (Protegidas por permiso)
     $routes->post('refunds/sendToSAP', 'RefundsController::sendToSAP', [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundssendsap-permission'
     ]);
     $routes->post('refunds/notifyVoucher', 'RefundsController::notifyVoucher', [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundsnotify-permission'
     ]);
     $routes->post('refunds/authorizeVoucher', 'RefundsController::authorizeVoucher', [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundsauth-permission'
     ]);
     $routes->post('refunds/rejectVoucher', 'RefundsController::rejectVoucher', [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundsauth-permission'
     ]);
     $routes->post('refunds/payRefundInvoicesSAP', 'RefundsController::payRefundInvoicesSAP', [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundspay-permission'
     ]);
     $routes->post('refunds/payRefundToEmployeeSAP', 'RefundsController::payRefundToEmployeeSAP', [
-        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundspay-permission'
     ]);
 
     // Consultas y Buscadores Select2 / DataTables vía ODBC (Solo Lectura)
@@ -1091,7 +1134,7 @@ $routes->group('admin', function ($routes) {
                 // Log de modificaciones y Mapa de Relaciones
                 $routes->post('getInvoiceLogsAjax', 'InvoicesSAPController::getInvoiceLogsAjax');
                 $routes->post('getRelationshipMapAjax', 'InvoicesSAPController::getRelationshipMapAjax');
-                
+
                 $routes->get('printInvoice/(:num)', 'InvoicesSAPController::printInvoice/$1');
             });
 });

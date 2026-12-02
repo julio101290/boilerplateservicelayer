@@ -201,7 +201,10 @@ class RefundsController extends BaseController {
 
         $titulos["title"] = 'Reembolsos y Comprobación de Gastos';
         $titulos["subtitle"] = 'Administración de reembolsos y comprobantes SAP';
+        $titulos["canSendSAP"] = has_permission('refundssendsap-permission');
+        $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
+        $titulos["canPay"] = has_permission('refundspay-permission');
 
         return view('julio101290\boilerplateservicelayer\Views\refunds', $titulos);
     }
@@ -243,7 +246,10 @@ class RefundsController extends BaseController {
         $titulos["listProducts"] = [];
         $titulos["sapSynced"] = 0;
         $titulos["uuid"] = generaUUID();
+        $titulos["canSendSAP"] = has_permission('refundssendsap-permission');
+        $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
+        $titulos["canPay"] = has_permission('refundspay-permission');
         $titulos["title"] = "Nuevo Reembolso / Comprobación";
         $titulos["subtitle"] = "Captura de Comprobantes (XML y Notas)";
 
@@ -322,7 +328,10 @@ class RefundsController extends BaseController {
         $titulos["totalExento"] = number_format((float) ($refund["tasaCero"] ?? 0), 2, ".", "");
         $titulos["uuid"] = $refund["UUID"];
         $titulos["sapSynced"] = $refund["sapSynced"] ?? 0;
+        $titulos["canSendSAP"] = has_permission('refundssendsap-permission');
+        $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
+        $titulos["canPay"] = has_permission('refundspay-permission');
         $titulos["title"] = "Editar Reembolso / Comprobación";
         $titulos["subtitle"] = "Folio: " . $refund["U_Folio"];
 
@@ -361,8 +370,14 @@ class RefundsController extends BaseController {
             $typeVoucher = (int) ($datos['U_TypeVoucher'] ?? 1);
             $requestedStatus = (int) ($datos['U_Status'] ?? 1);
 
+            if ($requestedStatus === 2 && !has_permission('refundsnotify-permission')) {
+                throw new Exception('No tiene permiso para asignar estatus de notificado (refundsnotify-permission).');
+            }
             if ($requestedStatus === 4 && !has_permission('refundsauth-permission')) {
                 throw new Exception('No tiene permiso para autorizar reembolsos (refundsauth-permission).');
+            }
+            if ($requestedStatus === 5 && !has_permission('refundspay-permission')) {
+                throw new Exception('No tiene permiso para marcar reembolsos como pagados (refundspay-permission).');
             }
 
             if ($idEmpresa <= 0 || $idSucursal <= 0) {
@@ -603,9 +618,17 @@ class RefundsController extends BaseController {
     public function sendToSAP() {
         $auth = service('authentication');
         if (!$auth->check()) {
-            return $this->response->setJSON([
+            return $this->response->setStatusCode(401)->setJSON([
                         'error' => true,
                         'message' => 'No se ha iniciado sesión.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        if (!has_permission('refundssendsap-permission')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                        'error' => true,
+                        'message' => 'No tiene permiso para enviar reembolsos a SAP (refundssendsap-permission).',
                         'token' => csrf_hash()
             ]);
         }
@@ -1099,10 +1122,36 @@ class RefundsController extends BaseController {
     // =========================================================================
 
     public function notifyVoucher() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                        'success' => false,
+                        'error' => 'Sesión expirada.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        if (!has_permission('refundsnotify-permission')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                        'success' => false,
+                        'error' => 'No tiene permiso para notificar reembolsos (refundsnotify-permission).',
+                        'token' => csrf_hash()
+            ]);
+        }
+
         return $this->changeVoucherStatusSAP(2, [1], 'notificado al área');
     }
 
     public function authorizeVoucher() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                        'success' => false,
+                        'error' => 'Sesión expirada.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
         if (!has_permission('refundsauth-permission')) {
             return $this->response->setStatusCode(403)->setJSON([
                         'success' => false,
@@ -1115,6 +1164,23 @@ class RefundsController extends BaseController {
     }
 
     public function rejectVoucher() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                        'success' => false,
+                        'error' => 'Sesión expirada.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        if (!has_permission('refundsauth-permission')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                        'success' => false,
+                        'error' => 'No tiene permiso para rechazar reembolsos (refundsauth-permission).',
+                        'token' => csrf_hash()
+            ]);
+        }
+
         return $this->changeVoucherStatusSAP(1, [2, 3], 'rechazado');
     }
 
@@ -1124,8 +1190,19 @@ class RefundsController extends BaseController {
             $userName = user()->username;
             $input = $this->getSafeInput();
 
+            $idRefund = (int) ($input['idRefund'] ?? 0);
             $code = trim((string) ($input['code'] ?? ''));
             $folio = trim((string) ($input['folio'] ?? ''));
+
+            if ($code === '' && $idRefund > 0) {
+                $localRefund = $this->refundsModel->find($idRefund);
+                if ($localRefund) {
+                    $code = trim((string) ($localRefund['code'] ?? ''));
+                    if ($folio === '') {
+                        $folio = trim((string) ($localRefund['U_Folio'] ?? ''));
+                    }
+                }
+            }
 
             if ($code === '') {
                 return $this->response->setStatusCode(400)->setJSON([
@@ -1163,24 +1240,31 @@ class RefundsController extends BaseController {
                 ]);
             }
 
+            // Actualizar estatus en SAP (@QSYS_GLO_VOUC)
             $this->requestUdtByKey('PATCH', 'U_QSYS_GLO_VOUC', $codeClean, [
                 'U_Status' => $newStatus
             ]);
 
-            $this->refundsModel
-                    ->where('code', $code)
-                    ->set(['U_Status' => $newStatus])
-                    ->update();
+            // Actualizar estatus en MariaDB garantizando coincidencia por idRefund y/o code
+            if ($idRefund > 0) {
+                $this->refundsModel->update($idRefund, ['U_Status' => $newStatus]);
+            } else {
+                $this->refundsModel
+                        ->where('code', $code)
+                        ->set(['U_Status' => $newStatus])
+                        ->update();
+            }
 
             $this->registrarBitacora(
                     "Usuario {$userName} cambió a {$actionLabel} (Status {$newStatus}) el comprobante {$folioActual} (Code: {$code})",
                     $userName,
-                    'REFUNDS_AUTH'
+                    'REFUNDS_AUTH',
+                    $idRefund
             );
 
             return $this->response->setJSON([
                         'success' => true,
-                        'message' => "Comprobante {$folioActual} {$actionLabel} correctamente",
+                        'message' => "Comprobante {$folioActual} {$actionLabel} correctamente (Estatus {$newStatus})",
                         'code' => $code,
                         'folio' => $folioActual,
                         'status' => $newStatus,
@@ -1203,6 +1287,23 @@ class RefundsController extends BaseController {
     // =========================================================================
 
     public function payRefundInvoicesSAP() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                        'error' => true,
+                        'message' => 'Sesión expirada.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        if (!has_permission('refundspay-permission')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                        'error' => true,
+                        'message' => 'No tiene permiso para generar pagos de reembolsos (refundspay-permission).',
+                        'token' => csrf_hash()
+            ]);
+        }
+
         $conn = null;
         try {
             $userName = user()->username;
@@ -1323,6 +1424,23 @@ class RefundsController extends BaseController {
     }
 
     public function payRefundToEmployeeSAP() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                        'error' => true,
+                        'message' => 'Sesión expirada.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        if (!has_permission('refundspay-permission')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                        'error' => true,
+                        'message' => 'No tiene permiso para generar pagos de reembolsos (refundspay-permission).',
+                        'token' => csrf_hash()
+            ]);
+        }
+
         $conn = null;
         try {
             $userName = user()->username;
@@ -1398,6 +1516,13 @@ class RefundsController extends BaseController {
                 ]);
             }
 
+            $this->registrarBitacora(
+                    "Usuario {$userName} generó pago al empleado en SAP para reembolso {$refund['U_Folio']} (DocEntry: {$docEntry})",
+                    $userName,
+                    'REFUNDS_PAYMENTS',
+                    $idRefund
+            );
+
             return $this->response->setJSON([
                         'error' => false,
                         'message' => "Pago al empleado generado correctamente en SAP (DocNum: " . ($sapPayment['DocNum'] ?? $docEntry) . ").",
@@ -1415,7 +1540,6 @@ class RefundsController extends BaseController {
             ]);
         }
     }
-
     // =========================================================================
     // 6. PREPARACIÓN Y VALIDACIÓN EN SECO DE FACTURAS XML Y PÓLIZAS DE NOTAS
     // =========================================================================

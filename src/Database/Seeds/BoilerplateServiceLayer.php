@@ -95,14 +95,14 @@ class BoilerplateServiceLayer extends Seeder
         // Asignación Órdenes de Venta SAP
         $this->authorize->addPermissionToUser('salesOrdersSAP-permission', 1);
         $this->authorize->addPermissionToUser('salesOrdersSAP-view-all', 1);
-        
+
         // Permisos Facturación Clientes SAP (Deudores, Reserva, Anticipo, Nota Crédito)
         $this->authorize->createPermission('invoicesSAP-permission', 'Facturacion Clientes SAP');
         $this->authorize->createPermission('invoicesSAP-view-all', 'Ver todas las Facturas Clientes SAP');
 
         $this->authorize->addPermissionToUser('invoicesSAP-permission', 1);
         $this->authorize->addPermissionToUser('invoicesSAP-view-all', 1);
-        
+
         // =====================================================================
         // PERMISOS FACTURACIÓN CLIENTES SAP (DEUDORES, RESERVA, ANTICIPO, NC)
         // =====================================================================
@@ -121,8 +121,23 @@ class BoilerplateServiceLayer extends Seeder
             $this->ensurePermission($permName, $permDesc, 1);
         }
 
+        // =====================================================================
+        // PERMISOS REEMBOLSOS Y COMPROBACIÓN DE GASTOS SAP
+        // =====================================================================
+        $refundPermissions = [
+            'refundssendsap-permission' => 'Enviar comprobantes de reembolso a SAP Service Layer',
+            'refundsnotify-permission'  => 'Notificar reembolsos al area (Estatus 2)',
+            'refundsauth-permission'    => 'Autorizar y rechazar reembolsos (Estatus 4)',
+            'refundspay-permission'     => 'Generar pagos de reembolsos en SAP (OVPM)',
+        ];
 
+        foreach ($refundPermissions as $permName => $permDesc) {
+            $this->ensurePermission($permName, $permDesc, 1);
+        }
 
+        // =====================================================================
+        // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)
+        // =====================================================================
         $this->ensureMenuItem([
             'title'          => 'Facturación Clientes SAP',
             'icon'           => 'fas fa-file-invoice-dollar',
@@ -131,9 +146,6 @@ class BoilerplateServiceLayer extends Seeder
             'sibling_routes' => ['admin/salesOrdersSAP', 'admin/quotesSAP'],
         ]);
 
-        // =====================================================================
-        // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)
-        // =====================================================================
         $this->ensureMenuItem([
             'title'          => 'Órdenes de Venta SAP',
             'icon'           => 'fas fa-shopping-cart',
@@ -141,6 +153,36 @@ class BoilerplateServiceLayer extends Seeder
             'permission'     => 'salesOrdersSAP-permission',
             'sibling_routes' => ['admin/quotesSAP', 'quotesSAP'],
         ]);
+    }
+
+    /**
+     * Crea el permiso si no existe y lo asigna al usuario indicado sin duplicar registros.
+     */
+    private function ensurePermission(string $name, string $description, int $userId = 1): void
+    {
+        $perm = $this->db->table('auth_permissions')
+            ->where('name', $name)
+            ->get()
+            ->getRowArray();
+
+        if (!$perm) {
+            $this->authorize->createPermission($name, $description);
+            $perm = $this->db->table('auth_permissions')
+                ->where('name', $name)
+                ->get()
+                ->getRowArray();
+        }
+
+        if ($perm && $userId > 0) {
+            $exists = $this->db->table('auth_users_permissions')
+                ->where('user_id', $userId)
+                ->where('permission_id', (int) $perm['id'])
+                ->countAllResults();
+
+            if ($exists === 0) {
+                $this->authorize->addPermissionToUser($name, $userId);
+            }
+        }
     }
 
     /**

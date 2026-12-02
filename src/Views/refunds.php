@@ -93,12 +93,13 @@
 <!-- =========================================================================
      MODAL 2: PAGO EFECTUADO AL EMPLEADO EN SAP (OVPM - frmSearchRefunds.cs)
      ========================================================================= -->
+<?php if (has_permission('refundspay-permission')): ?>
 <div class="modal fade" id="modalPayEmployee" tabindex="-1" role="dialog" aria-hidden="true" data-backdrop="static">
     <div class="modal-dialog" role="document">
         <div class="modal-content">
             <div class="modal-header bg-success text-white py-2">
                 <h5 class="modal-title">
-                    <i class="fas fa-hand-holding-usd mr-1"></i> Generar Pago al Empleado en SAP (`OVPM`)
+                    <i class="fas fa-hand-holding-usd mr-1"></i> Generar Pago al Empleado en SAP (OVPM)
                 </h5>
                 <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
                     <span aria-hidden="true">&times;</span>
@@ -123,12 +124,12 @@
                 </div>
 
                 <div class="form-group">
-                    <label>Cuenta Bancaria / Transferencia SAP (`OACT`) <span class="text-danger">*</span></label>
+                    <label>Cuenta Bancaria / Transferencia SAP (OACT) <span class="text-danger">*</span></label>
                     <select id="payBankAccount" class="form-control select2" style="width: 100%;">
                         <option value="">Seleccione la cuenta bancaria de salida...</option>
                     </select>
                     <small class="form-text text-muted">
-                        Se creará un Pago Efectuado a Cuenta (`DocType: rAccount`) en SAP Service Layer con los UDFs del empleado.
+                        Se creará un Pago Efectuado a Cuenta (DocType: rAccount) en SAP Service Layer con los UDFs del empleado.
                     </small>
                 </div>
             </div>
@@ -141,6 +142,7 @@
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <?= $this->endSection() ?>
 
@@ -148,30 +150,36 @@
 <script>
     var tableRefunds      = null;
     var tableModalDetails = null;
-    var canAuthorize      = <?= has_permission('refundsauth-permission') ? 'true' : 'false' ?>;
+
+    var canSendSAP   = <?= has_permission('refundssendsap-permission') ? 'true' : 'false' ?>;
+    var canNotify    = <?= has_permission('refundsnotify-permission') ? 'true' : 'false' ?>;
+    var canAuthorize = <?= has_permission('refundsauth-permission') ? 'true' : 'false' ?>;
+    var canPay       = <?= has_permission('refundspay-permission') ? 'true' : 'false' ?>;
 
     $(document).ready(function () {
 
-        $('#payBankAccount').select2({
-            dropdownParent: $('#modalPayEmployee'),
-            ajax: {
-                url: "<?= site_url('admin/refunds/getAccountsAjax') ?>",
-                type: "POST",
-                dataType: 'json',
-                delay: 250,
-                data: function (params) {
-                    return {
-                        searchTerm: params.term,
-                        [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
-                    };
-                },
-                processResults: function (response) {
-                    if (response.token) $('.txt_csrfname').val(response.token);
-                    return { results: response.data };
-                },
-                cache: true
-            }
-        });
+        if (canPay && $('#payBankAccount').length) {
+            $('#payBankAccount').select2({
+                dropdownParent: $('#modalPayEmployee'),
+                ajax: {
+                    url: "<?= site_url('admin/refunds/getAccountsAjax') ?>",
+                    type: "POST",
+                    dataType: 'json',
+                    delay: 250,
+                    data: function (params) {
+                        return {
+                            searchTerm: params.term,
+                            [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
+                        };
+                    },
+                    processResults: function (response) {
+                        if (response.token) $('.txt_csrfname').val(response.token);
+                        return { results: response.data };
+                    },
+                    cache: true
+                }
+            });
+        }
 
         // =====================================================================
         // 1. INICIALIZAR DATATABLE PRINCIPAL
@@ -269,30 +277,31 @@
                                  </a>`;
 
                         if (synced === 0) {
-                            btns += `<button type="button" class="btn btn-danger btn-xs btnSendRowSAP" data-id="${id}" data-uuid="${uuid}" data-folio="${folio}" title="Enviar a SAP Service Layer">
-                                        <i class="fas fa-cloud-upload-alt"></i>
-                                     </button>`;
+                            if (canSendSAP) {
+                                btns += `<button type="button" class="btn btn-danger btn-xs btnSendRowSAP" data-id="${id}" data-uuid="${uuid}" data-folio="${folio}" title="Enviar a SAP Service Layer">
+                                            <i class="fas fa-cloud-upload-alt"></i>
+                                         </button>`;
+                            }
 
                             btns += `<button type="button" class="btn btn-secondary btn-xs btnDeleteRefund" data-id="${id}" data-folio="${folio}" title="Eliminar Borrador">
                                         <i class="fas fa-trash"></i>
                                      </button>`;
                         } else {
-                            if (status === 1) {
-                                btns += `<button type="button" class="btn btn-primary btn-xs btnNotifyRow" data-code="${code}" data-folio="${folio}" title="Notificar Área (Pasar a Estatus 2)">
+                            if (status === 1 && canNotify) {
+                                btns += `<button type="button" class="btn btn-primary btn-xs btnNotifyRow" data-id="${id}" data-code="${code}" data-folio="${folio}" title="Notificar Área (Pasar a Estatus 2)">
                                             <i class="fas fa-bell"></i>
                                          </button>`;
                             }
-                            if (status === 2) {
-                                if (canAuthorize) {
-                                    btns += `<button type="button" class="btn btn-success btn-xs btnAuthRow" data-code="${code}" data-folio="${folio}" title="Autorizar Comprobante (Pasar a Estatus 4)">
-                                                <i class="fas fa-check"></i>
-                                             </button>`;
-                                }
-                                btns += `<button type="button" class="btn btn-danger btn-xs btnRejectRow" data-code="${code}" data-folio="${folio}" title="Rechazar Comprobante">
+                            if (status === 2 && canAuthorize) {
+                                btns += `<button type="button" class="btn btn-success btn-xs btnAuthRow" data-id="${id}" data-code="${code}" data-folio="${folio}" title="Autorizar Comprobante (Pasar a Estatus 4)">
+                                            <i class="fas fa-check"></i>
+                                         </button>`;
+
+                                btns += `<button type="button" class="btn btn-danger btn-xs btnRejectRow" data-id="${id}" data-code="${code}" data-folio="${folio}" title="Rechazar Comprobante">
                                             <i class="fas fa-times"></i>
                                          </button>`;
                             }
-                            if (status === 4) {
+                            if (status === 4 && canPay) {
                                 btns += `<button type="button" class="btn btn-success btn-xs btnOpenPayEmployee"
                                             data-id="${id}" data-folio="${folio}" data-emp="${empLabel}" data-total="${totalVal}"
                                             title="Generar Pago al Empleado en SAP">
@@ -355,9 +364,13 @@
             });
         });
 
-        // Enviar a SAP directamente desde la fila del listado
         $(document).on('click', '.btnSendRowSAP', function (e) {
             e.preventDefault();
+
+            if (!canSendSAP) {
+                Swal.fire('Acceso denegado', 'No tiene permiso para enviar reembolsos a SAP (refundssendsap-permission).', 'warning');
+                return;
+            }
 
             var idRefund = $(this).attr('data-id');
             var uuid     = $(this).attr('data-uuid');
@@ -374,7 +387,6 @@
                 cancelButtonText: 'Cancelar'
             }).then((result) => {
                 if (result.isConfirmed || result.value) {
-
                     Swal.fire({
                         title: 'Sincronizando con SAP...',
                         text: 'Por favor espere...',
@@ -383,16 +395,10 @@
                         didOpen: () => { Swal.showLoading(); }
                     });
 
-                    var postData = {
-                        idRefund: idRefund,
-                        UUID: uuid
-                    };
-
+                    var postData = { idRefund: idRefund, UUID: uuid };
                     var csrfName = $('.txt_csrfname').attr('name');
                     var csrfHash = $('.txt_csrfname').val();
-                    if (csrfName && csrfHash) {
-                        postData[csrfName] = csrfHash;
-                    }
+                    if (csrfName && csrfHash) postData[csrfName] = csrfHash;
 
                     $.ajax({
                         url: "<?= base_url('admin/refunds/sendToSAP') ?>",
@@ -400,9 +406,7 @@
                         data: postData,
                         dataType: "json",
                         success: function (res) {
-                            if (res && res.token) {
-                                $('.txt_csrfname').val(res.token);
-                            }
+                            if (res && res.token) $('.txt_csrfname').val(res.token);
                             if (res && !res.error) {
                                 Swal.fire('¡Enviado!', res.message, 'success');
                                 tableRefunds.ajax.reload(null, false);
@@ -411,7 +415,9 @@
                             }
                         },
                         error: function (jqXHR, textStatus, errorThrown) {
-                            console.error("Error AJAX sendToSAP:", jqXHR.responseText);
+                            if (jqXHR.responseJSON && jqXHR.responseJSON.token) {
+                                $('.txt_csrfname').val(jqXHR.responseJSON.token);
+                            }
                             var msg = jqXHR.responseJSON?.message || jqXHR.responseText || errorThrown;
                             Swal.fire('Error del Servidor', msg, 'error');
                         }
@@ -421,7 +427,17 @@
         });
 
         $(document).on('click', '.btnNotifyRow', function () {
-            cambiarEstatusFila("<?= base_url('admin/refunds/notifyVoucher') ?>", $(this).attr('data-code'), $(this).attr('data-folio'), '¿Notificar comprobante al área (Estatus 2)?');
+            if (!canNotify) {
+                Swal.fire('Acceso denegado', 'No tiene permiso para notificar reembolsos (refundsnotify-permission).', 'warning');
+                return;
+            }
+            cambiarEstatusFila(
+                "<?= base_url('admin/refunds/notifyVoucher') ?>",
+                $(this).attr('data-id'),
+                $(this).attr('data-code'),
+                $(this).attr('data-folio'),
+                '¿Notificar comprobante al área (Estatus 2)?'
+            );
         });
 
         $(document).on('click', '.btnAuthRow', function () {
@@ -429,14 +445,34 @@
                 Swal.fire('Acceso denegado', 'No tiene permiso para autorizar reembolsos (refundsauth-permission).', 'warning');
                 return;
             }
-            cambiarEstatusFila("<?= base_url('admin/refunds/authorizeVoucher') ?>", $(this).attr('data-code'), $(this).attr('data-folio'), '¿Autorizar comprobante en SAP (Estatus 4)?');
+            cambiarEstatusFila(
+                "<?= base_url('admin/refunds/authorizeVoucher') ?>",
+                $(this).attr('data-id'),
+                $(this).attr('data-code'),
+                $(this).attr('data-folio'),
+                '¿Autorizar comprobante en SAP (Estatus 4)?'
+            );
         });
 
         $(document).on('click', '.btnRejectRow', function () {
-            cambiarEstatusFila("<?= base_url('admin/refunds/rejectVoucher') ?>", $(this).attr('data-code'), $(this).attr('data-folio'), '¿Rechazar comprobante y regresarlo a Pendiente?');
+            if (!canAuthorize) {
+                Swal.fire('Acceso denegado', 'No tiene permiso para rechazar reembolsos (refundsauth-permission).', 'warning');
+                return;
+            }
+            cambiarEstatusFila(
+                "<?= base_url('admin/refunds/rejectVoucher') ?>",
+                $(this).attr('data-id'),
+                $(this).attr('data-code'),
+                $(this).attr('data-folio'),
+                '¿Rechazar comprobante y regresarlo a Pendiente?'
+            );
         });
 
         $(document).on('click', '.btnOpenPayEmployee', function () {
+            if (!canPay) {
+                Swal.fire('Acceso denegado', 'No tiene permiso para generar pagos de reembolsos (refundspay-permission).', 'warning');
+                return;
+            }
             $('#payIdRefund').val($(this).attr('data-id'));
             $('#payFolio').val($(this).attr('data-folio'));
             $('#payEmployee').val($(this).attr('data-emp'));
@@ -446,6 +482,11 @@
         });
 
         $('#btnConfirmPayEmployee').on('click', function () {
+            if (!canPay) {
+                Swal.fire('Acceso denegado', 'No tiene permiso para generar pagos de reembolsos (refundspay-permission).', 'warning');
+                return;
+            }
+
             var idRefund    = $('#payIdRefund').val();
             var bankAccount = $('#payBankAccount').val();
 
@@ -456,10 +497,7 @@
 
             $('#btnConfirmPayEmployee').prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Procesando...');
 
-            var postData = {
-                idRefund: idRefund,
-                bankAccount: bankAccount
-            };
+            var postData = { idRefund: idRefund, bankAccount: bankAccount };
             var csrfName = $('.txt_csrfname').attr('name');
             if (csrfName) postData[csrfName] = $('.txt_csrfname').val();
 
@@ -482,7 +520,11 @@
                 },
                 error: function (jqXHR) {
                     $('#btnConfirmPayEmployee').prop('disabled', false).html('<i class="fas fa-paper-plane"></i> Emitir Pago en SAP');
-                    Swal.fire('Error', jqXHR.responseText || 'Error de red', 'error');
+                    if (jqXHR.responseJSON && jqXHR.responseJSON.token) {
+                        $('.txt_csrfname').val(jqXHR.responseJSON.token);
+                    }
+                    var errMsg = jqXHR.responseJSON?.message || jqXHR.responseText || 'Error de red';
+                    Swal.fire('Error', errMsg, 'error');
                 }
             });
         });
@@ -518,7 +560,7 @@
         });
     });
 
-    function cambiarEstatusFila(urlEndpoint, code, folio, tituloConfirmacion) {
+    function cambiarEstatusFila(urlEndpoint, idRefund, code, folio, tituloConfirmacion) {
         Swal.fire({
             title: tituloConfirmacion,
             text: `Folio: ${folio} (Code SAP: ${code})`,
@@ -528,7 +570,11 @@
             confirmButtonText: 'Sí, confirmar'
         }).then((result) => {
             if (result.isConfirmed || result.value) {
-                var postData = { code: code, folio: folio };
+                var postData = {
+                    idRefund: idRefund,
+                    code: code,
+                    folio: folio
+                };
                 var csrfName = $('.txt_csrfname').attr('name');
                 if (csrfName) postData[csrfName] = $('.txt_csrfname').val();
 
@@ -550,7 +596,7 @@
                         if (jqXHR.responseJSON && jqXHR.responseJSON.token) {
                             $('.txt_csrfname').val(jqXHR.responseJSON.token);
                         }
-                        var errorMsg = jqXHR.responseJSON?.error || jqXHR.responseText || 'Error de red';
+                        var errorMsg = jqXHR.responseJSON?.error || jqXHR.responseJSON?.message || jqXHR.responseText || 'Error de red';
                         Swal.fire('Atención', errorMsg, 'warning');
                     }
                 });
