@@ -95,6 +95,41 @@ class BoilerplateServiceLayer extends Seeder
         // Asignación Órdenes de Venta SAP
         $this->authorize->addPermissionToUser('salesOrdersSAP-permission', 1);
         $this->authorize->addPermissionToUser('salesOrdersSAP-view-all', 1);
+        
+        // Permisos Facturación Clientes SAP (Deudores, Reserva, Anticipo, Nota Crédito)
+        $this->authorize->createPermission('invoicesSAP-permission', 'Facturacion Clientes SAP');
+        $this->authorize->createPermission('invoicesSAP-view-all', 'Ver todas las Facturas Clientes SAP');
+
+        $this->authorize->addPermissionToUser('invoicesSAP-permission', 1);
+        $this->authorize->addPermissionToUser('invoicesSAP-view-all', 1);
+        
+        // =====================================================================
+        // PERMISOS FACTURACIÓN CLIENTES SAP (DEUDORES, RESERVA, ANTICIPO, NC)
+        // =====================================================================
+        $invoicePermissions = [
+            'invoicesSAP-permission'     => 'Facturacion Clientes SAP (Acceso al modulo)',
+            'invoicesSAP-view-all'       => 'Ver todas las Facturas Clientes SAP',
+            'invoicesSAP-inv-permission' => 'Crear y editar Factura de Deudores SAP (OINV)',
+            'invoicesSAP-res-permission' => 'Crear y editar Factura de Reserva SAP (OINV)',
+            'invoicesSAP-dpm-permission' => 'Crear y editar Factura de Anticipo SAP (ODPI)',
+            'invoicesSAP-cn-permission'  => 'Crear y editar Nota de Credito SAP (ORIN)',
+            'invoicesSAP-send-sap'       => 'Enviar documentos de Facturacion a SAP Service Layer',
+            'invoicesSAP-delete'         => 'Eliminar borradores locales de Facturacion SAP',
+        ];
+
+        foreach ($invoicePermissions as $permName => $permDesc) {
+            $this->ensurePermission($permName, $permDesc, 1);
+        }
+
+
+
+        $this->ensureMenuItem([
+            'title'          => 'Facturación Clientes SAP',
+            'icon'           => 'fas fa-file-invoice-dollar',
+            'route'          => 'admin/invoicesSAP',
+            'permission'     => 'invoicesSAP-permission',
+            'sibling_routes' => ['admin/salesOrdersSAP', 'admin/quotesSAP'],
+        ]);
 
         // =====================================================================
         // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)

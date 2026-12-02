@@ -1046,7 +1046,50 @@ $routes->group('admin', function ($routes) {
                 $routes->post('createValesAjax', 'SalesOrdersSAPController::createValesAjax');
                 $routes->post('cancelValesAjax', 'SalesOrdersSAPController::cancelValesAjax');
                 $routes->post('reprintValesAjax', 'SalesOrdersSAPController::reprintValesAjax');
-                
+
                 $routes->get('printVales/(:num)', 'SalesOrdersSAPController::printVales/$1');
+            });
+
+    // =========================================================================
+    // FACTURACIÓN CLIENTES SAP (OINV, RESERVA, ANTICIPO ODPI, NOTA CRÉDITO ORIN)
+    // =========================================================================
+    $routes->group('invoicesSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:invoicesSAP-permission',
+            ], static function ($routes) {
+                $routes->get('', 'InvoicesSAPController::index');
+
+                // Altas protegidas por tipo de documento (INV / RES / DPM / CN)
+                $routes->get('newInvoice', 'InvoicesSAPController::newInvoice', ['filter' => 'permission:invoicesSAP-inv-permission']);
+                $routes->get('newInvoice/INV', 'InvoicesSAPController::newInvoice/INV', ['filter' => 'permission:invoicesSAP-inv-permission']);
+                $routes->get('newInvoice/RES', 'InvoicesSAPController::newInvoice/RES', ['filter' => 'permission:invoicesSAP-res-permission']);
+                $routes->get('newInvoice/DPM', 'InvoicesSAPController::newInvoice/DPM', ['filter' => 'permission:invoicesSAP-dpm-permission']);
+                $routes->get('newInvoice/CN', 'InvoicesSAPController::newInvoice/CN', ['filter' => 'permission:invoicesSAP-cn-permission']);
+
+                // Edición / Consulta (valida permiso por categoría y solo lectura dentro del controlador)
+                $routes->get('edit/(:segment)', 'InvoicesSAPController::editInvoice/$1');
+
+                // Contexto, catálogos y direcciones de logística (CRD1 + OCST)
+                $routes->post('getUserContextAjax', 'InvoicesSAPController::getUserContextAjax');
+                $routes->post('getClientsSAPAjax', 'InvoicesSAPController::getClientsSAPAjax');
+                $routes->post('getClientDataSAPAjax', 'InvoicesSAPController::getClientDataSAPAjax');
+                $routes->post('getProductsSAPAjax', 'InvoicesSAPController::getProductsSAPAjax');
+                $routes->post('getCatalogsSAPAjax', 'InvoicesSAPController::getCatalogsSAPAjax');
+
+                // Copiar De (OQUT=23, ORDR=17, ODLN=15, OINV=13) y Anticipos disponibles (ODPI=203)
+                $routes->post('getOpenBaseDocsSAPAjax', 'InvoicesSAPController::getOpenBaseDocsSAPAjax');
+                $routes->post('getBaseDocLinesSAPAjax', 'InvoicesSAPController::getBaseDocLinesSAPAjax');
+                $routes->post('getAvailableDownPaymentsAjax', 'InvoicesSAPController::getAvailableDownPaymentsAjax');
+
+                // CRUD local, envío a Service Layer y timbrado (validación de permisos con respuesta JSON en el controlador)
+                $routes->post('save', 'InvoicesSAPController::save');
+                $routes->post('showInvoiceDetails', 'InvoicesSAPController::showInvoiceDetails');
+                $routes->post('sendToSAP', 'InvoicesSAPController::sendToSAP');
+                $routes->post('refreshTimbradoAjax', 'InvoicesSAPController::refreshTimbradoAjax');
+                $routes->delete('delete/(:num)', 'InvoicesSAPController::delete/$1');
+
+                // Log de modificaciones y Mapa de Relaciones
+                $routes->post('getInvoiceLogsAjax', 'InvoicesSAPController::getInvoiceLogsAjax');
+                $routes->post('getRelationshipMapAjax', 'InvoicesSAPController::getRelationshipMapAjax');
             });
 });
