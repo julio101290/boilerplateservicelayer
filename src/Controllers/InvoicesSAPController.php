@@ -3213,4 +3213,527 @@ class InvoicesSAPController extends BaseController
             'folioFiscal' => trim($this->toUtf8($r['FolioFiscal'] ?? '')),
         ];
     }
+    
+    // =========================================================================
+    // 11. IMPRESIÓN PDF CFDI (TCPDF + PLANTILLA EN WRITABLE)
+    // =========================================================================
+
+    public function printInvoice(int $idInvoice)
+    {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $uid        = (int) user()->id;
+        $empresas   = $this->getAuthorizedEmpresas($uid);
+        $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
+
+        $invoice = $this->invoicesModel
+            ->whereIn('idEmpresa', $empresasID)
+            ->where('id', $idInvoice)
+            ->first();
+
+        if (!$invoice || (int) ($invoice['sapSynced'] ?? 0) !== 1 || (int) ($invoice['sapDocEntry'] ?? 0) <= 0) {
+            return $this->response
+                ->setStatusCode(404)
+                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                ->setBody('Documento no encontrado o aún no sincronizado en SAP.');
+        }
+
+        $templateHtml = $this->cargarPlantillaFactura('factura_cfdi.html');
+        if ($templateHtml === '') {
+            return $this->response
+                ->setStatusCode(500)
+                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                ->setBody('No se encontró writable/templates/invoices_sap/factura_cfdi.html.');
+        }
+
+        $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
+        $docEntry  = (int) $invoice['sapDocEntry'];
+        $meta      = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+
+        try {
+            $printData = $this->fetchInvoicePrintData($idEmpresa, $docEntry, $meta);
+        } catch (Throwable $e) {
+            return $this->response
+                ->setStatusCode(500)
+                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                ->setBody('Error consultando datos fiscales en SAP: ' . $e->getMessage());
+        }
+
+        $hdr    = $printData['header'];
+        $lines  = $printData['lines'];
+        $emisor = $printData['emisor'];
+
+        // Logo corporativo compatible con TCPDF
+        $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
+        $rutasLogo    = [
+            'writable/templates/invoices_sap/logoReportes.png',
+            'writable/templates/vales/logoReportes.png',
+            'writable/templates/quotes/logoReportes.png',
+            'public/img/logoReportes.png',
+            'public/images/logoReportes.png',
+        ];
+        if (!empty($datosEmpresa['logo'])) {
+            array_unshift($rutasLogo, 'public/images/logo/' . $datosEmpresa['logo']);
+        }
+        $logoPath = $this->prepararImagenFacturaTCPDF($rutasLogo, 'pdf_inv_logo_' . $idEmpresa);
+        $logoHtml = $logoPath ? '<img src="' . $logoPath . '" style="width:120px;">' : '';
+
+        // Determinar moneda y montos (local vs extranjera)
+        $isForeign  = ($hdr['curSource'] === 'C' && strtoupper($hdr['docCur']) !== strtoupper($emisor['mainCurrency']));
+        $monedaIso  = $hdr['isoCurr'] ?: ($hdr['docCur'] ?: 'MXN');
+        $docTotal   = $isForeign ? $hdr['docTotalFC'] : $hdr['docTotal'];
+        $wtSum      = $hdr['wtSum'];
+
+        // Construir filas de partidas y acumular subtotal / IVA
+        $filasPartidas = '';
+        $subTotalSum   = 0.0;
+        $ivaSum        = 0.0;
+        $proyectos     = [];
+
+        foreach ($lines as $ln) {
+            $importeLinea = $isForeign ? $ln['totalFrgn'] : $ln['lineTotal'];
+            $ivaLinea     = $isForeign ? $ln['vatSumFrgn'] : $ln['vatSum'];
+            $subTotalSum += $importeLinea;
+            $ivaSum      += $ivaLinea;
+
+            if ($ln['project'] !== '' && !in_array($ln['project'], $proyectos, true)) {
+                $proyectos[] = $ln['project'];
+            }
+
+            $descExtra = $ln['text'] !== '' ? '<br><span style="font-size:6.8pt; color:#444444;">' . nl2br(esc($ln['text'])) . '</span>' : '';
+
+            $filasPartidas .= '<tr>'
+                . '<td style="text-align:center;">' . esc($ln['ncmCode'] ?: $ln['itemCode']) . '</td>'
+                . '<td style="text-align:right;">' . number_format($ln['quantity'], 2) . '</td>'
+                . '<td style="text-align:center;">' . esc($ln['uomCode'] ?: 'PZA') . '</td>'
+                . '<td>' . esc($ln['dscription']) . $descExtra . '</td>'
+                . '<td style="text-align:right;">' . number_format($ln['vatPrcnt'], 0) . '%</td>'
+                . '<td style="text-align:right;">$' . number_format($ln['price'], 2) . '</td>'
+                . '<td style="text-align:right;">$' . number_format($importeLinea, 2) . '</td>'
+                . '</tr>';
+        }
+
+        // Totales
+        $filasTotales = '<tr><td class="tot-label">Subtotal:</td><td class="text-right">$' . number_format($subTotalSum, 2) . '</td></tr>'
+            . '<tr><td class="tot-label">I.V.A.:</td><td class="text-right">$' . number_format($ivaSum, 2) . '</td></tr>';
+
+        if ($wtSum > 0) {
+            $filasTotales .= '<tr><td class="tot-label">Retención:</td><td class="text-right">-$' . number_format($wtSum, 2) . '</td></tr>';
+        }
+        $filasTotales .= '<tr class="tot-grand"><td class="tot-label">Total (' . esc($monedaIso) . '):</td><td class="text-right">$' . number_format($docTotal, 2) . '</td></tr>';
+
+        // Bloque CFDI Relacionados
+        $bloqueDocsRel = '';
+        if ($hdr['cfdiRelUUID'] !== '' || $hdr['cfdiTipoRel'] !== '') {
+            $bloqueDocsRel = '<div class="docs-rel-box">'
+                . '<strong>CFDI Relacionados</strong> &nbsp;|&nbsp; '
+                . '<strong>Tipo Relación:</strong> ' . esc($hdr['cfdiTipoRel'] ?: '-')
+                . ' &nbsp;|&nbsp; <strong>UUID:</strong> ' . esc($hdr['cfdiRelUUID'] ?: '-')
+                . '</div>';
+        }
+
+        // Código QR SAT CFDI 4.0
+        $qrHtml = '';
+        if ($hdr['folioFiscal'] !== '') {
+            $qrPath = $this->generarQrSatTemp(
+                $hdr['folioFiscal'],
+                $emisor['rfc'],
+                $hdr['rfcReceptor'],
+                $docTotal,
+                $hdr['selloCFD'],
+                'qr_inv_' . $idEmpresa . '_' . $docEntry
+            );
+            if ($qrPath !== '') {
+                $qrHtml = '<img src="' . $qrPath . '" style="width:96px; height:96px;">';
+            }
+        }
+
+        $tituloDoc = strtoupper($meta['label']);
+        if ($meta['docCategory'] === 'INV') {
+            $tituloDoc = 'FACTURA';
+        } elseif ($meta['docCategory'] === 'RES') {
+            $tituloDoc = 'FACTURA DE RESERVA';
+        } elseif ($meta['docCategory'] === 'DPM') {
+            $tituloDoc = 'FACTURA DE ANTICIPO';
+        } elseif ($meta['docCategory'] === 'CN') {
+            $tituloDoc = 'NOTA DE CRÉDITO';
+        }
+
+        $serieFolio = ($hdr['seriesName'] !== '' ? ($hdr['seriesName'] . '-') : '') . $hdr['docNum'];
+
+        $reemplazos = [
+            '{{TOOLBAR_IMPRESION}}'   => '',
+            '{{LOGO_IMG}}'            => $logoHtml,
+            '{{EMISOR_NOMBRE}}'       => esc($emisor['nombre']),
+            '{{EMISOR_RFC}}'          => esc($emisor['rfc']),
+            '{{EMISOR_CALLE}}'        => esc(trim($emisor['street'] . ' ' . $emisor['streetNo'])),
+            '{{EMISOR_CIUDAD_LINEA}}' => esc(trim($emisor['city'] . ', C.P. ' . $emisor['zipCode'] . ', ' . $emisor['state'] . ', ' . $emisor['country'])),
+            '{{EMISOR_TEL}}'          => esc($emisor['phone']),
+            '{{LUGAR_EXPEDICION}}'    => esc(trim($hdr['bplCity'] . ', C.P. ' . $hdr['bplZipCode'])),
+            '{{TITULO_DOC}}'          => esc($tituloDoc),
+            '{{FOLIO_FISCAL}}'        => esc($hdr['folioFiscal'] ?: 'SIN TIMBRAR'),
+            '{{FECHA_EMISION}}'       => esc($hdr['taxDate']),
+            '{{ETIQUETA_FOLIO}}'      => esc($tituloDoc),
+            '{{SERIE_FOLIO}}'         => esc($serieFolio),
+            '{{FECHA_VENCIMIENTO}}'   => esc($hdr['docDueDate']),
+            '{{RECEPTOR_CODIGO}}'     => esc($hdr['cardCode']),
+            '{{RECEPTOR_NOMBRE}}'     => esc($hdr['cardName']),
+            '{{RECEPTOR_RFC}}'        => esc($hdr['rfcReceptor']),
+            '{{RECEPTOR_CALLE}}'      => esc(trim($hdr['streetB'] . ' ' . $hdr['streetNoB'])),
+            '{{RECEPTOR_COLONIA}}'    => esc($hdr['blockB']),
+            '{{RECEPTOR_CIUDAD}}'     => esc($hdr['cityB']),
+            '{{RECEPTOR_ESTADO}}'     => esc($hdr['stateNameB']),
+            '{{RECEPTOR_CP}}'         => esc($hdr['zipCodeB']),
+            '{{USO_CFDI}}'            => esc($hdr['usoCFDI']),
+            '{{REGIMEN_FISCAL}}'      => esc(trim($hdr['regimenFiscal'] . ($hdr['regimenNombre'] !== '' ? ' - ' . $hdr['regimenNombre'] : ''))),
+            '{{FORMA_PAGO}}'          => esc($hdr['peyMethod']),
+            '{{METODO_PAGO}}'         => esc($hdr['metodoPago'] ?: ($invoice['metodoPago'] ?? 'PUE')),
+            '{{CONDICION_PAGO}}'      => esc($hdr['pymntGroup']),
+            '{{CERT_SAT}}'            => esc($hdr['certSAT']),
+            '{{CERT_EMISOR}}'         => esc($hdr['certEmisor']),
+            '{{FECHA_TIMBRADO}}'      => esc($hdr['fechaTimbrado']),
+            '{{PROYECTO}}'            => esc(!empty($proyectos) ? implode(', ', $proyectos) : ($invoice['proyecto'] ?? '-')),
+            '{{FILAS_PARTIDAS}}'      => $filasPartidas,
+            '{{OBSERVACIONES}}'       => nl2br(esc($hdr['comments'])),
+            '{{FILAS_TOTALES}}'       => $filasTotales,
+            '{{BLOQUE_DOCS_REL}}'     => $bloqueDocsRel,
+            '{{IMPORTE_LETRA}}'       => esc($this->montoALetra($docTotal, $monedaIso)),
+            '{{MONEDA_ISO}}'          => esc($monedaIso),
+            '{{QR_IMG}}'              => $qrHtml,
+            '{{SELLO_CFD}}'           => esc($hdr['selloCFD']),
+            '{{SELLO_SAT}}'           => esc($hdr['selloSAT']),
+            '{{CADENA_ORIGINAL}}'     => esc($hdr['cadenaOriginal']),
+            '{{LEYENDA_LEGAL}}'       => 'Este documento es una representación impresa de un CFDI.',
+        ];
+
+        $htmlFinal = strtr($templateHtml, $reemplazos);
+
+        $pdf = new \TCPDF('P', 'mm', 'LETTER', true, 'UTF-8', false);
+        $pdf->setPrintHeader(false);
+        $pdf->setPrintFooter(false);
+        $pdf->SetMargins(9, 9, 9);
+        $pdf->SetAutoPageBreak(true, 10);
+        $pdf->SetFont('helvetica', '', 8);
+        $pdf->AddPage();
+        $pdf->writeHTML($htmlFinal, true, false, true, false, '');
+
+        if (ob_get_length()) {
+            ob_end_clean();
+        }
+
+        $fileName    = preg_replace('/[^A-Za-z0-9_\-]/', '_', $meta['docCategory'] . '_' . $serieFolio) . '.pdf';
+        $pdfBinary   = $pdf->Output($fileName, 'S');
+        $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
+
+        return $this->response
+            ->setStatusCode(200)
+            ->setHeader('Content-Type', 'application/pdf')
+            ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
+            ->setHeader('Content-Length', (string) strlen($pdfBinary))
+            ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->setBody($pdfBinary);
+    }
+
+    protected function fetchInvoicePrintData(int $idEmpresa, int $docEntry, array $meta): array
+    {
+        $hdrTbl  = $meta['sapTable'];               // OINV, ODPI, ORIN
+        $prefix  = substr($hdrTbl, 1);              // INV, DPI, RIN
+        $linTbl  = $prefix . '1';                   // INV1, DPI1, RIN1
+        $addrTbl = $prefix . '12';                  // INV12, DPI12, RIN12
+
+        $header = null;
+        $lines  = [];
+        $emisor = [
+            'nombre'       => '',
+            'rfc'          => '',
+            'phone'        => '',
+            'mainCurrency' => 'MXP',
+            'street'       => '',
+            'streetNo'     => '',
+            'city'         => '',
+            'zipCode'      => '',
+            'state'        => '',
+            'country'      => 'MX',
+        ];
+
+        $conn = $this->connectODBC($idEmpresa);
+        try {
+            // 1) Emisor (OADM + ADM1)
+            $rsOadm = @odbc_exec($conn, 'SELECT "CompnyName", "TaxIdNum", "Phone1", "MainCurncy" FROM "OADM" LIMIT 1');
+            if ($rsOadm && ($r = odbc_fetch_array($rsOadm))) {
+                $emisor['nombre']       = trim($this->toUtf8($r['CompnyName'] ?? ''));
+                $emisor['rfc']          = trim($this->toUtf8($r['TaxIdNum'] ?? ''));
+                $emisor['phone']        = trim($this->toUtf8($r['Phone1'] ?? ''));
+                $emisor['mainCurrency'] = trim($this->toUtf8($r['MainCurncy'] ?? 'MXP'));
+                odbc_free_result($rsOadm);
+            }
+
+            $rsAdm1 = @odbc_exec($conn, 'SELECT "ZipCode", "Street", "State", "Country", "StreetNo", "City" FROM "ADM1" LIMIT 1');
+            if ($rsAdm1 && ($r = odbc_fetch_array($rsAdm1))) {
+                $emisor['zipCode']  = trim($this->toUtf8($r['ZipCode'] ?? ''));
+                $emisor['street']   = trim($this->toUtf8($r['Street'] ?? ''));
+                $emisor['state']    = trim($this->toUtf8($r['State'] ?? ''));
+                $emisor['country']  = trim($this->toUtf8($r['Country'] ?? 'MX'));
+                $emisor['streetNo'] = trim($this->toUtf8($r['StreetNo'] ?? ''));
+                $emisor['city']     = trim($this->toUtf8($r['City'] ?? ''));
+                odbc_free_result($rsAdm1);
+            }
+
+            // 2) Documento + Líneas + Dirección + Catálogos fiscales
+            $sql = "
+                SELECT
+                    H.\"DocEntry\", H.\"DocNum\", H.\"CardCode\", H.\"CardName\", H.\"LicTradNum\",
+                    H.\"DocCur\", H.\"CurSource\", IFNULL(H.\"DocTotal\", 0) AS \"DocTotal\",
+                    IFNULL(H.\"DocTotalFC\", 0) AS \"DocTotalFC\", IFNULL(H.\"WTSum\", 0) AS \"WTSum\",
+                    TO_VARCHAR(H.\"TaxDate\", 'YYYY-MM-DD') AS \"TaxDate\",
+                    TO_VARCHAR(H.\"DocDueDate\", 'YYYY-MM-DD') AS \"DocDueDate\",
+                    IFNULL(H.\"Comments\", '') AS \"Comments\",
+                    IFNULL(H.\"PeyMethod\", '') AS \"PeyMethod\",
+                    IFNULL(H.\"U_FolioFiscal\", '') AS \"U_FolioFiscal\",
+                    IFNULL(H.\"U_CFDI_TipoRel\", '') AS \"U_CFDI_TipoRel\",
+                    IFNULL(H.\"U_CFDI_RelUUID\", '') AS \"U_CFDI_RelUUID\",
+                    IFNULL(H.\"U_CertEmisor\", '') AS \"U_CertEmisor\",
+                    IFNULL(H.\"U_CertSAT\", '') AS \"U_CertSAT\",
+                    IFNULL(H.\"U_FechaTimbrado\", '') AS \"U_FechaTimbrado\",
+                    IFNULL(H.\"U_UsoCFDI\", '') AS \"U_UsoCFDI\",
+                    IFNULL(H.\"U_RegimenFiscal\", '') AS \"U_RegimenFiscal\",
+                    IFNULL(H.\"U_MetodoPago\", '') AS \"U_MetodoPago\",
+                    IFNULL(H.\"U_SelloCFD\", '') AS \"U_SelloCFD\",
+                    IFNULL(H.\"U_SelloSAT\", '') AS \"U_SelloSAT\",
+                    IFNULL(H.\"U_CadenaOriginal\", '') AS \"U_CadenaOriginal\",
+                    IFNULL(S.\"SeriesName\", '') AS \"SeriesName\",
+                    IFNULL(CR.\"ISOCurrCod\", '') AS \"ISOCurrCod\",
+                    IFNULL(TG.\"PymntGroup\", '') AS \"PymntGroup\",
+                    IFNULL(B.\"City\", '') AS \"BplCity\",
+                    IFNULL(B.\"ZipCode\", '') AS \"BplZipCode\",
+                    IFNULL(RF.\"Name\", '') AS \"RegimenNombre\",
+                    IFNULL(A.\"StreetB\", '') AS \"StreetB\",
+                    IFNULL(A.\"StreetNoB\", '') AS \"StreetNoB\",
+                    IFNULL(A.\"BlockB\", '') AS \"BlockB\",
+                    IFNULL(A.\"CityB\", '') AS \"CityB\",
+                    IFNULL(A.\"ZipCodeB\", '') AS \"ZipCodeB\",
+                    IFNULL(ST.\"Name\", IFNULL(A.\"StateB\", '')) AS \"StateNameB\",
+                    L.\"LineNum\", L.\"ItemCode\", IFNULL(L.\"Quantity\", 0) AS \"Quantity\",
+                    IFNULL(L.\"Dscription\", '') AS \"Dscription\",
+                    IFNULL(L.\"Price\", 0) AS \"Price\",
+                    IFNULL(L.\"VatPrcnt\", 0) AS \"VatPrcnt\",
+                    IFNULL(L.\"LineTotal\", 0) AS \"LineTotal\",
+                    IFNULL(L.\"TotalFrgn\", 0) AS \"TotalFrgn\",
+                    IFNULL(L.\"VatSum\", 0) AS \"VatSum\",
+                    IFNULL(L.\"VatSumFrgn\", 0) AS \"VatSumFrgn\",
+                    IFNULL(L.\"UomCode\", IFNULL(L.\"unitMsr\", 'PZA')) AS \"UomCode\",
+                    IFNULL(L.\"Project\", '') AS \"Project\",
+                    IFNULL(L.\"Text\", '') AS \"LineText\",
+                    IFNULL(N.\"NcmCode\", '') AS \"NcmCode\"
+                FROM \"{$hdrTbl}\" H
+                INNER JOIN \"{$linTbl}\" L ON L.\"DocEntry\" = H.\"DocEntry\"
+                LEFT JOIN \"NNM1\" S ON S.\"ObjectCode\" = H.\"ObjType\" AND S.\"Series\" = H.\"Series\"
+                LEFT JOIN \"OCRN\" CR ON CR.\"CurrCode\" = H.\"DocCur\"
+                LEFT JOIN \"OCTG\" TG ON TG.\"GroupNum\" = H.\"GroupNum\"
+                LEFT JOIN \"{$addrTbl}\" A ON A.\"DocEntry\" = H.\"DocEntry\"
+                LEFT JOIN \"OBPL\" B ON B.\"BPLId\" = H.\"BPLId\"
+                LEFT JOIN \"@CAT_REGFISCAL\" RF ON RF.\"Code\" = H.\"U_RegimenFiscal\"
+                LEFT JOIN \"OCST\" ST ON ST.\"Code\" = A.\"StateB\" AND ST.\"Country\" = IFNULL(A.\"CountryB\", 'MX')
+                LEFT JOIN \"ONCM\" N ON N.\"AbsEntry\" = L.\"NCMCode\"
+                WHERE H.\"DocEntry\" = {$docEntry}
+                ORDER BY L.\"LineNum\" ASC
+            ";
+
+            $rs = odbc_exec($conn, $sql);
+            if (!$rs) {
+                throw new Exception('Error ODBC al consultar documento: ' . odbc_errormsg($conn));
+            }
+
+            while ($r = odbc_fetch_array($rs)) {
+                if ($header === null) {
+                    $header = [
+                        'docEntry'       => (int) $r['DocEntry'],
+                        'docNum'         => (int) $r['DocNum'],
+                        'seriesName'     => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                        'cardCode'       => trim($this->toUtf8($r['CardCode'] ?? '')),
+                        'cardName'       => trim($this->toUtf8($r['CardName'] ?? '')),
+                        'rfcReceptor'    => trim($this->toUtf8($r['LicTradNum'] ?? '')),
+                        'docCur'         => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
+                        'isoCurr'        => trim($this->toUtf8($r['ISOCurrCod'] ?? 'MXN')),
+                        'curSource'      => trim((string) ($r['CurSource'] ?? 'L')),
+                        'docTotal'       => (float) ($r['DocTotal'] ?? 0),
+                        'docTotalFC'     => (float) ($r['DocTotalFC'] ?? 0),
+                        'wtSum'          => (float) ($r['WTSum'] ?? 0),
+                        'taxDate'        => trim((string) ($r['TaxDate'] ?? '')),
+                        'docDueDate'     => trim((string) ($r['DocDueDate'] ?? '')),
+                        'comments'       => trim($this->toUtf8($r['Comments'] ?? '')),
+                        'peyMethod'      => trim($this->toUtf8($r['PeyMethod'] ?? '')),
+                        'pymntGroup'     => trim($this->toUtf8($r['PymntGroup'] ?? '')),
+                        'folioFiscal'    => trim($this->toUtf8($r['U_FolioFiscal'] ?? '')),
+                        'cfdiTipoRel'    => trim($this->toUtf8($r['U_CFDI_TipoRel'] ?? '')),
+                        'cfdiRelUUID'    => trim($this->toUtf8($r['U_CFDI_RelUUID'] ?? '')),
+                        'certEmisor'     => trim($this->toUtf8($r['U_CertEmisor'] ?? '')),
+                        'certSAT'        => trim($this->toUtf8($r['U_CertSAT'] ?? '')),
+                        'fechaTimbrado'  => trim($this->toUtf8($r['U_FechaTimbrado'] ?? '')),
+                        'usoCFDI'        => trim($this->toUtf8($r['U_UsoCFDI'] ?? '')),
+                        'regimenFiscal'  => trim($this->toUtf8($r['U_RegimenFiscal'] ?? '')),
+                        'regimenNombre'  => trim($this->toUtf8($r['RegimenNombre'] ?? '')),
+                        'metodoPago'     => trim($this->toUtf8($r['U_MetodoPago'] ?? '')),
+                        'selloCFD'       => trim($this->toUtf8($r['U_SelloCFD'] ?? '')),
+                        'selloSAT'       => trim($this->toUtf8($r['U_SelloSAT'] ?? '')),
+                        'cadenaOriginal' => trim($this->toUtf8($r['U_CadenaOriginal'] ?? '')),
+                        'bplCity'        => trim($this->toUtf8($r['BplCity'] ?? '')),
+                        'bplZipCode'     => trim($this->toUtf8($r['BplZipCode'] ?? '')),
+                        'streetB'        => trim($this->toUtf8($r['StreetB'] ?? '')),
+                        'streetNoB'      => trim($this->toUtf8($r['StreetNoB'] ?? '')),
+                        'blockB'         => trim($this->toUtf8($r['BlockB'] ?? '')),
+                        'cityB'          => trim($this->toUtf8($r['CityB'] ?? '')),
+                        'zipCodeB'       => trim($this->toUtf8($r['ZipCodeB'] ?? '')),
+                        'stateNameB'     => trim($this->toUtf8($r['StateNameB'] ?? '')),
+                    ];
+                }
+
+                $lines[] = [
+                    'lineNum'    => (int) ($r['LineNum'] ?? 0),
+                    'itemCode'   => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                    'quantity'   => (float) ($r['Quantity'] ?? 0),
+                    'dscription' => trim($this->toUtf8($r['Dscription'] ?? '')),
+                    'price'      => (float) ($r['Price'] ?? 0),
+                    'vatPrcnt'   => (float) ($r['VatPrcnt'] ?? 0),
+                    'lineTotal'  => (float) ($r['LineTotal'] ?? 0),
+                    'totalFrgn'  => (float) ($r['TotalFrgn'] ?? 0),
+                    'vatSum'     => (float) ($r['VatSum'] ?? 0),
+                    'vatSumFrgn' => (float) ($r['VatSumFrgn'] ?? 0),
+                    'uomCode'    => trim($this->toUtf8($r['UomCode'] ?? 'PZA')),
+                    'project'    => trim($this->toUtf8($r['Project'] ?? '')),
+                    'text'       => trim($this->toUtf8($r['LineText'] ?? '')),
+                    'ncmCode'    => trim($this->toUtf8($r['NcmCode'] ?? '')),
+                ];
+            }
+            odbc_free_result($rs);
+        } finally {
+            odbc_close($conn);
+        }
+
+        if ($header === null) {
+            throw new Exception("No se encontró el documento DocEntry {$docEntry} en {$hdrTbl}.");
+        }
+
+        return [
+            'emisor' => $emisor,
+            'header' => $header,
+            'lines'  => $lines,
+        ];
+    }
+
+    protected function cargarPlantillaFactura(string $fileName): string
+    {
+        $safeName = basename($fileName);
+        $fullPath = WRITEPATH . 'templates/invoices_sap/' . $safeName;
+
+        if (!is_file($fullPath)) {
+            return '';
+        }
+
+        $content = (string) file_get_contents($fullPath);
+        if (stripos($content, '<?php') !== false) {
+            return '';
+        }
+
+        return $content;
+    }
+
+    protected function prepararImagenFacturaTCPDF(array $rutasRelativas, string $cacheKey): string
+    {
+        $source = '';
+        foreach ($rutasRelativas as $rel) {
+            $candidate = ROOTPATH . ltrim($rel, '/');
+            if (is_file($candidate)) {
+                $source = $candidate;
+                break;
+            }
+        }
+        if ($source === '') {
+            return '';
+        }
+
+        // Aplanar canal alfa PNG para evitar fallos de TCPDF
+        if (function_exists('imagecreatefrompng') && strtolower(pathinfo($source, PATHINFO_EXTENSION)) === 'png') {
+            $cacheDir = WRITEPATH . 'cache/';
+            if (!is_dir($cacheDir)) {
+                @mkdir($cacheDir, 0775, true);
+            }
+            $outFile = $cacheDir . $cacheKey . '.jpg';
+            $img     = @imagecreatefrompng($source);
+            if ($img) {
+                $w  = imagesx($img);
+                $h  = imagesy($img);
+                $bg = imagecreatetruecolor($w, $h);
+                imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255));
+                imagecopy($bg, $img, 0, 0, 0, 0, $w, $h);
+                imagejpeg($bg, $outFile, 92);
+                imagedestroy($img);
+                imagedestroy($bg);
+                return $outFile;
+            }
+        }
+
+        return $source;
+    }
+
+    protected function generarQrSatTemp(
+        string $uuid,
+        string $rfcEmisor,
+        string $rfcReceptor,
+        float $total,
+        string $selloCfd,
+        string $cacheKey
+    ): string {
+        if ($uuid === '' || !class_exists('\TCPDF2DBarcode')) {
+            return '';
+        }
+
+        $fe    = substr(trim($selloCfd), -8);
+        $tt    = number_format($total, 6, '.', '');
+        $qrUrl = 'https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx'
+            . '?id=' . rawurlencode($uuid)
+            . '&re=' . rawurlencode($rfcEmisor)
+            . '&rr=' . rawurlencode($rfcReceptor)
+            . '&tt=' . $tt
+            . '&fe=' . rawurlencode($fe);
+
+        try {
+            $barcode = new \TCPDF2DBarcode($qrUrl, 'QRCODE,M');
+            $pngData = $barcode->getBarcodePngData(4, 4, [0, 0, 0]);
+            if (empty($pngData)) {
+                return '';
+            }
+
+            $cacheDir = WRITEPATH . 'cache/';
+            if (!is_dir($cacheDir)) {
+                @mkdir($cacheDir, 0775, true);
+            }
+            $outFile = $cacheDir . $cacheKey . '.png';
+            file_put_contents($outFile, $pngData);
+            return $outFile;
+        } catch (Throwable $ignore) {
+            return '';
+        }
+    }
+
+    protected function montoALetra(float $monto, string $monedaIso = 'MXN'): string
+    {
+        $entero   = (int) floor($monto);
+        $centavos = str_pad((string) round(($monto - $entero) * 100), 2, '0', STR_PAD_LEFT);
+        $moneda   = strtoupper(trim($monedaIso));
+
+        $nombreMoneda = ($moneda === 'USD') ? 'DÓLARES' : 'PESOS';
+        $sufijo       = ($moneda === 'USD') ? 'USD' : 'M.N.';
+
+        if (class_exists('\NumberFormatter')) {
+            $fmt   = new \NumberFormatter('es_MX', \NumberFormatter::SPELLOUT);
+            $texto = mb_strtoupper((string) $fmt->format($entero), 'UTF-8');
+            return "{$texto} {$nombreMoneda} {$centavos}/100 {$sufijo}";
+        }
+
+        return number_format($monto, 2) . " {$nombreMoneda} {$sufijo}";
+    }
 }

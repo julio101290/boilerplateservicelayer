@@ -1091,5 +1091,7 @@ $routes->group('admin', function ($routes) {
                 // Log de modificaciones y Mapa de Relaciones
                 $routes->post('getInvoiceLogsAjax', 'InvoicesSAPController::getInvoiceLogsAjax');
                 $routes->post('getRelationshipMapAjax', 'InvoicesSAPController::getRelationshipMapAjax');
+                
+                $routes->get('printInvoice/(:num)', 'InvoicesSAPController::printInvoice/$1');
             });
 });
