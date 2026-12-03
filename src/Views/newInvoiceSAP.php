@@ -2,12 +2,12 @@
 <?= $this->extend('julio101290\boilerplate\Views\layout\index') ?>
 
 <?php
-$cat = strtoupper((string) ($invoice['docCategory'] ?? 'INV'));
+$cat        = strtoupper((string) ($invoice['docCategory'] ?? 'INV'));
 $isReadOnly = !empty($isReadOnly);
-$isSynced = ((int) ($invoice['sapSynced'] ?? 0) === 1);
-$roAttr = $isReadOnly ? 'readonly disabled' : '';
-$roInput = $isReadOnly ? 'readonly' : '';
-$hasBase = !empty($invoice['baseDocNum']);
+$isSynced   = ((int) ($invoice['sapSynced'] ?? 0) === 1);
+$roAttr     = $isReadOnly ? 'readonly disabled' : '';
+$roInput    = $isReadOnly ? 'readonly' : '';
+$hasBase    = !empty($invoice['baseDocNum']);
 
 $accentColor = '#a82020';
 if ($cat === 'RES') {
@@ -126,6 +126,7 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
 <?= $this->endSection() ?>
 
 <?= $this->section('content') ?>
+<input type="hidden" class="txt_csrfname" name="<?= csrf_token() ?>" value="<?= csrf_hash() ?>">
 
 <div class="card inv-form-card shadow-sm">
     <!-- BARRA SUPERIOR -->
@@ -946,1436 +947,1343 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
     </div>
 </div>
 <?= $this->endSection() ?>
+
 <?= $this->section('js') ?>
 <script>
-    (function () {
-        var csrfName = "<?= csrf_token() ?>";
-        var csrfHash = "<?= csrf_hash() ?>";
-        var isReadOnly = <?= $isReadOnly ? 'true' : 'false' ?>;
-        var docCategory = "<?= esc($cat) ?>";
+(function () {
+    var isReadOnly  = <?= $isReadOnly ? 'true' : 'false' ?>;
+    var docCategory = "<?= esc($cat) ?>";
 
-        var initialInvoice = <?= json_encode($invoice, JSON_UNESCAPED_UNICODE) ?>;
-        var linesState = [];
-        var dpmState = [];
+    var initialInvoice = <?= json_encode($invoice, JSON_UNESCAPED_UNICODE) ?>;
+    var linesState     = [];
+    var dpmState       = [];
 
-        try {
-            linesState = JSON.parse(initialInvoice.productos || '[]');
-            if (!Array.isArray(linesState))
-                linesState = [];
-        } catch (e) {
-            linesState = [];
+    try {
+        linesState = JSON.parse(initialInvoice.productos || '[]');
+        if (!Array.isArray(linesState)) linesState = [];
+    } catch (e) { linesState = []; }
+
+    try {
+        dpmState = JSON.parse(initialInvoice.downPaymentsJson || '[]');
+        if (!Array.isArray(dpmState)) dpmState = [];
+    } catch (e) { dpmState = []; }
+
+    var catalogsState = {
+        series: [],
+        warehouses: [],
+        priceLists: [],
+        paymentTerms: [],
+        paymentMethods: [],
+        taxCodes: [],
+        projects: [],
+        salesPersons: [],
+        owners: [],
+        dim1: [],
+        dim2: [],
+        dim3: [],
+        states: [],
+        regimenes: [],
+        usosCFDI: [],
+        cfdiPeriods: [],
+        cfdiMonths: []
+    };
+
+    var userContext     = { bplIdSAP: 0, allowedLists: [], slpCode: null, ownerCode: null };
+    var clientBillAddrs = {};
+    var isInitializing  = true;
+
+    // Selects estándar con Select2 (sin #idSucursal ni #cardCode, que llevan Select2 AJAX propio)
+    var select2Selectors = [
+        '#idEmpresa', '#tipoVenta', '#cntctCode',
+        '#groupNum', '#paymentMethod', '#whsCode', '#idPriceList',
+        '#proyecto', '#seriesSAP', '#regimenFiscal', '#payToCode',
+        '#shipToCode', '#billState', '#cfdiPeriod', '#cfdiMonths',
+        '#timbrar', '#usoCFDI', '#metodoPago', '#reembolso',
+        '#cfdiTipoRel', '#slpCodeSAP', '#ownerCodeSAP'
+    ];
+
+    function csrfData(obj) {
+        var out      = obj ? Object.assign({}, obj) : {};
+        var csrfName = $('.txt_csrfname').attr('name');
+        if (csrfName) {
+            out[csrfName] = $('.txt_csrfname').val();
         }
+        return out;
+    }
 
-        try {
-            dpmState = JSON.parse(initialInvoice.downPaymentsJson || '[]');
-            if (!Array.isArray(dpmState))
-                dpmState = [];
-        } catch (e) {
-            dpmState = [];
+    function updateCsrf(res) {
+        if (res && res.token) {
+            $('.txt_csrfname').val(res.token);
         }
+    }
 
-        var catalogsState = {
-            series: [],
-            warehouses: [],
-            priceLists: [],
-            paymentTerms: [],
-            paymentMethods: [],
-            taxCodes: [],
-            projects: [],
-            salesPersons: [],
-            owners: [],
-            dim1: [],
-            dim2: [],
-            dim3: [],
-            states: [],
-            regimenes: [],
-            usosCFDI: [],
-            cfdiPeriods: [],
-            cfdiMonths: []
-        };
+    // Compatible con SweetAlert2 v8/v9 (r.value) y v10/v11 (r.isConfirmed)
+    function isSwalConfirmed(r) {
+        return Boolean(r && (r.isConfirmed === true || r.value === true));
+    }
 
-        var userContext = {bplIdSAP: 0, allowedLists: [], slpCode: null, ownerCode: null};
-        var clientBillAddrs = {};
-        var isInitializing = true;
-
-        // Selects estándar con Select2 (sin #idSucursal ni #cardCode, que llevan Select2 AJAX propio)
-        var select2Selectors = [
-            '#idEmpresa', '#tipoVenta', '#cntctCode',
-            '#groupNum', '#paymentMethod', '#whsCode', '#idPriceList',
-            '#proyecto', '#seriesSAP', '#regimenFiscal', '#payToCode',
-            '#shipToCode', '#billState', '#cfdiPeriod', '#cfdiMonths',
-            '#timbrar', '#usoCFDI', '#metodoPago', '#reembolso',
-            '#cfdiTipoRel', '#slpCodeSAP', '#ownerCodeSAP'
-        ];
-
-        function csrfData(obj) {
-            var out = obj ? Object.assign({}, obj) : {};
-            out[csrfName] = csrfHash;
-            return out;
-        }
-
-        function updateCsrf(res) {
-            if (res && res.token) {
-                csrfHash = res.token;
-            }
-        }
-
-        // Compatible con SweetAlert2 v8/v9 (r.value) y v10/v11 (r.isConfirmed)
-        function isSwalConfirmed(r) {
-            return Boolean(r && (r.isConfirmed === true || r.value === true));
-        }
-
-        function showSwalLoading(titleText) {
-            Swal.fire({
-                title: titleText || 'Procesando...',
-                allowOutsideClick: false,
-                allowEscapeKey: false,
-                showConfirmButton: false
-            });
-            if (typeof Swal.showLoading === 'function') {
-                Swal.showLoading();
-            }
-        }
-
-        function extractAjaxError(xhr, fallback) {
-            if (xhr && xhr.responseJSON) {
-                updateCsrf(xhr.responseJSON);
-                if (xhr.responseJSON.message)
-                    return xhr.responseJSON.message;
-            }
-            if (xhr && xhr.responseText) {
-                try {
-                    var parsed = JSON.parse(xhr.responseText);
-                    updateCsrf(parsed);
-                    if (parsed && parsed.message)
-                        return parsed.message;
-                } catch (e) {
-                }
-                var clean = xhr.responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-                if (clean)
-                    return clean.substring(0, 400);
-            }
-            return fallback || 'Error de comunicación con el servidor.';
-        }
-
-        function escHtml(str) {
-            if (str === null || str === undefined)
-                return '';
-            return String(str)
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;')
-                    .replace(/'/g, '&#39;');
-        }
-
-        function fmtNum(n, dec) {
-            var d = (dec === undefined) ? 2 : dec;
-            var v = parseFloat(n || 0);
-            if (isNaN(v))
-                v = 0;
-            return v.toLocaleString('es-MX', {minimumFractionDigits: d, maximumFractionDigits: d});
-        }
-
-        function round2(n) {
-            return Math.round((parseFloat(n || 0) + Number.EPSILON) * 100) / 100;
-        }
-
-        // Asigna valor a un select y refresca Select2 sin disparar eventos de usuario
-        function setSelectVal($el, val) {
-            if (!$el || !$el.length)
-                return;
-            var v = (val === undefined || val === null) ? '' : String(val);
-            $el.val(v);
-            if ($el.hasClass('select2-hidden-accessible')) {
-                $el.trigger('change.select2');
-            }
-        }
-
-        function fillSelect($el, items, valKey, textFn, placeholder, selectedVal) {
-            var html = placeholder !== null ? '<option value="">' + escHtml(placeholder) + '</option>' : '';
-            (items || []).forEach(function (it) {
-                var v = String(it[valKey] !== undefined ? it[valKey] : '');
-                var t = typeof textFn === 'function' ? textFn(it) : String(it[textFn] || v);
-                html += '<option value="' + escHtml(v) + '">' + escHtml(t) + '</option>';
-            });
-            $el.html(html);
-
-            if (selectedVal !== undefined && selectedVal !== null && String(selectedVal) !== '') {
-                var sv = String(selectedVal);
-                if ($el.find('option[value="' + sv.replace(/"/g, '\\"') + '"]').length === 0) {
-                    $el.append('<option value="' + escHtml(sv) + '">' + escHtml(sv) + '</option>');
-                }
-                setSelectVal($el, sv);
-            } else {
-                setSelectVal($el, $el.find('option:first').val() || '');
-            }
-        }
-
-        function initStaticSelect2() {
-            if (!$.fn.select2)
-                return;
-            $(select2Selectors.join(',')).each(function () {
-                var $s = $(this);
-                if (!$s.hasClass('select2-hidden-accessible')) {
-                    $s.select2({width: '100%'});
-                }
-            });
-        }
-
-        // Select2 AJAX de Sucursales (misma ruta de Reembolsos: admin/sucursales/getSucursalesAjax)
-        function initSucursalSelect2() {
-            if (!$.fn.select2)
-                return;
-            $('#idSucursal').select2({
-                width: '100%',
-                placeholder: 'Seleccione Sucursal',
-                minimumInputLength: 0,
-                ajax: {
-                    url: "<?= base_url('admin/invoicesSAP/getBranchesAjax') ?>",
-                    type: 'POST',
-                    dataType: 'json',
-                    delay: 250,
-                    data: function (params) {
-                        return csrfData({
-                            searchTerm: params.term || '',
-                            idEmpresa: $('#idEmpresa').val(),
-                            allowAll: 0
-                        });
-                    },
-                    processResults: function (response) {
-                        updateCsrf(response);
-                        return {results: (response && Array.isArray(response.results)) ? response.results : []};
-                    },
-                    cache: false
-                }
-            });
-        }
-
-        // =========================================================================
-        // 1. SINCRONIZAC  function initSucursalSelect2() {
-            if (!$.fn.select2)
-                return;
-            $('#idSucursal').select2({
-                width: '100%',
-                ajax: {
-                    url: "<?= site_url('admin/sucursales/getSucursalesAjax') ?>",
-                    type: 'POST',
-                    dataType: 'json',
-                    delay: 250,
-                    data: function (params) {
-                        return csrfData({
-                            searchTerm: params.term || '',
-                            idEmpresa: $('#idEmpresa').val()
-                        });
-                    },
-                    processResults: function (response) {
-                        updateCsrf(response);
-                        return {results: (response && Array.isArray(response.data)) ? response.data : []};
-                    },
-                    cache: false
-                }
-            });
-        
-   
-        function syncCpUI(cp) {
-            var val = String(cp || '').replace(/\D/g, '').substring(0, 5);
-            if ($('#billZipCode').val() !== val)
-                $('#billZipCode').val(val);
-            if ($('#cpQuickPreview').val() !== val)
-                $('#cpQuickPreview').val(val);
-            $('#badgeCpTab').text(val !== '' ? val : 'S/CP');
-        }
-
-        $('#cpQuickPreview').on('input', function () {
-            syncCpUI($(this).val());
+    function showSwalLoading(titleText) {
+        Swal.fire({
+            title: titleText || 'Procesando...',
+            allowOutsideClick: false,
+            allowEscapeKey: false,
+            showConfirmButton: false
         });
-
-        $('#billZipCode').on('input', function () {
-            syncCpUI($(this).val());
-        });
-
-        $('#btnJumpLogistica').on('click', function () {
-            $('#tab-logistics-link').tab('show');
-            setTimeout(function () {
-                $('#billZipCode').focus().select();
-            }, 180);
-        });
-
-        function fillBillAddressFields(addr) {
-            if (!addr)
-                return;
-            $('#billStreet').val(addr.street || '');
-            $('#billStreetNo').val(addr.streetNo || '');
-            $('#billBlock').val(addr.block || '');
-            $('#billCity').val(addr.city || '');
-            $('#billCounty').val(addr.county || '');
-            $('#billCountry').val(addr.country || 'MX');
-            $('#billBuilding').val(addr.building || '');
-            if (addr.state) {
-                setSelectVal($('#billState'), addr.state);
-            }
-            syncCpUI(addr.zipCode || '');
+        if (typeof Swal.showLoading === 'function') {
+            Swal.showLoading();
         }
+    }
 
-        $('#payToCode').on('change', function () {
-            var key = $(this).val();
-            if (key && clientBillAddrs[key]) {
-                fillBillAddressFields(clientBillAddrs[key]);
+    function extractAjaxError(xhr, fallback) {
+        if (xhr && xhr.responseJSON) {
+            updateCsrf(xhr.responseJSON);
+            if (xhr.responseJSON.message) return xhr.responseJSON.message;
+        }
+        if (xhr && xhr.responseText) {
+            try {
+                var parsed = JSON.parse(xhr.responseText);
+                updateCsrf(parsed);
+                if (parsed && parsed.message) return parsed.message;
+            } catch (e) {}
+            var clean = xhr.responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            if (clean) return clean.substring(0, 400);
+        }
+        return fallback || 'Error de comunicación con el servidor.';
+    }
+
+    function escHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function fmtNum(n, dec) {
+        var d = (dec === undefined) ? 2 : dec;
+        var v = parseFloat(n || 0);
+        if (isNaN(v)) v = 0;
+        return v.toLocaleString('es-MX', { minimumFractionDigits: d, maximumFractionDigits: d });
+    }
+
+    function round2(n) {
+        return Math.round((parseFloat(n || 0) + Number.EPSILON) * 100) / 100;
+    }
+
+    // Asigna valor a un select y refresca Select2 sin disparar eventos de usuario
+    function setSelectVal($el, val) {
+        if (!$el || !$el.length) return;
+        var v = (val === undefined || val === null) ? '' : String(val);
+        $el.val(v);
+        if ($el.hasClass('select2-hidden-accessible')) {
+            $el.trigger('change.select2');
+        }
+    }
+
+    function fillSelect($el, items, valKey, textFn, placeholder, selectedVal) {
+        var html = placeholder !== null ? '<option value="">' + escHtml(placeholder) + '</option>' : '';
+        (items || []).forEach(function (it) {
+            var v = String(it[valKey] !== undefined ? it[valKey] : '');
+            var t = typeof textFn === 'function' ? textFn(it) : String(it[textFn] || v);
+            html += '<option value="' + escHtml(v) + '">' + escHtml(t) + '</option>';
+        });
+        $el.html(html);
+
+        if (selectedVal !== undefined && selectedVal !== null && String(selectedVal) !== '') {
+            var sv = String(selectedVal);
+            if ($el.find('option[value="' + sv.replace(/"/g, '\\"') + '"]').length === 0) {
+                $el.append('<option value="' + escHtml(sv) + '">' + escHtml(sv) + '</option>');
+            }
+            setSelectVal($el, sv);
+        } else {
+            setSelectVal($el, $el.find('option:first').val() || '');
+        }
+    }
+
+    function initStaticSelect2() {
+        if (!$.fn.select2) return;
+        $(select2Selectors.join(',')).each(function () {
+            var $s = $(this);
+            if (!$s.hasClass('select2-hidden-accessible')) {
+                $s.select2({ width: '100%' });
             }
         });
+    }
 
-        // =========================================================================
-        // 2. CONTEXTO DE USUARIO (BPLId) Y CATÁLOGOS SAP
-        // =========================================================================
-
-        function loadContextAndCatalogs(preserveSaved, companyChanged) {
-            var idEmpresa = $('#idEmpresa').val() || 0;
-            var idSucursal = companyChanged ? 0 : ($('#idSucursal').val() || 0);
-
-            if (String(idEmpresa) === '0' || !idEmpresa) {
-                return $.Deferred().resolve().promise();
-            }
-
-            return $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/getUserContextAjax') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: csrfData({
-                    idEmpresa: idEmpresa,
-                    idSucursal: idSucursal
-                })
-            }).then(function (ctxRes) {
-                updateCsrf(ctxRes);
-                if (!ctxRes || ctxRes.error) {
-                    Swal.fire('Aviso de contexto', (ctxRes && ctxRes.message) ? ctxRes.message : 'No se pudo cargar contexto del usuario.', 'warning');
-                    return $.Deferred().reject().promise();
-                }
-
-                userContext.bplIdSAP = parseInt(ctxRes.bplIdSAP || 0, 10);
-                userContext.allowedLists = ctxRes.allowedLists || [];
-                userContext.slpCode = ctxRes.slpCode || null;
-                userContext.ownerCode = ctxRes.ownerCode || null;
-
-                $('#bplIdSAP').val(userContext.bplIdSAP);
-
-                return $.ajax({
-                    url: "<?= base_url('admin/invoicesSAP/getCatalogsSAPAjax') ?>",
-                    type: 'POST',
-                    dataType: 'json',
-                    data: csrfData({
-                        idEmpresa: $('#idEmpresa').val(),
-                        idSucursal: $('#idSucursal').val() || 0,
-                        bplIdSAP: $('#bplIdSAP').val(),
-                        docCategory: docCategory
-                    })
-                });
-            }).then(function (catRes) {
-                updateCsrf(catRes);
-                if (!catRes || catRes.error) {
-                    Swal.fire('Aviso catálogos SAP', (catRes && catRes.message) ? catRes.message : 'No se pudieron cargar catálogos.', 'warning');
-                    return;
-                }
-                catalogsState = catRes.catalogs || catalogsState;
-                populateCatalogDropdowns(preserveSaved);
-                renderLinesTable();
-            }, function (xhr) {
-                if (xhr && xhr.status) {
-                    Swal.fire('Error cargando catálogos SAP', extractAjaxError(xhr), 'error');
-                }
-            });
-        }
-
-        function populateCatalogDropdowns(preserveSaved) {
-            var inv = preserveSaved ? initialInvoice : {};
-
-            // Series SAP (NNM1)
-            var savedSeries = preserveSaved ? (inv.seriesSAP || '') : '';
-            fillSelect(
-                    $('#seriesSAP'),
-                    catalogsState.series,
-                    'series',
-                    function (s) {
-                        return s.seriesName + ' (Sig: ' + s.nextNumber + ')';
-                    },
-                    '-- Automática --',
-                    savedSeries
-                    );
-            if (!$('#seriesSAP').val() && catalogsState.series.length > 0) {
-                setSelectVal($('#seriesSAP'), catalogsState.series[0].series);
-            }
-            updateSeriesNameHidden();
-
-            // Almacenes
-            var savedWhs = preserveSaved ? (inv.whsCode || '') : '';
-            fillSelect(
-                    $('#whsCode'),
-                    catalogsState.warehouses,
-                    'code',
-                    function (w) {
-                        return w.code + ' - ' + w.name;
-                    },
-                    '-- Seleccionar --',
-                    savedWhs
-                    );
-            if (!$('#whsCode').val() && catalogsState.warehouses.length > 0) {
-                setSelectVal($('#whsCode'), catalogsState.warehouses[0].code);
-            }
-
-            // Listas de precios filtradas por las autorizadas al usuario
-            var lists = catalogsState.priceLists || [];
-            if (userContext.allowedLists && userContext.allowedLists.length > 0) {
-                var filtered = lists.filter(function (l) {
-                    return userContext.allowedLists.indexOf(parseInt(l.listNum, 10)) !== -1;
-                });
-                if (filtered.length > 0)
-                    lists = filtered;
-            }
-            var savedPl = preserveSaved ? (inv.idPriceList || '') : '';
-            fillSelect(
-                    $('#idPriceList'),
-                    lists,
-                    'listNum',
-                    function (p) {
-                        return p.listNum + ' - ' + p.listName;
-                    },
-                    '-- Lista por defecto --',
-                    savedPl
-                    );
-            if (!$('#idPriceList').val() && lists.length > 0) {
-                setSelectVal($('#idPriceList'), lists[0].listNum);
-            }
-            updatePriceListHidden();
-
-            // Condiciones, Formas de pago y Proyectos
-            fillSelect($('#groupNum'), catalogsState.paymentTerms, 'code', 'name', '-- Seleccionar --', preserveSaved ? inv.groupNum : '');
-            fillSelect($('#paymentMethod'), catalogsState.paymentMethods, 'code', function (m) {
-                return m.code + ' - ' + m.name;
-            }, '-- Seleccionar --', preserveSaved ? inv.paymentMethod : '');
-            fillSelect($('#proyecto'), catalogsState.projects, 'code', function (p) {
-                return p.code + ' - ' + p.name;
-            }, '-- Sin proyecto --', preserveSaved ? inv.proyecto : '');
-
-            // Empleados y Propietarios
-            var defSlp = (preserveSaved && inv.slpCodeSAP) ? inv.slpCodeSAP : (userContext.slpCode || '');
-            var defOwner = (preserveSaved && inv.ownerCodeSAP) ? inv.ownerCodeSAP : (userContext.ownerCode || '');
-            fillSelect($('#slpCodeSAP'), catalogsState.salesPersons, 'code', 'name', '-- Seleccionar --', defSlp);
-            fillSelect($('#ownerCodeSAP'), catalogsState.owners, 'code', 'name', '-- Propietario --', defOwner);
-
-            // Estados (OCST), Regímenes, Uso CFDI y Factura Global
-            fillSelect($('#billState'), catalogsState.states, 'code', function (s) {
-                return s.code + ' - ' + s.name;
-            }, '-- Seleccionar estado --', preserveSaved ? inv.billState : '');
-            fillSelect($('#regimenFiscal'), catalogsState.regimenes, 'code', 'name', '-- Seleccionar --', preserveSaved ? (inv.regimenFiscal || '601') : '601');
-            var defUso = docCategory === 'CN' ? 'G02' : 'G01';
-            fillSelect($('#usoCFDI'), catalogsState.usosCFDI, 'code', 'name', null, preserveSaved ? (inv.usoCFDI || defUso) : defUso);
-            fillSelect($('#cfdiPeriod'), catalogsState.cfdiPeriods, 'code', 'name', '-- No aplica --', preserveSaved ? inv.cfdiPeriod : '');
-            fillSelect($('#cfdiMonths'), catalogsState.cfdiMonths, 'code', 'name', '-- No aplica --', preserveSaved ? inv.cfdiMonths : '');
-        }
-
-        function updateSeriesNameHidden() {
-            var serId = parseInt($('#seriesSAP').val() || 0, 10);
-            var found = (catalogsState.series || []).find(function (s) {
-                return parseInt(s.series, 10) === serId;
-            });
-            $('#seriesName').val(found ? found.seriesName : '');
-        }
-
-        function updatePriceListHidden() {
-            var plId = parseInt($('#idPriceList').val() || 0, 10);
-            var found = (catalogsState.priceLists || []).find(function (p) {
-                return parseInt(p.listNum, 10) === plId;
-            });
-            $('#namePriceList').val(found ? found.listName : '');
-        }
-
-        function recalcDueDate() {
-            if (isReadOnly)
-                return;
-            var baseDate = $('#fecha').val();
-            var gNum = parseInt($('#groupNum').val() || '', 10);
-            var found = (catalogsState.paymentTerms || []).find(function (t) {
-                return parseInt(t.code, 10) === gNum;
-            });
-            $('#groupNumName').val(found ? found.name : '');
-
-            if (baseDate && found) {
-                var dt = new Date(baseDate + 'T00:00:00');
-                if (!isNaN(dt.getTime())) {
-                    dt.setDate(dt.getDate() + parseInt(found.extraDays || 0, 10));
-                    var y = dt.getFullYear();
-                    var m = String(dt.getMonth() + 1).padStart(2, '0');
-                    var d = String(dt.getDate()).padStart(2, '0');
-                    $('#fechaVencimiento').val(y + '-' + m + '-' + d);
-                }
-            }
-        }
-
-        function resetClientAndAddress() {
-            $('#cardCode').empty().val(null).trigger('change.select2');
-            $('#cardName, #rfc').val('');
-            fillSelect($('#cntctCode'), [], 'code', 'name', '-- Sin contacto --', '');
-            fillSelect($('#payToCode'), [], 'address', 'address', '-- Seleccionar dirección de facturación --', '');
-            fillSelect($('#shipToCode'), [], 'address', 'address', '-- Sin destino --', '');
-            $('#billStreet, #billStreetNo, #billBlock, #billCity, #billCounty, #billBuilding').val('');
-            setSelectVal($('#billState'), '');
-            $('#billCountry').val('MX');
-            clientBillAddrs = {};
-            syncCpUI('');
-            dpmState = [];
-            recalcTotals();
-        }
-
-        $('#seriesSAP').on('change', updateSeriesNameHidden);
-        $('#idPriceList').on('change', updatePriceListHidden);
-        $('#groupNum, #fecha').on('change', recalcDueDate);
-
-        // Al cambiar Empresa: reiniciar Sucursal Select2 AJAX y recargar catálogos
-        $('#idEmpresa').on('change', function () {
-            if (isInitializing)
-                return;
-            $('#idSucursal').html('<option value="0">Seleccione Sucursal</option>').val('0').trigger('change.select2');
-            $('#bplIdSAP').val('0');
-            resetClientAndAddress();
-            loadContextAndCatalogs(false, true);
-        });
-
-        // Al seleccionar Sucursal: resolver BPLId, series/almacenes de la sucursal y filtrar clientes CRD8
-        $('#idSucursal').on('change', function () {
-            if (isInitializing)
-                return;
-            resetClientAndAddress();
-            loadContextAndCatalogs(false, false);
-        });
-
-        // =========================================================================
-        // 3. SELECT2 DE CLIENTE (CRD8) + CARGA DE DATOS FISCALES Y DIRECCIONES CRD1
-        // =========================================================================
-
-        $('#cardCode').select2({
+    // Select2 AJAX de Sucursales idéntico a Reembolsos (filtra por empresa y sucursales asignadas al usuario)
+    function initSucursalSelect2() {
+        if (!$.fn.select2) return;
+        $('#idSucursal').select2({
             width: '100%',
-            placeholder: 'Buscar cliente por código, nombre o RFC...',
-            allowClear: !isReadOnly,
-            minimumInputLength: 0,
             ajax: {
-                url: "<?= base_url('admin/invoicesSAP/getClientsSAPAjax') ?>",
-                type: 'POST',
+                url: "<?= site_url('admin/sucursales/getSucursalesAjax') ?>",
+                type: "POST",
                 dataType: 'json',
-                delay: 280,
+                delay: 250,
                 data: function (params) {
-                    return csrfData({
-                        searchTerm: params.term || '',
+                    return {
+                        searchTerm: params.term,
                         idEmpresa: $('#idEmpresa').val(),
-                        idSucursal: $('#idSucursal').val() || 0,
-                        bplIdSAP: $('#bplIdSAP').val() || 0
-                    });
+                        [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
+                    };
                 },
-                processResults: function (data) {
-                    updateCsrf(data);
-                    return {results: (data && data.results) ? data.results : []};
-                }
+                processResults: function (response) {
+                    if (response && response.token) $('.txt_csrfname').val(response.token);
+                    return { results: (response && Array.isArray(response.data)) ? response.data : [] };
+                },
+                cache: false
             }
         });
+    }
 
-        function loadClientDetails(cardCode, preserveExistingFields) {
-            if (!cardCode)
-                return $.Deferred().resolve().promise();
+    // =========================================================================
+    // 1. SINCRONIZACIÓN DE CÓDIGO POSTAL Y DIRECCIÓN FISCAL (LOGÍSTICA)
+    // =========================================================================
+
+    function syncCpUI(cp) {
+        var val = String(cp || '').replace(/\D/g, '').substring(0, 5);
+        if ($('#billZipCode').val() !== val) $('#billZipCode').val(val);
+        if ($('#cpQuickPreview').val() !== val) $('#cpQuickPreview').val(val);
+        $('#badgeCpTab').text(val !== '' ? val : 'S/CP');
+    }
+
+    $('#cpQuickPreview').on('input', function () {
+        syncCpUI($(this).val());
+    });
+
+    $('#billZipCode').on('input', function () {
+        syncCpUI($(this).val());
+    });
+
+    $('#btnJumpLogistica').on('click', function () {
+        $('#tab-logistics-link').tab('show');
+        setTimeout(function () {
+            $('#billZipCode').focus().select();
+        }, 180);
+    });
+
+    function fillBillAddressFields(addr) {
+        if (!addr) return;
+        $('#billStreet').val(addr.street || '');
+        $('#billStreetNo').val(addr.streetNo || '');
+        $('#billBlock').val(addr.block || '');
+        $('#billCity').val(addr.city || '');
+        $('#billCounty').val(addr.county || '');
+        $('#billCountry').val(addr.country || 'MX');
+        $('#billBuilding').val(addr.building || '');
+        if (addr.state) {
+            setSelectVal($('#billState'), addr.state);
+        }
+        syncCpUI(addr.zipCode || '');
+    }
+
+    $('#payToCode').on('change', function () {
+        var key = $(this).val();
+        if (key && clientBillAddrs[key]) {
+            fillBillAddressFields(clientBillAddrs[key]);
+        }
+    });
+
+    // =========================================================================
+    // 2. CONTEXTO DE USUARIO (BPLId) Y CATÁLOGOS SAP
+    // =========================================================================
+
+    function loadContextAndCatalogs(preserveSaved, companyChanged) {
+        var idEmpresa  = $('#idEmpresa').val() || 0;
+        var idSucursal = companyChanged ? 0 : ($('#idSucursal').val() || 0);
+
+        if (String(idEmpresa) === '0' || !idEmpresa || String(idSucursal) === '0' || !idSucursal) {
+            return $.Deferred().resolve().promise();
+        }
+
+        return $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/getUserContextAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({
+                idEmpresa:  idEmpresa,
+                idSucursal: idSucursal
+            })
+        }).then(function (ctxRes) {
+            updateCsrf(ctxRes);
+            if (!ctxRes || ctxRes.error) {
+                Swal.fire('Aviso de contexto', (ctxRes && ctxRes.message) ? ctxRes.message : 'No se pudo cargar contexto del usuario.', 'warning');
+                return $.Deferred().reject().promise();
+            }
+
+            userContext.bplIdSAP     = parseInt(ctxRes.bplIdSAP || 0, 10);
+            userContext.allowedLists = ctxRes.allowedLists || [];
+            userContext.slpCode      = ctxRes.slpCode || null;
+            userContext.ownerCode    = ctxRes.ownerCode || null;
+
+            $('#bplIdSAP').val(userContext.bplIdSAP);
 
             return $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/getClientDataSAPAjax') ?>",
+                url: "<?= base_url('admin/invoicesSAP/getCatalogsSAPAjax') ?>",
                 type: 'POST',
                 dataType: 'json',
                 data: csrfData({
-                    idEmpresa: $('#idEmpresa').val(),
-                    cardCode: cardCode
+                    idEmpresa:   $('#idEmpresa').val(),
+                    idSucursal:  $('#idSucursal').val() || 0,
+                    bplIdSAP:    $('#bplIdSAP').val(),
+                    docCategory: docCategory
                 })
-            }).done(function (res) {
-                updateCsrf(res);
-                if (!res || res.error || !res.data)
-                    return;
-                var d = res.data;
-
-                if (!preserveExistingFields || !$('#cardName').val()) {
-                    $('#cardName').val(d.cardName || '');
-                }
-                if (!preserveExistingFields || !$('#rfc').val()) {
-                    $('#rfc').val(d.rfc || '');
-                }
-
-                // Contactos (OCPR)
-                var selCnt = preserveExistingFields ? (initialInvoice.cntctCode || '') : '';
-                fillSelect($('#cntctCode'), d.contacts || [], 'code', 'name', '-- Sin contacto --', selCnt);
-
-                // Direcciones de Facturación (CRD1 AdresType = B)
-                clientBillAddrs = {};
-                (d.billAddresses || []).forEach(function (a) {
-                    clientBillAddrs[a.address] = a;
-                });
-
-                var selPayTo = preserveExistingFields
-                        ? (initialInvoice.payToCode || d.billToDef || '')
-                        : (d.billToDef || ((d.billAddresses && d.billAddresses[0]) ? d.billAddresses[0].address : ''));
-
-                fillSelect(
-                        $('#payToCode'),
-                        d.billAddresses || [],
-                        'address',
-                        function (a) {
-                            return a.address + (a.zipCode ? ' (CP ' + a.zipCode + ')' : '');
-                        },
-                        '-- Seleccionar dirección de facturación --',
-                        selPayTo
-                        );
-
-                // Direcciones de Destino (CRD1 AdresType = S)
-                var selShipTo = preserveExistingFields
-                        ? (initialInvoice.shipToCode || d.shipToDef || '')
-                        : (d.shipToDef || ((d.shipAddresses && d.shipAddresses[0]) ? d.shipAddresses[0].address : ''));
-                fillSelect($('#shipToCode'), d.shipAddresses || [], 'address', 'address', '-- Sin destino --', selShipTo);
-
-                // Si es selección nueva de cliente, poblar valores fiscales y dirección/C.P.
-                if (!preserveExistingFields) {
-                    if (d.groupNum !== '') {
-                        setSelectVal($('#groupNum'), d.groupNum);
-                        recalcDueDate();
-                    }
-                    if (d.paymentMethod)
-                        setSelectVal($('#paymentMethod'), d.paymentMethod);
-                    if (d.currency)
-                        $('#moneda').val(d.currency);
-                    if (d.regimenFiscal)
-                        setSelectVal($('#regimenFiscal'), d.regimenFiscal);
-                    if (d.usoCFDI && docCategory !== 'CN')
-                        setSelectVal($('#usoCFDI'), d.usoCFDI);
-                    if (d.slpCode && !$('#slpCodeSAP').val())
-                        setSelectVal($('#slpCodeSAP'), d.slpCode);
-
-                    if (d.listNum && $('#idPriceList option[value="' + d.listNum + '"]').length > 0) {
-                        setSelectVal($('#idPriceList'), d.listNum);
-                        updatePriceListHidden();
-                    }
-
-                    var chosenAddr = clientBillAddrs[selPayTo] || (d.billAddresses && d.billAddresses[0]) || null;
-                    if (chosenAddr) {
-                        fillBillAddressFields(chosenAddr);
-                    } else {
-                        syncCpUI('');
-                    }
-
-                    dpmState = [];
-                    recalcTotals();
-                }
             });
-        }
-
-        $('#cardCode').on('select2:select', function (e) {
-            var d = e.params.data || {};
-            if (d.cardName)
-                $('#cardName').val(d.cardName);
-            if (d.rfc !== undefined)
-                $('#rfc').val(d.rfc);
-            loadClientDetails(d.id, false);
-        });
-
-        $('#cardCode').on('select2:clear', function () {
-            resetClientAndAddress();
-        });
-
-        // =========================================================================
-        // 4. TABLA DE PARTIDAS Y CÁLCULO DE TOTALES
-        // =========================================================================
-
-        function buildMiniOptions(items, valKey, textKey, selectedVal, emptyLabel) {
-            var html = emptyLabel !== null ? '<option value="">' + escHtml(emptyLabel) + '</option>' : '';
-            (items || []).forEach(function (it) {
-                var v = String(it[valKey] !== undefined ? it[valKey] : '');
-                var t = String(it[textKey] !== undefined ? it[textKey] : v);
-                var sel = (String(selectedVal || '') === v) ? ' selected' : '';
-                html += '<option value="' + escHtml(v) + '"' + sel + '>' + escHtml(t) + '</option>';
-            });
-            return html;
-        }
-
-        function getTaxRateByCode(code) {
-            var found = (catalogsState.taxCodes || []).find(function (t) {
-                return t.code === code;
-            });
-            return found ? parseFloat(found.rate || 0) : parseFloat($('#porcIva').val() || 16);
-        }
-
-        function renderLinesTable() {
-            var $tb = $('#tbodyLines');
-            $('#lblLineCount').text(linesState.length);
-
-            if (!linesState.length) {
-                $tb.html('<tr id="emptyLinesRow"><td colspan="14" class="text-center text-muted py-3">Sin partidas. Agrega artículos SAP o utiliza <strong>Copiar de...</strong></td></tr>');
-                recalcTotals();
+        }).then(function (catRes) {
+            updateCsrf(catRes);
+            if (!catRes || catRes.error) {
+                Swal.fire('Aviso catálogos SAP', (catRes && catRes.message) ? catRes.message : 'No se pudieron cargar catálogos.', 'warning');
                 return;
             }
-
-            var taxOptsList = (catalogsState.taxCodes || []).map(function (t) {
-                return {code: t.code, label: t.code + ' (' + t.rate + '%)'};
-            });
-            var whsOptsList = (catalogsState.warehouses || []).map(function (w) {
-                return {code: w.code, label: w.code + ' - ' + w.name};
-            });
-
-            var dis = isReadOnly ? 'disabled' : '';
-            var ro = isReadOnly ? 'readonly' : '';
-            var html = '';
-
-            linesState.forEach(function (ln, idx) {
-                var lineTotal = round2(parseFloat(ln.cantidad || 0) * parseFloat(ln.precio || 0) * (1 - (parseFloat(ln.descuento || 0) / 100)));
-                ln.total = lineTotal;
-
-                var baseBadge = (ln.baseType && ln.baseEntry)
-                        ? '<span class="badge badge-info d-block mt-1" title="Ligado a BaseType ' + ln.baseType + ' / BaseEntry ' + ln.baseEntry + ' / Line ' + ln.baseLine + '">Base #' + escHtml(ln.baseEntry) + '</span>'
-                        : '';
-
-                html += '<tr data-idx="' + idx + '">'
-                        + '<td class="text-center">'
-                        + (isReadOnly ? (idx + 1) : '<button type="button" class="btn btn-xs btn-danger btnDelLine" data-idx="' + idx + '" title="Quitar">&times;</button>')
-                        + '</td>'
-                        + '<td><strong class="text-danger">' + escHtml(ln.clave) + '</strong>' + baseBadge + '</td>'
-                        + '<td><input type="text" class="form-control form-control-sm ln-desc" value="' + escHtml(ln.descripcion) + '" ' + ro + '></td>'
-                        + '<td><select class="form-control form-control-sm ln-whs" ' + dis + '>'
-                        + buildMiniOptions(whsOptsList, 'code', 'label', ln.whsCode || $('#whsCode').val(), '-') + '</select></td>'
-                        + '<td class="text-center">' + escHtml(ln.uom || 'PZA') + '</td>'
-                        + '<td><input type="number" step="0.0001" min="0.0001" class="form-control form-control-sm text-right ln-qty" value="' + escHtml(ln.cantidad) + '" ' + ro + '></td>'
-                        + '<td><input type="number" step="0.0001" min="0" class="form-control form-control-sm text-right ln-price" value="' + escHtml(ln.precio) + '" ' + ro + '></td>'
-                        + '<td><input type="number" step="0.01" min="0" max="100" class="form-control form-control-sm text-right ln-disc" value="' + escHtml(ln.descuento || 0) + '" ' + ro + '></td>'
-                        + '<td><select class="form-control form-control-sm ln-tax" ' + dis + '>'
-                        + buildMiniOptions(taxOptsList, 'code', 'label', ln.taxCode, '-') + '</select></td>'
-                        + '<td><select class="form-control form-control-sm ln-proj" ' + dis + '>'
-                        + buildMiniOptions(catalogsState.projects, 'code', 'code', ln.proyecto, '-') + '</select></td>'
-                        + '<td><select class="form-control form-control-sm ln-d1" ' + dis + '>'
-                        + buildMiniOptions(catalogsState.dim1, 'code', 'code', ln.ocrCode, '-') + '</select></td>'
-                        + '<td><select class="form-control form-control-sm ln-d2" ' + dis + '>'
-                        + buildMiniOptions(catalogsState.dim2, 'code', 'code', ln.ocrCode2, '-') + '</select></td>'
-                        + '<td><select class="form-control form-control-sm ln-d3" ' + dis + '>'
-                        + buildMiniOptions(catalogsState.dim3, 'code', 'code', ln.ocrCode3, '-') + '</select></td>'
-                        + '<td class="text-right font-weight-bold ln-total">' + fmtNum(lineTotal, 2) + '</td>'
-                        + '</tr>';
-            });
-
-            $tb.html(html);
-            recalcTotals();
-        }
-
-        function recalcTotals() {
-            var discHdr = Math.max(0, Math.min(100, parseFloat($('#descuentoPrcnt').val() || 0)));
-            var ivaBase = parseFloat($('#porcIva').val() || 16);
-            var dpmPrcnt = (docCategory === 'DPM')
-                    ? Math.max(0.01, Math.min(100, parseFloat($('#dpmPrcnt').val() || 100)))
-                    : 100;
-
-            var sumBefore = 0;
-            var sumTax = 0;
-
-            linesState.forEach(function (ln) {
-                var lineNet = round2(parseFloat(ln.cantidad || 0) * parseFloat(ln.precio || 0) * (1 - (parseFloat(ln.descuento || 0) / 100)));
-                ln.total = lineNet;
-                sumBefore += lineNet;
-
-                var rate = (ln.taxRate !== undefined && ln.taxRate !== null && ln.taxRate !== '')
-                        ? parseFloat(ln.taxRate)
-                        : ivaBase;
-
-                var afterHdr = lineNet * (1 - (discHdr / 100));
-                if (docCategory === 'DPM') {
-                    afterHdr = afterHdr * (dpmPrcnt / 100);
-                }
-                sumTax += afterHdr * (rate / 100);
-            });
-
-            var discSum = round2(sumBefore * (discHdr / 100));
-            var neto = round2(sumBefore - discSum);
-            if (docCategory === 'DPM') {
-                neto = round2(neto * (dpmPrcnt / 100));
-            }
-            var imp = round2(sumTax);
-            var total = round2(neto + imp);
-
-            var antTotal = 0;
-            if (docCategory === 'INV' || docCategory === 'RES') {
-                dpmState.forEach(function (dp) {
-                    antTotal += parseFloat(dp.amountGross || 0);
-                });
-                antTotal = round2(antTotal);
-            }
-
-            $('#lblTotalBeforeDisc').text(fmtNum(sumBefore, 2));
-            $('#lblDescuentoSum').text(fmtNum(discSum, 2));
-            $('#lblNeto').text(fmtNum(neto, 2));
-            $('#lblImpuesto').text(fmtNum(imp, 2));
-            $('#lblTotalDoc').text(fmtNum(total, 2));
-
-            if ($('#lblAnticipoTotal').length) {
-                $('#lblAnticipoTotal').text(fmtNum(antTotal, 2));
-                $('#lblAnticipoCount').text(dpmState.length > 0 ? (dpmState.length + ' anticipo(s) ligado(s)') : '');
-                if (antTotal > 0) {
-                    $('#rowSaldoNeto').removeClass('d-none');
-                    $('#lblSaldoTrasAnticipo').text(fmtNum(Math.max(0, total - antTotal), 2));
-                } else {
-                    $('#rowSaldoNeto').addClass('d-none');
-                }
-            }
-        }
-
-        $(document).on('input change', '#tbodyLines input, #tbodyLines select', function () {
-            var $tr = $(this).closest('tr');
-            var idx = parseInt($tr.data('idx'), 10);
-            if (isNaN(idx) || !linesState[idx])
-                return;
-
-            var ln = linesState[idx];
-            ln.descripcion = $tr.find('.ln-desc').val();
-            ln.whsCode = $tr.find('.ln-whs').val();
-            ln.cantidad = parseFloat($tr.find('.ln-qty').val() || 0);
-            ln.precio = parseFloat($tr.find('.ln-price').val() || 0);
-            ln.descuento = parseFloat($tr.find('.ln-disc').val() || 0);
-            ln.taxCode = $tr.find('.ln-tax').val();
-            ln.taxRate = ln.taxCode ? getTaxRateByCode(ln.taxCode) : parseFloat($('#porcIva').val() || 16);
-            ln.proyecto = $tr.find('.ln-proj').val();
-            ln.ocrCode = $tr.find('.ln-d1').val();
-            ln.ocrCode2 = $tr.find('.ln-d2').val();
-            ln.ocrCode3 = $tr.find('.ln-d3').val();
-
-            var lineTotal = round2(ln.cantidad * ln.precio * (1 - (ln.descuento / 100)));
-            ln.total = lineTotal;
-            $tr.find('.ln-total').text(fmtNum(lineTotal, 2));
-
-            recalcTotals();
-        });
-
-        $(document).on('click', '.btnDelLine', function () {
-            var idx = parseInt($(this).data('idx'), 10);
-            if (!isNaN(idx)) {
-                linesState.splice(idx, 1);
-                renderLinesTable();
-            }
-        });
-
-        $('#descuentoPrcnt, #porcIva, #dpmPrcnt').on('input change', recalcTotals);
-
-        $('#btnApplyWhsLines').on('click', function () {
-            var w = $('#whsCode').val();
-            if (!w)
-                return;
-            linesState.forEach(function (ln) {
-                ln.whsCode = w;
-            });
+            catalogsState = catRes.catalogs || catalogsState;
+            populateCatalogDropdowns(preserveSaved);
             renderLinesTable();
-        });
-
-        // =========================================================================
-        // 5. MODAL AGREGAR ARTÍCULOS SAP (OITM)
-        // =========================================================================
-
-        function searchProductsSAP() {
-            $('#tbodySearchProds').html('<tr><td colspan="6" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin mr-1"></i> Consultando SAP...</td></tr>');
-            $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/getProductsSAPAjax') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: csrfData({
-                    idEmpresa: $('#idEmpresa').val(),
-                    listNum: $('#idPriceList').val() || 1,
-                    whsCode: $('#whsCode').val() || '',
-                    searchTerm: $('#txtSearchProdSAP').val() || ''
-                }),
-                success: function (res) {
-                    updateCsrf(res);
-                    var rows = (res && res.results) ? res.results : [];
-                    if (!rows.length) {
-                        $('#tbodySearchProds').html('<tr><td colspan="6" class="text-center py-3 text-muted">No se encontraron artículos.</td></tr>');
-                        return;
-                    }
-                    var html = '';
-                    rows.forEach(function (p) {
-                        html += '<tr>'
-                                + '<td><strong>' + escHtml(p.itemCode) + '</strong></td>'
-                                + '<td>' + escHtml(p.itemName) + '</td>'
-                                + '<td class="text-center">' + escHtml(p.uom) + '</td>'
-                                + '<td class="text-right">' + fmtNum(p.onHand, 2) + '</td>'
-                                + '<td class="text-right font-weight-bold">$' + fmtNum(p.price, 2) + '</td>'
-                                + '<td class="text-center"><button type="button" class="btn btn-xs btn-success btnPickProd"'
-                                + ' data-prod="' + escHtml(JSON.stringify(p)) + '"><i class="fas fa-plus"></i> Agregar</button></td>'
-                                + '</tr>';
-                    });
-                    $('#tbodySearchProds').html(html);
-                },
-                error: function (xhr) {
-                    $('#tbodySearchProds').html('<tr><td colspan="6" class="text-center text-danger py-3">' + escHtml(extractAjaxError(xhr)) + '</td></tr>');
-                }
-            });
-        }
-
-        $('#btnAddProductModal').on('click', function () {
-            $('#modalAddProducts').modal('show');
-            searchProductsSAP();
-        });
-        $('#btnSearchProdSAP').on('click', searchProductsSAP);
-        $('#txtSearchProdSAP').on('keypress', function (e) {
-            if (e.which === 13) {
-                e.preventDefault();
-                searchProductsSAP();
+        }, function (xhr) {
+            if (xhr && xhr.status) {
+                Swal.fire('Error cargando catálogos SAP', extractAjaxError(xhr), 'error');
             }
         });
+    }
 
-        $(document).on('click', '.btnPickProd', function () {
-            var p = JSON.parse($(this).attr('data-prod'));
-            var defTax = p.taxCodeAR || ((catalogsState.taxCodes || []).find(function (t) {
-                return parseFloat(t.rate) === parseFloat($('#porcIva').val() || 16);
-            }) || {}).code || '';
+    function populateCatalogDropdowns(preserveSaved) {
+        var inv = preserveSaved ? initialInvoice : {};
 
-            linesState.push({
-                clave: p.itemCode,
-                descripcion: p.itemName,
-                uom: p.uom || 'PZA',
-                whsCode: $('#whsCode').val() || '',
-                cantidad: 1,
-                precio: parseFloat(p.price || 0),
-                descuento: 0,
-                taxCode: defTax,
-                taxRate: defTax ? getTaxRateByCode(defTax) : parseFloat($('#porcIva').val() || 16),
-                proyecto: $('#proyecto').val() || '',
-                ocrCode: '',
-                ocrCode2: '',
-                ocrCode3: '',
-                total: parseFloat(p.price || 0),
-                baseType: null,
-                baseEntry: null,
-                baseLine: null
+        // Series SAP (NNM1)
+        var savedSeries = preserveSaved ? (inv.seriesSAP || '') : '';
+        fillSelect(
+            $('#seriesSAP'),
+            catalogsState.series,
+            'series',
+            function (s) { return s.seriesName + ' (Sig: ' + s.nextNumber + ')'; },
+            '-- Automática --',
+            savedSeries
+        );
+        if (!$('#seriesSAP').val() && catalogsState.series.length > 0) {
+            setSelectVal($('#seriesSAP'), catalogsState.series[0].series);
+        }
+        updateSeriesNameHidden();
+
+        // Almacenes
+        var savedWhs = preserveSaved ? (inv.whsCode || '') : '';
+        fillSelect(
+            $('#whsCode'),
+            catalogsState.warehouses,
+            'code',
+            function (w) { return w.code + ' - ' + w.name; },
+            '-- Seleccionar --',
+            savedWhs
+        );
+        if (!$('#whsCode').val() && catalogsState.warehouses.length > 0) {
+            setSelectVal($('#whsCode'), catalogsState.warehouses[0].code);
+        }
+
+        // Listas de precios filtradas por las autorizadas al usuario
+        var lists = catalogsState.priceLists || [];
+        if (userContext.allowedLists && userContext.allowedLists.length > 0) {
+            var filtered = lists.filter(function (l) {
+                return userContext.allowedLists.indexOf(parseInt(l.listNum, 10)) !== -1;
             });
-            renderLinesTable();
-            Swal.fire({toast: true, position: 'top-end', icon: 'success', title: 'Agregado: ' + p.itemCode, showConfirmButton: false, timer: 1100});
-        });
+            if (filtered.length > 0) lists = filtered;
+        }
+        var savedPl = preserveSaved ? (inv.idPriceList || '') : '';
+        fillSelect(
+            $('#idPriceList'),
+            lists,
+            'listNum',
+            function (p) { return p.listNum + ' - ' + p.listName; },
+            '-- Lista por defecto --',
+            savedPl
+        );
+        if (!$('#idPriceList').val() && lists.length > 0) {
+            setSelectVal($('#idPriceList'), lists[0].listNum);
+        }
+        updatePriceListHidden();
 
-        // =========================================================================
-        // 6. COPIAR DE DOCUMENTO BASE (OQUT / ORDR / ODLN / OINV)
-        // =========================================================================
+        // Condiciones, Formas de pago y Proyectos
+        fillSelect($('#groupNum'), catalogsState.paymentTerms, 'code', 'name', '-- Seleccionar --', preserveSaved ? inv.groupNum : '');
+        fillSelect($('#paymentMethod'), catalogsState.paymentMethods, 'code', function (m) { return m.code + ' - ' + m.name; }, '-- Seleccionar --', preserveSaved ? inv.paymentMethod : '');
+        fillSelect($('#proyecto'), catalogsState.projects, 'code', function (p) { return p.code + ' - ' + p.name; }, '-- Sin proyecto --', preserveSaved ? inv.proyecto : '');
 
-        function searchBaseDocs() {
-            $('#tbodyCopyFromDocs').html('<tr><td colspan="7" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin mr-1"></i> Buscando en SAP...</td></tr>');
-            $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/getOpenBaseDocsSAPAjax') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: csrfData({
-                    idEmpresa: $('#idEmpresa').val(),
+        // Empleados y Propietarios
+        var defSlp   = (preserveSaved && inv.slpCodeSAP) ? inv.slpCodeSAP : (userContext.slpCode || '');
+        var defOwner = (preserveSaved && inv.ownerCodeSAP) ? inv.ownerCodeSAP : (userContext.ownerCode || '');
+        fillSelect($('#slpCodeSAP'), catalogsState.salesPersons, 'code', 'name', '-- Seleccionar --', defSlp);
+        fillSelect($('#ownerCodeSAP'), catalogsState.owners, 'code', 'name', '-- Propietario --', defOwner);
+
+        // Estados (OCST), Regímenes, Uso CFDI y Factura Global
+        fillSelect($('#billState'), catalogsState.states, 'code', function (s) { return s.code + ' - ' + s.name; }, '-- Seleccionar estado --', preserveSaved ? inv.billState : '');
+        fillSelect($('#regimenFiscal'), catalogsState.regimenes, 'code', 'name', '-- Seleccionar --', preserveSaved ? (inv.regimenFiscal || '601') : '601');
+        var defUso = docCategory === 'CN' ? 'G02' : 'G01';
+        fillSelect($('#usoCFDI'), catalogsState.usosCFDI, 'code', 'name', null, preserveSaved ? (inv.usoCFDI || defUso) : defUso);
+        fillSelect($('#cfdiPeriod'), catalogsState.cfdiPeriods, 'code', 'name', '-- No aplica --', preserveSaved ? inv.cfdiPeriod : '');
+        fillSelect($('#cfdiMonths'), catalogsState.cfdiMonths, 'code', 'name', '-- No aplica --', preserveSaved ? inv.cfdiMonths : '');
+    }
+
+    function updateSeriesNameHidden() {
+        var serId = parseInt($('#seriesSAP').val() || 0, 10);
+        var found = (catalogsState.series || []).find(function (s) { return parseInt(s.series, 10) === serId; });
+        $('#seriesName').val(found ? found.seriesName : '');
+    }
+
+    function updatePriceListHidden() {
+        var plId  = parseInt($('#idPriceList').val() || 0, 10);
+        var found = (catalogsState.priceLists || []).find(function (p) { return parseInt(p.listNum, 10) === plId; });
+        $('#namePriceList').val(found ? found.listName : '');
+    }
+
+    function recalcDueDate() {
+        if (isReadOnly) return;
+        var baseDate = $('#fecha').val();
+        var gNum     = parseInt($('#groupNum').val() || '', 10);
+        var found    = (catalogsState.paymentTerms || []).find(function (t) { return parseInt(t.code, 10) === gNum; });
+        $('#groupNumName').val(found ? found.name : '');
+
+        if (baseDate && found) {
+            var dt = new Date(baseDate + 'T00:00:00');
+            if (!isNaN(dt.getTime())) {
+                dt.setDate(dt.getDate() + parseInt(found.extraDays || 0, 10));
+                var y = dt.getFullYear();
+                var m = String(dt.getMonth() + 1).padStart(2, '0');
+                var d = String(dt.getDate()).padStart(2, '0');
+                $('#fechaVencimiento').val(y + '-' + m + '-' + d);
+            }
+        }
+    }
+
+    function resetClientAndAddress() {
+        $('#cardCode').empty().val(null).trigger('change.select2');
+        $('#cardName, #rfc').val('');
+        fillSelect($('#cntctCode'), [], 'code', 'name', '-- Sin contacto --', '');
+        fillSelect($('#payToCode'), [], 'address', 'address', '-- Seleccionar dirección de facturación --', '');
+        fillSelect($('#shipToCode'), [], 'address', 'address', '-- Sin destino --', '');
+        $('#billStreet, #billStreetNo, #billBlock, #billCity, #billCounty, #billBuilding').val('');
+        setSelectVal($('#billState'), '');
+        $('#billCountry').val('MX');
+        clientBillAddrs = {};
+        syncCpUI('');
+        dpmState = [];
+        recalcTotals();
+    }
+
+    $('#seriesSAP').on('change', updateSeriesNameHidden);
+    $('#idPriceList').on('change', updatePriceListHidden);
+    $('#groupNum, #fecha').on('change', recalcDueDate);
+
+    // Al cambiar Empresa: solo limpiar Sucursal y cliente (NO disparar POST a SAP todavía)
+    $('#idEmpresa').on('change', function () {
+        if (isInitializing) return;
+        $('#idSucursal').empty().append('<option value="0">Seleccione Sucursal</option>').val('0').trigger('change.select2');
+        $('#bplIdSAP').val('0');
+        resetClientAndAddress();
+    });
+
+    // Al seleccionar una Sucursal válida (> 0): ahora sí resolver BPLId y cargar catálogos SAP
+    $('#idSucursal').on('change', function () {
+        if (isInitializing) return;
+        resetClientAndAddress();
+        if ($(this).val() && $(this).val() !== '0') {
+            loadContextAndCatalogs(false, false);
+        }
+    });
+
+    // =========================================================================
+    // 3. SELECT2 DE CLIENTE (CRD8) + CARGA DE DATOS FISCALES Y DIRECCIONES CRD1
+    // =========================================================================
+
+    $('#cardCode').select2({
+        width: '100%',
+        placeholder: 'Buscar cliente por código, nombre o RFC...',
+        allowClear: !isReadOnly,
+        minimumInputLength: 0,
+        ajax: {
+            url: "<?= base_url('admin/invoicesSAP/getClientsSAPAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            delay: 280,
+            data: function (params) {
+                return csrfData({
+                    searchTerm: params.term || '',
+                    idEmpresa:  $('#idEmpresa').val(),
                     idSucursal: $('#idSucursal').val() || 0,
-                    bplIdSAP: $('#bplIdSAP').val() || 0,
-                    cardCode: $('#cardCode').val() || '',
-                    baseType: $('#copyFromBaseType').val(),
-                    searchTerm: $('#txtSearchCopyFrom').val() || '',
-                    docCategory: docCategory
-                }),
-                success: function (res) {
-                    updateCsrf(res);
-                    var docs = (res && res.docs) ? res.docs : [];
-                    if (!docs.length) {
-                        $('#tbodyCopyFromDocs').html('<tr><td colspan="7" class="text-center py-3 text-muted">No se encontraron documentos disponibles para copiar.</td></tr>');
-                        return;
-                    }
-                    var html = '';
-                    docs.forEach(function (d) {
-                        var folio = (d.seriesName ? (d.seriesName + '-') : '') + d.docNum;
-                        var st = d.docStatus === 'O' ? '<span class="badge badge-success">Abierto</span>' : '<span class="badge badge-secondary">Cerrado</span>';
-                        var extra = (d.isIns === 'Y' ? '<span class="badge badge-purple ml-1">Reserva</span>' : '')
-                                + (d.folioFiscal ? '<br><small class="text-monospace text-muted">' + escHtml(d.folioFiscal.substring(0, 14)) + '...</small>' : '');
-
-                        html += '<tr>'
-                                + '<td><strong>' + escHtml(folio) + '</strong>' + extra + '</td>'
-                                + '<td class="text-nowrap">' + escHtml(d.docDate) + '</td>'
-                                + '<td><strong>' + escHtml(d.cardCode) + '</strong> - ' + escHtml(d.cardName) + '</td>'
-                                + '<td class="small">' + escHtml(d.numAtCard || d.comments || '-') + '</td>'
-                                + '<td class="text-right text-nowrap font-weight-bold">$' + fmtNum(d.docTotal, 2) + ' ' + escHtml(d.currency) + '</td>'
-                                + '<td class="text-center">' + st + '</td>'
-                                + '<td class="text-center"><button type="button" class="btn btn-xs btn-info btnSelectBaseDoc" data-entry="' + d.docEntry + '">'
-                                + '<i class="fas fa-download mr-1"></i>Copiar</button></td>'
-                                + '</tr>';
-                    });
-                    $('#tbodyCopyFromDocs').html(html);
-                },
-                error: function (xhr) {
-                    $('#tbodyCopyFromDocs').html('<tr><td colspan="7" class="text-center text-danger py-3">' + escHtml(extractAjaxError(xhr)) + '</td></tr>');
-                }
-            });
-        }
-
-        $('#btnOpenCopyFromTop, #btnOpenCopyFromBottom').on('click', function () {
-            if (!$('#idSucursal').val() || $('#idSucursal').val() === '0') {
-                Swal.fire('Selecciona Sucursal', 'Primero selecciona la Sucursal para filtrar los documentos base en SAP.', 'warning');
-                return;
-            }
-            $('#modalCopyFrom').modal('show');
-            searchBaseDocs();
-        });
-        $('#btnSearchCopyFrom').on('click', searchBaseDocs);
-        $('#copyFromBaseType').on('change', searchBaseDocs);
-        $('#txtSearchCopyFrom').on('keypress', function (e) {
-            if (e.which === 13) {
-                e.preventDefault();
-                searchBaseDocs();
-            }
-        });
-
-        $(document).on('click', '.btnSelectBaseDoc', function () {
-            var docEntry = $(this).data('entry');
-            var baseType = $('#copyFromBaseType').val();
-            var baseText = $('#copyFromBaseType option:selected').text();
-
-            showSwalLoading('Cargando documento base...');
-
-            $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/getBaseDocLinesSAPAjax') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: csrfData({
-                    idEmpresa: $('#idEmpresa').val(),
-                    baseType: baseType,
-                    docEntry: docEntry,
-                    docCategory: docCategory
-                }),
-                success: function (res) {
-                    updateCsrf(res);
-                    Swal.close();
-                    if (!res || res.error) {
-                        Swal.fire('No se pudo copiar', (res && res.message) ? res.message : 'Error al leer documento base.', 'error');
-                        return;
-                    }
-
-                    var h = res.header || {};
-                    var opt = new Option(h.cardCode + ' - ' + h.cardName, h.cardCode, true, true);
-                    $('#cardCode').empty().append(opt).trigger('change.select2');
-                    $('#cardName').val(h.cardName || '');
-                    $('#rfc').val(h.rfc || '');
-                    $('#numAtCard').val(h.numAtCard || '');
-                    $('#moneda').val(h.moneda || 'MXP');
-                    $('#tipoCambio').val(h.tipoCambio || 1);
-
-                    if (h.groupNum !== '') {
-                        setSelectVal($('#groupNum'), h.groupNum);
-                        recalcDueDate();
-                    }
-                    if (h.paymentMethod)
-                        setSelectVal($('#paymentMethod'), h.paymentMethod);
-                    if (h.slpCode)
-                        setSelectVal($('#slpCodeSAP'), h.slpCode);
-                    if (h.ownerCode)
-                        setSelectVal($('#ownerCodeSAP'), h.ownerCode);
-                    if (h.proyecto)
-                        setSelectVal($('#proyecto'), h.proyecto);
-                    if (h.whsCode)
-                        setSelectVal($('#whsCode'), h.whsCode);
-                    if (h.tipoVenta)
-                        setSelectVal($('#tipoVenta'), h.tipoVenta);
-                    if (h.regimenFiscal)
-                        setSelectVal($('#regimenFiscal'), h.regimenFiscal);
-                    if (h.usoCFDI)
-                        setSelectVal($('#usoCFDI'), h.usoCFDI);
-                    if (h.metodoPago)
-                        setSelectVal($('#metodoPago'), h.metodoPago);
-                    if (h.descuentoPrcnt)
-                        $('#descuentoPrcnt').val(h.descuentoPrcnt);
-                    if (h.observaciones)
-                        $('#observaciones').val(h.observaciones);
-                    if (h.cfdiTipoRel)
-                        setSelectVal($('#cfdiTipoRel'), h.cfdiTipoRel);
-                    if (h.cfdiRelUUID)
-                        $('#cfdiRelUUID').val(h.cfdiRelUUID);
-
-                    initialInvoice.cntctCode = h.cntctCode || '';
-                    initialInvoice.payToCode = h.payToCode || '';
-                    initialInvoice.shipToCode = h.shipToCode || '';
-                    loadClientDetails(h.cardCode, true).always(function () {
-                        if (h.billAddress) {
-                            fillBillAddressFields(h.billAddress);
-                        }
-                    });
-
-                    $('#baseType').val(h.baseType || '');
-                    $('#baseEntry').val(h.baseEntry || '');
-                    $('#baseDocNum').val(h.baseDocNum || '');
-                    $('#bannerBaseText').text(
-                            baseText + ' #' + h.baseDocNum
-                            + (h.canLinkBaseLines ? (' (DocEntry: ' + h.baseEntry + ' — ligado en SAP)') : ' (Copia libre — factura origen cerrada, UUID relacionado cargado)')
-                            );
-                    $('#bannerBaseDoc').removeClass('d-none').addClass('d-flex');
-
-                    linesState = res.lines || [];
-                    renderLinesTable();
-                    $('#modalCopyFrom').modal('hide');
-                },
-                error: function (xhr) {
-                    Swal.fire('Error', extractAjaxError(xhr, 'No se pudo cargar el documento base.'), 'error');
-                }
-            });
-        });
-
-        $('#btnUnlinkBase').on('click', function () {
-            $('#baseType, #baseEntry, #baseDocNum').val('');
-            $('#bannerBaseDoc').removeClass('d-flex').addClass('d-none');
-            linesState.forEach(function (ln) {
-                ln.baseType = null;
-                ln.baseEntry = null;
-                ln.baseLine = null;
-            });
-            renderLinesTable();
-        });
-
-        // =========================================================================
-        // 7. MODAL ANTICIPOS PAGADOS A APLICAR (ODPI -> DownPaymentsToDraw)
-        // =========================================================================
-
-        function updateModalDpmTotal() {
-            var sum = 0;
-            $('#tbodyDownPayments .chkDpm:checked').each(function () {
-                var $tr = $(this).closest('tr');
-                var amt = parseFloat($tr.find('.inpDpmAmt').val() || 0);
-                if (!isNaN(amt) && amt > 0)
-                    sum += amt;
-            });
-            $('#lblModalDpmTotal').text('$' + fmtNum(sum, 2));
-        }
-
-        $('#btnOpenDownPayments').on('click', function () {
-            var cardCode = $('#cardCode').val();
-            if (!cardCode) {
-                Swal.fire('Selecciona un cliente', 'Primero selecciona un Cliente SAP para consultar sus anticipos pagados.', 'warning');
-                return;
-            }
-
-            $('#tbodyDownPayments').html('<tr><td colspan="7" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin mr-1"></i> Consultando anticipos pagados (ODPI)...</td></tr>');
-            $('#modalDownPayments').modal('show');
-
-            $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/getAvailableDownPaymentsAjax') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: csrfData({
-                    idEmpresa: $('#idEmpresa').val(),
-                    idSucursal: $('#idSucursal').val() || 0,
-                    bplIdSAP: $('#bplIdSAP').val() || 0,
-                    cardCode: cardCode
-                }),
-                success: function (res) {
-                    updateCsrf(res);
-                    var list = (res && res.downPayments) ? res.downPayments : [];
-                    if (!list.length) {
-                        $('#tbodyDownPayments').html('<tr><td colspan="7" class="text-center py-3 text-muted">Este cliente no tiene Facturas de Anticipo pagadas con saldo disponible en esta sucursal.</td></tr>');
-                        updateModalDpmTotal();
-                        return;
-                    }
-
-                    var currentMap = {};
-                    dpmState.forEach(function (dp) {
-                        currentMap[String(dp.docEntry)] = dp;
-                    });
-
-                    var html = '';
-                    list.forEach(function (dp) {
-                        var prev = currentMap[String(dp.docEntry)] || null;
-                        var checked = prev ? ' checked' : '';
-                        var valAmt = prev ? prev.amountGross : dp.availableGross;
-
-                        html += '<tr data-entry="' + dp.docEntry + '" data-docnum="' + dp.docNum + '" data-avail="' + dp.availableGross + '" data-uuid="' + escHtml(dp.folioFiscal) + '">'
-                                + '<td class="text-center"><input type="checkbox" class="chkDpm"' + checked + '></td>'
-                                + '<td><strong>#' + escHtml(dp.docNum) + '</strong></td>'
-                                + '<td class="text-nowrap">' + escHtml(dp.docDate) + '</td>'
-                                + '<td class="small text-monospace">' + escHtml(dp.folioFiscal ? (dp.folioFiscal.substring(0, 16) + '...') : '-') + '</td>'
-                                + '<td class="text-right">$' + fmtNum(dp.paidToDate, 2) + '</td>'
-                                + '<td class="text-right font-weight-bold text-success">$' + fmtNum(dp.availableGross, 2) + '</td>'
-                                + '<td><input type="number" step="0.01" min="0.01" max="' + dp.availableGross + '" class="form-control form-control-sm text-right inpDpmAmt" value="' + valAmt + '"></td>'
-                                + '</tr>';
-                    });
-                    $('#tbodyDownPayments').html(html);
-                    updateModalDpmTotal();
-                },
-                error: function (xhr) {
-                    $('#tbodyDownPayments').html('<tr><td colspan="7" class="text-center text-danger py-3">' + escHtml(extractAjaxError(xhr)) + '</td></tr>');
-                }
-            });
-        });
-
-        $(document).on('change input', '#tbodyDownPayments .chkDpm, #tbodyDownPayments .inpDpmAmt', updateModalDpmTotal);
-
-        $('#btnApplyDownPayments').on('click', function () {
-            var selected = [];
-            var uuids = [];
-            var errMsg = '';
-
-            $('#tbodyDownPayments .chkDpm:checked').each(function () {
-                var $tr = $(this).closest('tr');
-                var avail = parseFloat($tr.data('avail') || 0);
-                var amt = round2(parseFloat($tr.find('.inpDpmAmt').val() || 0));
-                if (amt <= 0 || amt > (avail + 0.01)) {
-                    errMsg = 'El monto aplicado del anticipo #' + $tr.data('docnum') + ' debe ser mayor a 0 y no exceder $' + fmtNum(avail, 2);
-                    return false;
-                }
-                var u = String($tr.data('uuid') || '');
-                if (u)
-                    uuids.push(u);
-                selected.push({
-                    docEntry: parseInt($tr.data('entry'), 10),
-                    docNum: parseInt($tr.data('docnum'), 10),
-                    amountGross: amt,
-                    folioFiscal: u
+                    bplIdSAP:   $('#bplIdSAP').val() || 0
                 });
-            });
-
-            if (errMsg) {
-                Swal.fire('Monto inválido', errMsg, 'warning');
-                return;
+            },
+            processResults: function (data) {
+                updateCsrf(data);
+                return { results: (data && data.results) ? data.results : [] };
             }
+        }
+    });
 
-            dpmState = selected;
-            if (uuids.length > 0 && !$('#cfdiTipoRel').val() && !$('#cfdiRelUUID').val()) {
-                setSelectVal($('#cfdiTipoRel'), '07');
-                $('#cfdiRelUUID').val(uuids.join(','));
-            }
+    function loadClientDetails(cardCode, preserveExistingFields) {
+        if (!cardCode) return $.Deferred().resolve().promise();
 
-            recalcTotals();
-            $('#modalDownPayments').modal('hide');
-        });
-
-        // =========================================================================
-        // 8. GUARDAR BORRADOR, ENVIAR A SAP Y REFRESCAR TIMBRADO
-        // =========================================================================
-
-        function collectFormPayload() {
-            return csrfData({
-                id: $('#idInvoice').val(),
-                docCategory: docCategory,
+        return $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/getClientDataSAPAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({
                 idEmpresa: $('#idEmpresa').val(),
-                idSucursal: $('#idSucursal').val(),
-                bplIdSAP: $('#bplIdSAP').val(),
-                seriesSAP: $('#seriesSAP').val(),
-                seriesName: $('#seriesName').val(),
-                tipoVenta: $('#tipoVenta').val(),
-                whsCode: $('#whsCode').val(),
-                idPriceList: $('#idPriceList').val(),
-                namePriceList: $('#namePriceList').val(),
-                slpCodeSAP: $('#slpCodeSAP').val(),
-                ownerCodeSAP: $('#ownerCodeSAP').val(),
-                cardCode: $('#cardCode').val(),
-                cardName: $('#cardName').val(),
-                rfc: $('#rfc').val(),
-                cntctCode: $('#cntctCode').val(),
-                numAtCard: $('#numAtCard').val(),
-                moneda: $('#moneda').val(),
-                tipoCambio: $('#tipoCambio').val(),
-                fecha: $('#fecha').val(),
-                fechaVencimiento: $('#fechaVencimiento').val(),
-                fechaDocumento: $('#fechaDocumento').val(),
-                groupNum: $('#groupNum').val(),
-                groupNumName: $('#groupNumName').val(),
-                paymentMethod: $('#paymentMethod').val(),
-                proyecto: $('#proyecto').val(),
-                // Logística / Dirección Fiscal (C.P. editable para timbrado)
-                payToCode: $('#payToCode').val(),
-                shipToCode: $('#shipToCode').val(),
-                billStreet: $('#billStreet').val(),
-                billStreetNo: $('#billStreetNo').val(),
-                billBlock: $('#billBlock').val(),
-                billCity: $('#billCity').val(),
-                billZipCode: $('#billZipCode').val(),
-                billCounty: $('#billCounty').val(),
-                billState: $('#billState').val(),
-                billCountry: $('#billCountry').val(),
-                billBuilding: $('#billBuilding').val(),
-                // Timbrado CFDI 4.0 + Factura Global
-                regimenFiscal: $('#regimenFiscal').val(),
-                timbrar: $('#timbrar').val(),
-                usoCFDI: $('#usoCFDI').val(),
-                metodoPago: $('#metodoPago').val(),
-                cfdiVersion: $('#cfdiVersion').val(),
-                cfdiTipoRel: $('#cfdiTipoRel').val(),
-                cfdiRelUUID: $('#cfdiRelUUID').val(),
-                cfdiPeriod: $('#cfdiPeriod').val(),
-                cfdiMonths: $('#cfdiMonths').val(),
-                cfdiYear: $('#cfdiYear').val(),
-                reembolso: $('#reembolso').val(),
-                // Anticipo / Base / Totales / Partidas
-                dpmPrcnt: $('#dpmPrcnt').length ? $('#dpmPrcnt').val() : 100,
-                downPaymentsJson: JSON.stringify(dpmState),
-                baseType: $('#baseType').val(),
-                baseEntry: $('#baseEntry').val(),
-                baseDocNum: $('#baseDocNum').val(),
-                porcIva: $('#porcIva').val(),
-                descuentoPrcnt: $('#descuentoPrcnt').val(),
-                observaciones: $('#observaciones').val(),
-                productos: JSON.stringify(linesState)
+                cardCode:  cardCode
+            })
+        }).done(function (res) {
+            updateCsrf(res);
+            if (!res || res.error || !res.data) return;
+            var d = res.data;
+
+            if (!preserveExistingFields || !$('#cardName').val()) {
+                $('#cardName').val(d.cardName || '');
+            }
+            if (!preserveExistingFields || !$('#rfc').val()) {
+                $('#rfc').val(d.rfc || '');
+            }
+
+            // Contactos (OCPR)
+            var selCnt = preserveExistingFields ? (initialInvoice.cntctCode || '') : '';
+            fillSelect($('#cntctCode'), d.contacts || [], 'code', 'name', '-- Sin contacto --', selCnt);
+
+            // Direcciones de Facturación (CRD1 AdresType = B)
+            clientBillAddrs = {};
+            (d.billAddresses || []).forEach(function (a) {
+                clientBillAddrs[a.address] = a;
             });
+
+            var selPayTo = preserveExistingFields
+                ? (initialInvoice.payToCode || d.billToDef || '')
+                : (d.billToDef || ((d.billAddresses && d.billAddresses[0]) ? d.billAddresses[0].address : ''));
+
+            fillSelect(
+                $('#payToCode'),
+                d.billAddresses || [],
+                'address',
+                function (a) { return a.address + (a.zipCode ? ' (CP ' + a.zipCode + ')' : ''); },
+                '-- Seleccionar dirección de facturación --',
+                selPayTo
+            );
+
+            // Direcciones de Destino (CRD1 AdresType = S)
+            var selShipTo = preserveExistingFields
+                ? (initialInvoice.shipToCode || d.shipToDef || '')
+                : (d.shipToDef || ((d.shipAddresses && d.shipAddresses[0]) ? d.shipAddresses[0].address : ''));
+            fillSelect($('#shipToCode'), d.shipAddresses || [], 'address', 'address', '-- Sin destino --', selShipTo);
+
+            // Si es selección nueva de cliente, poblar valores fiscales y dirección/C.P.
+            if (!preserveExistingFields) {
+                if (d.groupNum !== '') {
+                    setSelectVal($('#groupNum'), d.groupNum);
+                    recalcDueDate();
+                }
+                if (d.paymentMethod) setSelectVal($('#paymentMethod'), d.paymentMethod);
+                if (d.currency) $('#moneda').val(d.currency);
+                if (d.regimenFiscal) setSelectVal($('#regimenFiscal'), d.regimenFiscal);
+                if (d.usoCFDI && docCategory !== 'CN') setSelectVal($('#usoCFDI'), d.usoCFDI);
+                if (d.slpCode && !$('#slpCodeSAP').val()) setSelectVal($('#slpCodeSAP'), d.slpCode);
+
+                if (d.listNum && $('#idPriceList option[value="' + d.listNum + '"]').length > 0) {
+                    setSelectVal($('#idPriceList'), d.listNum);
+                    updatePriceListHidden();
+                }
+
+                var chosenAddr = clientBillAddrs[selPayTo] || (d.billAddresses && d.billAddresses[0]) || null;
+                if (chosenAddr) {
+                    fillBillAddressFields(chosenAddr);
+                } else {
+                    syncCpUI('');
+                }
+
+                dpmState = [];
+                recalcTotals();
+            }
+        });
+    }
+
+    $('#cardCode').on('select2:select', function (e) {
+        var d = e.params.data || {};
+        if (d.cardName) $('#cardName').val(d.cardName);
+        if (d.rfc !== undefined) $('#rfc').val(d.rfc);
+        loadClientDetails(d.id, false);
+    });
+
+    $('#cardCode').on('select2:clear', function () {
+        resetClientAndAddress();
+    });
+
+    // =========================================================================
+    // 4. TABLA DE PARTIDAS Y CÁLCULO DE TOTALES
+    // =========================================================================
+
+    function buildMiniOptions(items, valKey, textKey, selectedVal, emptyLabel) {
+        var html = emptyLabel !== null ? '<option value="">' + escHtml(emptyLabel) + '</option>' : '';
+        (items || []).forEach(function (it) {
+            var v   = String(it[valKey] !== undefined ? it[valKey] : '');
+            var t   = String(it[textKey] !== undefined ? it[textKey] : v);
+            var sel = (String(selectedVal || '') === v) ? ' selected' : '';
+            html += '<option value="' + escHtml(v) + '"' + sel + '>' + escHtml(t) + '</option>';
+        });
+        return html;
+    }
+
+    function getTaxRateByCode(code) {
+        var found = (catalogsState.taxCodes || []).find(function (t) { return t.code === code; });
+        return found ? parseFloat(found.rate || 0) : parseFloat($('#porcIva').val() || 16);
+    }
+
+    function renderLinesTable() {
+        var $tb = $('#tbodyLines');
+        $('#lblLineCount').text(linesState.length);
+
+        if (!linesState.length) {
+            $tb.html('<tr id="emptyLinesRow"><td colspan="14" class="text-center text-muted py-3">Sin partidas. Agrega artículos SAP o utiliza <strong>Copiar de...</strong></td></tr>');
+            recalcTotals();
+            return;
         }
 
-        function validateBeforeSave(willSendSap) {
-            if (!$('#idEmpresa').val() || $('#idEmpresa').val() === '0' || !$('#idSucursal').val() || $('#idSucursal').val() === '0') {
-                Swal.fire('Empresa / Sucursal', 'Debes seleccionar una Empresa y una Sucursal autorizadas.', 'warning');
-                return false;
+        var taxOptsList = (catalogsState.taxCodes || []).map(function (t) {
+            return { code: t.code, label: t.code + ' (' + t.rate + '%)' };
+        });
+        var whsOptsList = (catalogsState.warehouses || []).map(function (w) {
+            return { code: w.code, label: w.code + ' - ' + w.name };
+        });
+
+        var dis  = isReadOnly ? 'disabled' : '';
+        var ro   = isReadOnly ? 'readonly' : '';
+        var html = '';
+
+        linesState.forEach(function (ln, idx) {
+            var lineTotal = round2(parseFloat(ln.cantidad || 0) * parseFloat(ln.precio || 0) * (1 - (parseFloat(ln.descuento || 0) / 100)));
+            ln.total = lineTotal;
+
+            var baseBadge = (ln.baseType && ln.baseEntry)
+                ? '<span class="badge badge-info d-block mt-1" title="Ligado a BaseType ' + ln.baseType + ' / BaseEntry ' + ln.baseEntry + ' / Line ' + ln.baseLine + '">Base #' + escHtml(ln.baseEntry) + '</span>'
+                : '';
+
+            html += '<tr data-idx="' + idx + '">'
+                + '<td class="text-center">'
+                + (isReadOnly ? (idx + 1) : '<button type="button" class="btn btn-xs btn-danger btnDelLine" data-idx="' + idx + '" title="Quitar">&times;</button>')
+                + '</td>'
+                + '<td><strong class="text-danger">' + escHtml(ln.clave) + '</strong>' + baseBadge + '</td>'
+                + '<td><input type="text" class="form-control form-control-sm ln-desc" value="' + escHtml(ln.descripcion) + '" ' + ro + '></td>'
+                + '<td><select class="form-control form-control-sm ln-whs" ' + dis + '>'
+                    + buildMiniOptions(whsOptsList, 'code', 'label', ln.whsCode || $('#whsCode').val(), '-') + '</select></td>'
+                + '<td class="text-center">' + escHtml(ln.uom || 'PZA') + '</td>'
+                + '<td><input type="number" step="0.0001" min="0.0001" class="form-control form-control-sm text-right ln-qty" value="' + escHtml(ln.cantidad) + '" ' + ro + '></td>'
+                + '<td><input type="number" step="0.0001" min="0" class="form-control form-control-sm text-right ln-price" value="' + escHtml(ln.precio) + '" ' + ro + '></td>'
+                + '<td><input type="number" step="0.01" min="0" max="100" class="form-control form-control-sm text-right ln-disc" value="' + escHtml(ln.descuento || 0) + '" ' + ro + '></td>'
+                + '<td><select class="form-control form-control-sm ln-tax" ' + dis + '>'
+                    + buildMiniOptions(taxOptsList, 'code', 'label', ln.taxCode, '-') + '</select></td>'
+                + '<td><select class="form-control form-control-sm ln-proj" ' + dis + '>'
+                    + buildMiniOptions(catalogsState.projects, 'code', 'code', ln.proyecto, '-') + '</select></td>'
+                + '<td><select class="form-control form-control-sm ln-d1" ' + dis + '>'
+                    + buildMiniOptions(catalogsState.dim1, 'code', 'code', ln.ocrCode, '-') + '</select></td>'
+                + '<td><select class="form-control form-control-sm ln-d2" ' + dis + '>'
+                    + buildMiniOptions(catalogsState.dim2, 'code', 'code', ln.ocrCode2, '-') + '</select></td>'
+                + '<td><select class="form-control form-control-sm ln-d3" ' + dis + '>'
+                    + buildMiniOptions(catalogsState.dim3, 'code', 'code', ln.ocrCode3, '-') + '</select></td>'
+                + '<td class="text-right font-weight-bold ln-total">' + fmtNum(lineTotal, 2) + '</td>'
+                + '</tr>';
+        });
+
+        $tb.html(html);
+        recalcTotals();
+    }
+
+    function recalcTotals() {
+        var discHdr  = Math.max(0, Math.min(100, parseFloat($('#descuentoPrcnt').val() || 0)));
+        var ivaBase  = parseFloat($('#porcIva').val() || 16);
+        var dpmPrcnt = (docCategory === 'DPM')
+            ? Math.max(0.01, Math.min(100, parseFloat($('#dpmPrcnt').val() || 100)))
+            : 100;
+
+        var sumBefore = 0;
+        var sumTax    = 0;
+
+        linesState.forEach(function (ln) {
+            var lineNet = round2(parseFloat(ln.cantidad || 0) * parseFloat(ln.precio || 0) * (1 - (parseFloat(ln.descuento || 0) / 100)));
+            ln.total = lineNet;
+            sumBefore += lineNet;
+
+            var rate = (ln.taxRate !== undefined && ln.taxRate !== null && ln.taxRate !== '')
+                ? parseFloat(ln.taxRate)
+                : ivaBase;
+
+            var afterHdr = lineNet * (1 - (discHdr / 100));
+            if (docCategory === 'DPM') {
+                afterHdr = afterHdr * (dpmPrcnt / 100);
             }
-            if (!$('#cardCode').val()) {
-                Swal.fire('Falta cliente', 'Selecciona un Cliente SAP.', 'warning');
-                return false;
-            }
-            if (!linesState.length) {
-                Swal.fire('Sin partidas', 'Agrega al menos un artículo o copia desde un documento base.', 'warning');
-                return false;
-            }
-            var cp = ($('#billZipCode').val() || '').trim();
-            if ($('#timbrar').val() === 'Y' && cp !== '' && !/^\d{5}$/.test(cp)) {
-                Swal.fire('Código Postal inválido', 'El C.P. fiscal en Logística debe tener exactamente 5 dígitos para timbrar CFDI 4.0.', 'warning');
-                $('#tab-logistics-link').tab('show');
-                return false;
-            }
-            if (willSendSap && $('#timbrar').val() === 'Y' && cp === '') {
-                Swal.fire('Falta Código Postal', 'Captura el Código Postal fiscal de 5 dígitos en la pestaña Logística (o en el campo rápido C.P.) antes de enviar a SAP.', 'warning');
-                $('#tab-logistics-link').tab('show');
-                return false;
-            }
-            return true;
+            sumTax += afterHdr * (rate / 100);
+        });
+
+        var discSum = round2(sumBefore * (discHdr / 100));
+        var neto    = round2(sumBefore - discSum);
+        if (docCategory === 'DPM') {
+            neto = round2(neto * (dpmPrcnt / 100));
+        }
+        var imp   = round2(sumTax);
+        var total = round2(neto + imp);
+
+        var antTotal = 0;
+        if (docCategory === 'INV' || docCategory === 'RES') {
+            dpmState.forEach(function (dp) {
+                antTotal += parseFloat(dp.amountGross || 0);
+            });
+            antTotal = round2(antTotal);
         }
 
-        function setSubmitButtonsDisabled(disabled) {
-            $('#btnSaveDraft, #btnSaveAndSendSAP').prop('disabled', disabled);
+        $('#lblTotalBeforeDisc').text(fmtNum(sumBefore, 2));
+        $('#lblDescuentoSum').text(fmtNum(discSum, 2));
+        $('#lblNeto').text(fmtNum(neto, 2));
+        $('#lblImpuesto').text(fmtNum(imp, 2));
+        $('#lblTotalDoc').text(fmtNum(total, 2));
+
+        if ($('#lblAnticipoTotal').length) {
+            $('#lblAnticipoTotal').text(fmtNum(antTotal, 2));
+            $('#lblAnticipoCount').text(dpmState.length > 0 ? (dpmState.length + ' anticipo(s) ligado(s)') : '');
+            if (antTotal > 0) {
+                $('#rowSaldoNeto').removeClass('d-none');
+                $('#lblSaldoTrasAnticipo').text(fmtNum(Math.max(0, total - antTotal), 2));
+            } else {
+                $('#rowSaldoNeto').addClass('d-none');
+            }
         }
+    }
 
-        function saveDraft(thenSendToSap) {
-            if (!validateBeforeSave(thenSendToSap))
-                return;
+    $(document).on('input change', '#tbodyLines input, #tbodyLines select', function () {
+        var $tr = $(this).closest('tr');
+        var idx = parseInt($tr.data('idx'), 10);
+        if (isNaN(idx) || !linesState[idx]) return;
 
-            setSubmitButtonsDisabled(true);
-            showSwalLoading(thenSendToSap ? 'Guardando y enviando a SAP...' : 'Guardando borrador...');
+        var ln = linesState[idx];
+        ln.descripcion = $tr.find('.ln-desc').val();
+        ln.whsCode     = $tr.find('.ln-whs').val();
+        ln.cantidad    = parseFloat($tr.find('.ln-qty').val() || 0);
+        ln.precio      = parseFloat($tr.find('.ln-price').val() || 0);
+        ln.descuento   = parseFloat($tr.find('.ln-disc').val() || 0);
+        ln.taxCode     = $tr.find('.ln-tax').val();
+        ln.taxRate     = ln.taxCode ? getTaxRateByCode(ln.taxCode) : parseFloat($('#porcIva').val() || 16);
+        ln.proyecto    = $tr.find('.ln-proj').val();
+        ln.ocrCode     = $tr.find('.ln-d1').val();
+        ln.ocrCode2    = $tr.find('.ln-d2').val();
+        ln.ocrCode3    = $tr.find('.ln-d3').val();
 
-            $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/save') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: collectFormPayload(),
-                success: function (res) {
-                    updateCsrf(res);
-                    if (!res || res.error) {
-                        setSubmitButtonsDisabled(false);
-                        Swal.fire('Error al guardar', (res && res.message) ? res.message : 'No se pudo guardar el borrador.', 'error');
-                        return;
+        var lineTotal = round2(ln.cantidad * ln.precio * (1 - (ln.descuento / 100)));
+        ln.total = lineTotal;
+        $tr.find('.ln-total').text(fmtNum(lineTotal, 2));
+
+        recalcTotals();
+    });
+
+    $(document).on('click', '.btnDelLine', function () {
+        var idx = parseInt($(this).data('idx'), 10);
+        if (!isNaN(idx)) {
+            linesState.splice(idx, 1);
+            renderLinesTable();
+        }
+    });
+
+    $('#descuentoPrcnt, #porcIva, #dpmPrcnt').on('input change', recalcTotals);
+
+    $('#btnApplyWhsLines').on('click', function () {
+        var w = $('#whsCode').val();
+        if (!w) return;
+        linesState.forEach(function (ln) { ln.whsCode = w; });
+        renderLinesTable();
+    });
+
+    // =========================================================================
+    // 5. MODAL AGREGAR ARTÍCULOS SAP (OITM)
+    // =========================================================================
+
+    function searchProductsSAP() {
+        $('#tbodySearchProds').html('<tr><td colspan="6" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin mr-1"></i> Consultando SAP...</td></tr>');
+        $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/getProductsSAPAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({
+                idEmpresa:  $('#idEmpresa').val(),
+                listNum:    $('#idPriceList').val() || 1,
+                whsCode:    $('#whsCode').val() || '',
+                searchTerm: $('#txtSearchProdSAP').val() || ''
+            }),
+            success: function (res) {
+                updateCsrf(res);
+                var rows = (res && res.results) ? res.results : [];
+                if (!rows.length) {
+                    $('#tbodySearchProds').html('<tr><td colspan="6" class="text-center py-3 text-muted">No se encontraron artículos.</td></tr>');
+                    return;
+                }
+                var html = '';
+                rows.forEach(function (p) {
+                    html += '<tr>'
+                        + '<td><strong>' + escHtml(p.itemCode) + '</strong></td>'
+                        + '<td>' + escHtml(p.itemName) + '</td>'
+                        + '<td class="text-center">' + escHtml(p.uom) + '</td>'
+                        + '<td class="text-right">' + fmtNum(p.onHand, 2) + '</td>'
+                        + '<td class="text-right font-weight-bold">$' + fmtNum(p.price, 2) + '</td>'
+                        + '<td class="text-center"><button type="button" class="btn btn-xs btn-success btnPickProd"'
+                        + ' data-prod="' + escHtml(JSON.stringify(p)) + '"><i class="fas fa-plus"></i> Agregar</button></td>'
+                        + '</tr>';
+                });
+                $('#tbodySearchProds').html(html);
+            },
+            error: function (xhr) {
+                $('#tbodySearchProds').html('<tr><td colspan="6" class="text-center text-danger py-3">' + escHtml(extractAjaxError(xhr)) + '</td></tr>');
+            }
+        });
+    }
+
+    $('#btnAddProductModal').on('click', function () {
+        $('#modalAddProducts').modal('show');
+        searchProductsSAP();
+    });
+    $('#btnSearchProdSAP').on('click', searchProductsSAP);
+    $('#txtSearchProdSAP').on('keypress', function (e) {
+        if (e.which === 13) {
+            e.preventDefault();
+            searchProductsSAP();
+        }
+    });
+
+    $(document).on('click', '.btnPickProd', function () {
+        var p      = JSON.parse($(this).attr('data-prod'));
+        var defTax = p.taxCodeAR || ((catalogsState.taxCodes || []).find(function (t) {
+            return parseFloat(t.rate) === parseFloat($('#porcIva').val() || 16);
+        }) || {}).code || '';
+
+        linesState.push({
+            clave:       p.itemCode,
+            descripcion: p.itemName,
+            uom:         p.uom || 'PZA',
+            whsCode:     $('#whsCode').val() || '',
+            cantidad:    1,
+            precio:      parseFloat(p.price || 0),
+            descuento:   0,
+            taxCode:     defTax,
+            taxRate:     defTax ? getTaxRateByCode(defTax) : parseFloat($('#porcIva').val() || 16),
+            proyecto:    $('#proyecto').val() || '',
+            ocrCode:     '',
+            ocrCode2:    '',
+            ocrCode3:    '',
+            total:       parseFloat(p.price || 0),
+            baseType:    null,
+            baseEntry:   null,
+            baseLine:    null
+        });
+        renderLinesTable();
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Agregado: ' + p.itemCode, showConfirmButton: false, timer: 1100 });
+    });
+
+    // =========================================================================
+    // 6. COPIAR DE DOCUMENTO BASE (OQUT / ORDR / ODLN / OINV)
+    // =========================================================================
+
+    function searchBaseDocs() {
+        $('#tbodyCopyFromDocs').html('<tr><td colspan="7" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin mr-1"></i> Buscando en SAP...</td></tr>');
+        $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/getOpenBaseDocsSAPAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({
+                idEmpresa:   $('#idEmpresa').val(),
+                idSucursal:  $('#idSucursal').val() || 0,
+                bplIdSAP:    $('#bplIdSAP').val() || 0,
+                cardCode:    $('#cardCode').val() || '',
+                baseType:    $('#copyFromBaseType').val(),
+                searchTerm:  $('#txtSearchCopyFrom').val() || '',
+                docCategory: docCategory
+            }),
+            success: function (res) {
+                updateCsrf(res);
+                var docs = (res && res.docs) ? res.docs : [];
+                if (!docs.length) {
+                    $('#tbodyCopyFromDocs').html('<tr><td colspan="7" class="text-center py-3 text-muted">No se encontraron documentos disponibles para copiar.</td></tr>');
+                    return;
+                }
+                var html = '';
+                docs.forEach(function (d) {
+                    var folio = (d.seriesName ? (d.seriesName + '-') : '') + d.docNum;
+                    var st    = d.docStatus === 'O' ? '<span class="badge badge-success">Abierto</span>' : '<span class="badge badge-secondary">Cerrado</span>';
+                    var extra = (d.isIns === 'Y' ? '<span class="badge badge-purple ml-1">Reserva</span>' : '')
+                        + (d.folioFiscal ? '<br><small class="text-monospace text-muted">' + escHtml(d.folioFiscal.substring(0, 14)) + '...</small>' : '');
+
+                    html += '<tr>'
+                        + '<td><strong>' + escHtml(folio) + '</strong>' + extra + '</td>'
+                        + '<td class="text-nowrap">' + escHtml(d.docDate) + '</td>'
+                        + '<td><strong>' + escHtml(d.cardCode) + '</strong> - ' + escHtml(d.cardName) + '</td>'
+                        + '<td class="small">' + escHtml(d.numAtCard || d.comments || '-') + '</td>'
+                        + '<td class="text-right text-nowrap font-weight-bold">$' + fmtNum(d.docTotal, 2) + ' ' + escHtml(d.currency) + '</td>'
+                        + '<td class="text-center">' + st + '</td>'
+                        + '<td class="text-center"><button type="button" class="btn btn-xs btn-info btnSelectBaseDoc" data-entry="' + d.docEntry + '">'
+                        + '<i class="fas fa-download mr-1"></i>Copiar</button></td>'
+                        + '</tr>';
+                });
+                $('#tbodyCopyFromDocs').html(html);
+            },
+            error: function (xhr) {
+                $('#tbodyCopyFromDocs').html('<tr><td colspan="7" class="text-center text-danger py-3">' + escHtml(extractAjaxError(xhr)) + '</td></tr>');
+            }
+        });
+    }
+
+    $('#btnOpenCopyFromTop, #btnOpenCopyFromBottom').on('click', function () {
+        if (!$('#idSucursal').val() || $('#idSucursal').val() === '0') {
+            Swal.fire('Selecciona Sucursal', 'Primero selecciona la Sucursal para filtrar los documentos base en SAP.', 'warning');
+            return;
+        }
+        $('#modalCopyFrom').modal('show');
+        searchBaseDocs();
+    });
+    $('#btnSearchCopyFrom').on('click', searchBaseDocs);
+    $('#copyFromBaseType').on('change', searchBaseDocs);
+    $('#txtSearchCopyFrom').on('keypress', function (e) {
+        if (e.which === 13) {
+            e.preventDefault();
+            searchBaseDocs();
+        }
+    });
+
+    $(document).on('click', '.btnSelectBaseDoc', function () {
+        var docEntry = $(this).data('entry');
+        var baseType = $('#copyFromBaseType').val();
+        var baseText = $('#copyFromBaseType option:selected').text();
+
+        showSwalLoading('Cargando documento base...');
+
+        $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/getBaseDocLinesSAPAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({
+                idEmpresa:   $('#idEmpresa').val(),
+                baseType:    baseType,
+                docEntry:    docEntry,
+                docCategory: docCategory
+            }),
+            success: function (res) {
+                updateCsrf(res);
+                Swal.close();
+                if (!res || res.error) {
+                    Swal.fire('No se pudo copiar', (res && res.message) ? res.message : 'Error al leer documento base.', 'error');
+                    return;
+                }
+
+                var h   = res.header || {};
+                var opt = new Option(h.cardCode + ' - ' + h.cardName, h.cardCode, true, true);
+                $('#cardCode').empty().append(opt).trigger('change.select2');
+                $('#cardName').val(h.cardName || '');
+                $('#rfc').val(h.rfc || '');
+                $('#numAtCard').val(h.numAtCard || '');
+                $('#moneda').val(h.moneda || 'MXP');
+                $('#tipoCambio').val(h.tipoCambio || 1);
+
+                if (h.groupNum !== '') {
+                    setSelectVal($('#groupNum'), h.groupNum);
+                    recalcDueDate();
+                }
+                if (h.paymentMethod) setSelectVal($('#paymentMethod'), h.paymentMethod);
+                if (h.slpCode) setSelectVal($('#slpCodeSAP'), h.slpCode);
+                if (h.ownerCode) setSelectVal($('#ownerCodeSAP'), h.ownerCode);
+                if (h.proyecto) setSelectVal($('#proyecto'), h.proyecto);
+                if (h.whsCode) setSelectVal($('#whsCode'), h.whsCode);
+                if (h.tipoVenta) setSelectVal($('#tipoVenta'), h.tipoVenta);
+                if (h.regimenFiscal) setSelectVal($('#regimenFiscal'), h.regimenFiscal);
+                if (h.usoCFDI) setSelectVal($('#usoCFDI'), h.usoCFDI);
+                if (h.metodoPago) setSelectVal($('#metodoPago'), h.metodoPago);
+                if (h.descuentoPrcnt) $('#descuentoPrcnt').val(h.descuentoPrcnt);
+                if (h.observaciones) $('#observaciones').val(h.observaciones);
+                if (h.cfdiTipoRel) setSelectVal($('#cfdiTipoRel'), h.cfdiTipoRel);
+                if (h.cfdiRelUUID) $('#cfdiRelUUID').val(h.cfdiRelUUID);
+
+                initialInvoice.cntctCode  = h.cntctCode || '';
+                initialInvoice.payToCode  = h.payToCode || '';
+                initialInvoice.shipToCode = h.shipToCode || '';
+                loadClientDetails(h.cardCode, true).always(function () {
+                    if (h.billAddress) {
+                        fillBillAddressFields(h.billAddress);
                     }
+                });
 
-                    $('#idInvoice').val(res.id);
-                    $('#uuidInvoice').val(res.UUID);
+                $('#baseType').val(h.baseType || '');
+                $('#baseEntry').val(h.baseEntry || '');
+                $('#baseDocNum').val(h.baseDocNum || '');
+                $('#bannerBaseText').text(
+                    baseText + ' #' + h.baseDocNum
+                    + (h.canLinkBaseLines ? (' (DocEntry: ' + h.baseEntry + ' — ligado en SAP)') : ' (Copia libre — factura origen cerrada, UUID relacionado cargado)')
+                );
+                $('#bannerBaseDoc').removeClass('d-none').addClass('d-flex');
 
-                    if (!thenSendToSap) {
-                        setSubmitButtonsDisabled(false);
-                        Swal.fire('Guardado', res.message, 'success').then(function () {
-                            window.location.href = "<?= base_url('admin/invoicesSAP/edit') ?>/" + encodeURIComponent(res.UUID);
-                        });
-                        return;
-                    }
+                linesState = res.lines || [];
+                renderLinesTable();
+                $('#modalCopyFrom').modal('hide');
+            },
+            error: function (xhr) {
+                Swal.fire('Error', extractAjaxError(xhr, 'No se pudo cargar el documento base.'), 'error');
+            }
+        });
+    });
 
-                    // Paso 2: enviar inmediatamente a SAP Service Layer con el nuevo token CSRF
-                    $.ajax({
-                        url: "<?= base_url('admin/invoicesSAP/sendToSAP') ?>",
-                        type: 'POST',
-                        dataType: 'json',
-                        data: csrfData({idInvoice: res.id}),
-                        success: function (sapRes) {
-                            updateCsrf(sapRes);
-                            setSubmitButtonsDisabled(false);
-                            if (!sapRes || sapRes.error) {
-                                Swal.fire(
-                                        'Borrador guardado, pero SAP rechazó el envío',
-                                        (sapRes && sapRes.message) ? sapRes.message : 'Error en Service Layer.',
-                                        'warning'
-                                        );
-                            } else {
-                                Swal.fire('Documento creado en SAP', sapRes.message, 'success').then(function () {
-                                    window.location.href = "<?= base_url('admin/invoicesSAP/edit') ?>/" + encodeURIComponent(res.UUID);
-                                });
-                            }
-                        },
-                        error: function (xhr) {
-                            setSubmitButtonsDisabled(false);
-                            Swal.fire('Error al enviar a SAP', extractAjaxError(xhr, 'Fallo de red o servidor.'), 'error');
-                        }
-                    });
-                },
-                error: function (xhr) {
+    $('#btnUnlinkBase').on('click', function () {
+        $('#baseType, #baseEntry, #baseDocNum').val('');
+        $('#bannerBaseDoc').removeClass('d-flex').addClass('d-none');
+        linesState.forEach(function (ln) {
+            ln.baseType  = null;
+            ln.baseEntry = null;
+            ln.baseLine  = null;
+        });
+        renderLinesTable();
+    });
+
+    // =========================================================================
+    // 7. MODAL ANTICIPOS PAGADOS A APLICAR (ODPI -> DownPaymentsToDraw)
+    // =========================================================================
+
+    function updateModalDpmTotal() {
+        var sum = 0;
+        $('#tbodyDownPayments .chkDpm:checked').each(function () {
+            var $tr = $(this).closest('tr');
+            var amt = parseFloat($tr.find('.inpDpmAmt').val() || 0);
+            if (!isNaN(amt) && amt > 0) sum += amt;
+        });
+        $('#lblModalDpmTotal').text('$' + fmtNum(sum, 2));
+    }
+
+    $('#btnOpenDownPayments').on('click', function () {
+        var cardCode = $('#cardCode').val();
+        if (!cardCode) {
+            Swal.fire('Selecciona un cliente', 'Primero selecciona un Cliente SAP para consultar sus anticipos pagados.', 'warning');
+            return;
+        }
+
+        $('#tbodyDownPayments').html('<tr><td colspan="7" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin mr-1"></i> Consultando anticipos pagados (ODPI)...</td></tr>');
+        $('#modalDownPayments').modal('show');
+
+        $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/getAvailableDownPaymentsAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({
+                idEmpresa:  $('#idEmpresa').val(),
+                idSucursal: $('#idSucursal').val() || 0,
+                bplIdSAP:   $('#bplIdSAP').val() || 0,
+                cardCode:   cardCode
+            }),
+            success: function (res) {
+                updateCsrf(res);
+                var list = (res && res.downPayments) ? res.downPayments : [];
+                if (!list.length) {
+                    $('#tbodyDownPayments').html('<tr><td colspan="7" class="text-center py-3 text-muted">Este cliente no tiene Facturas de Anticipo pagadas con saldo disponible en esta sucursal.</td></tr>');
+                    updateModalDpmTotal();
+                    return;
+                }
+
+                var currentMap = {};
+                dpmState.forEach(function (dp) {
+                    currentMap[String(dp.docEntry)] = dp;
+                });
+
+                var html = '';
+                list.forEach(function (dp) {
+                    var prev    = currentMap[String(dp.docEntry)] || null;
+                    var checked = prev ? ' checked' : '';
+                    var valAmt  = prev ? prev.amountGross : dp.availableGross;
+
+                    html += '<tr data-entry="' + dp.docEntry + '" data-docnum="' + dp.docNum + '" data-avail="' + dp.availableGross + '" data-uuid="' + escHtml(dp.folioFiscal) + '">'
+                        + '<td class="text-center"><input type="checkbox" class="chkDpm"' + checked + '></td>'
+                        + '<td><strong>#' + escHtml(dp.docNum) + '</strong></td>'
+                        + '<td class="text-nowrap">' + escHtml(dp.docDate) + '</td>'
+                        + '<td class="small text-monospace">' + escHtml(dp.folioFiscal ? (dp.folioFiscal.substring(0, 16) + '...') : '-') + '</td>'
+                        + '<td class="text-right">$' + fmtNum(dp.paidToDate, 2) + '</td>'
+                        + '<td class="text-right font-weight-bold text-success">$' + fmtNum(dp.availableGross, 2) + '</td>'
+                        + '<td><input type="number" step="0.01" min="0.01" max="' + dp.availableGross + '" class="form-control form-control-sm text-right inpDpmAmt" value="' + valAmt + '"></td>'
+                        + '</tr>';
+                });
+                $('#tbodyDownPayments').html(html);
+                updateModalDpmTotal();
+            },
+            error: function (xhr) {
+                $('#tbodyDownPayments').html('<tr><td colspan="7" class="text-center text-danger py-3">' + escHtml(extractAjaxError(xhr)) + '</td></tr>');
+            }
+        });
+    });
+
+    $(document).on('change input', '#tbodyDownPayments .chkDpm, #tbodyDownPayments .inpDpmAmt', updateModalDpmTotal);
+
+    $('#btnApplyDownPayments').on('click', function () {
+        var selected = [];
+        var uuids    = [];
+        var errMsg   = '';
+
+        $('#tbodyDownPayments .chkDpm:checked').each(function () {
+            var $tr   = $(this).closest('tr');
+            var avail = parseFloat($tr.data('avail') || 0);
+            var amt   = round2(parseFloat($tr.find('.inpDpmAmt').val() || 0));
+            if (amt <= 0 || amt > (avail + 0.01)) {
+                errMsg = 'El monto aplicado del anticipo #' + $tr.data('docnum') + ' debe ser mayor a 0 y no exceder $' + fmtNum(avail, 2);
+                return false;
+            }
+            var u = String($tr.data('uuid') || '');
+            if (u) uuids.push(u);
+            selected.push({
+                docEntry:    parseInt($tr.data('entry'), 10),
+                docNum:      parseInt($tr.data('docnum'), 10),
+                amountGross: amt,
+                folioFiscal: u
+            });
+        });
+
+        if (errMsg) {
+            Swal.fire('Monto inválido', errMsg, 'warning');
+            return;
+        }
+
+        dpmState = selected;
+        if (uuids.length > 0 && !$('#cfdiTipoRel').val() && !$('#cfdiRelUUID').val()) {
+            setSelectVal($('#cfdiTipoRel'), '07');
+            $('#cfdiRelUUID').val(uuids.join(','));
+        }
+
+        recalcTotals();
+        $('#modalDownPayments').modal('hide');
+    });
+
+    // =========================================================================
+    // 8. GUARDAR BORRADOR, ENVIAR A SAP Y REFRESCAR TIMBRADO
+    // =========================================================================
+
+    function collectFormPayload() {
+        return csrfData({
+            id:               $('#idInvoice').val(),
+            docCategory:      docCategory,
+            idEmpresa:        $('#idEmpresa').val(),
+            idSucursal:       $('#idSucursal').val(),
+            bplIdSAP:         $('#bplIdSAP').val(),
+            seriesSAP:        $('#seriesSAP').val(),
+            seriesName:       $('#seriesName').val(),
+            tipoVenta:        $('#tipoVenta').val(),
+            whsCode:          $('#whsCode').val(),
+            idPriceList:      $('#idPriceList').val(),
+            namePriceList:    $('#namePriceList').val(),
+            slpCodeSAP:       $('#slpCodeSAP').val(),
+            ownerCodeSAP:     $('#ownerCodeSAP').val(),
+            cardCode:         $('#cardCode').val(),
+            cardName:         $('#cardName').val(),
+            rfc:              $('#rfc').val(),
+            cntctCode:        $('#cntctCode').val(),
+            numAtCard:        $('#numAtCard').val(),
+            moneda:           $('#moneda').val(),
+            tipoCambio:       $('#tipoCambio').val(),
+            fecha:            $('#fecha').val(),
+            fechaVencimiento: $('#fechaVencimiento').val(),
+            fechaDocumento:   $('#fechaDocumento').val(),
+            groupNum:         $('#groupNum').val(),
+            groupNumName:     $('#groupNumName').val(),
+            paymentMethod:    $('#paymentMethod').val(),
+            proyecto:         $('#proyecto').val(),
+            // Logística / Dirección Fiscal (C.P. editable para timbrado)
+            payToCode:        $('#payToCode').val(),
+            shipToCode:       $('#shipToCode').val(),
+            billStreet:       $('#billStreet').val(),
+            billStreetNo:     $('#billStreetNo').val(),
+            billBlock:        $('#billBlock').val(),
+            billCity:         $('#billCity').val(),
+            billZipCode:      $('#billZipCode').val(),
+            billCounty:       $('#billCounty').val(),
+            billState:        $('#billState').val(),
+            billCountry:      $('#billCountry').val(),
+            billBuilding:     $('#billBuilding').val(),
+            // Timbrado CFDI 4.0 + Factura Global
+            regimenFiscal:    $('#regimenFiscal').val(),
+            timbrar:          $('#timbrar').val(),
+            usoCFDI:          $('#usoCFDI').val(),
+            metodoPago:       $('#metodoPago').val(),
+            cfdiVersion:      $('#cfdiVersion').val(),
+            cfdiTipoRel:      $('#cfdiTipoRel').val(),
+            cfdiRelUUID:      $('#cfdiRelUUID').val(),
+            cfdiPeriod:       $('#cfdiPeriod').val(),
+            cfdiMonths:       $('#cfdiMonths').val(),
+            cfdiYear:         $('#cfdiYear').val(),
+            reembolso:        $('#reembolso').val(),
+            // Anticipo / Base / Totales / Partidas
+            dpmPrcnt:         $('#dpmPrcnt').length ? $('#dpmPrcnt').val() : 100,
+            downPaymentsJson: JSON.stringify(dpmState),
+            baseType:         $('#baseType').val(),
+            baseEntry:        $('#baseEntry').val(),
+            baseDocNum:       $('#baseDocNum').val(),
+            porcIva:          $('#porcIva').val(),
+            descuentoPrcnt:   $('#descuentoPrcnt').val(),
+            observaciones:    $('#observaciones').val(),
+            productos:        JSON.stringify(linesState)
+        });
+    }
+
+    function validateBeforeSave(willSendSap) {
+        if (!$('#idEmpresa').val() || $('#idEmpresa').val() === '0' || !$('#idSucursal').val() || $('#idSucursal').val() === '0') {
+            Swal.fire('Empresa / Sucursal', 'Debes seleccionar una Empresa y una Sucursal autorizadas.', 'warning');
+            return false;
+        }
+        if (!$('#cardCode').val()) {
+            Swal.fire('Falta cliente', 'Selecciona un Cliente SAP.', 'warning');
+            return false;
+        }
+        if (!linesState.length) {
+            Swal.fire('Sin partidas', 'Agrega al menos un artículo o copia desde un documento base.', 'warning');
+            return false;
+        }
+        var cp = ($('#billZipCode').val() || '').trim();
+        if ($('#timbrar').val() === 'Y' && cp !== '' && !/^\d{5}$/.test(cp)) {
+            Swal.fire('Código Postal inválido', 'El C.P. fiscal en Logística debe tener exactamente 5 dígitos para timbrar CFDI 4.0.', 'warning');
+            $('#tab-logistics-link').tab('show');
+            return false;
+        }
+        if (willSendSap && $('#timbrar').val() === 'Y' && cp === '') {
+            Swal.fire('Falta Código Postal', 'Captura el Código Postal fiscal de 5 dígitos en la pestaña Logística (o en el campo rápido C.P.) antes de enviar a SAP.', 'warning');
+            $('#tab-logistics-link').tab('show');
+            return false;
+        }
+        return true;
+    }
+
+    function setSubmitButtonsDisabled(disabled) {
+        $('#btnSaveDraft, #btnSaveAndSendSAP').prop('disabled', disabled);
+    }
+
+    function saveDraft(thenSendToSap) {
+        if (!validateBeforeSave(thenSendToSap)) return;
+
+        setSubmitButtonsDisabled(true);
+        showSwalLoading(thenSendToSap ? 'Guardando y enviando a SAP...' : 'Guardando borrador...');
+
+        $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/save') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: collectFormPayload(),
+            success: function (res) {
+                updateCsrf(res);
+                if (!res || res.error) {
                     setSubmitButtonsDisabled(false);
-                    Swal.fire('Error al guardar', extractAjaxError(xhr, 'Fallo de red o servidor.'), 'error');
+                    Swal.fire('Error al guardar', (res && res.message) ? res.message : 'No se pudo guardar el borrador.', 'error');
+                    return;
                 }
-            });
-        }
 
-        $('#btnSaveDraft').on('click', function () {
-            saveDraft(false);
-        });
+                $('#idInvoice').val(res.id);
+                $('#uuidInvoice').val(res.UUID);
 
-        $('#btnSaveAndSendSAP').on('click', function () {
-            if (!validateBeforeSave(true))
-                return;
-
-            Swal.fire({
-                title: '¿Guardar y enviar a SAP?',
-                text: 'Se creará el documento oficial en SAP B1 con el C.P. fiscal (' + ($('#billZipCode').val() || 'N/D') + ') y los datos de timbrado configurados.',
-                icon: 'question',
-                type: 'question',
-                showCancelButton: true,
-                confirmButtonColor: '#28a745',
-                confirmButtonText: 'Sí, enviar a SAP',
-                cancelButtonText: 'Cancelar'
-            }).then(function (r) {
-                if (isSwalConfirmed(r)) {
-                    saveDraft(true);
-                }
-            });
-        });
-
-        $('#btnRefreshTimbradoForm').on('click', function () {
-            var id = $('#idInvoice').val();
-            if (!id)
-                return;
-            var $btn = $(this).prop('disabled', true);
-            $.ajax({
-                url: "<?= base_url('admin/invoicesSAP/refreshTimbradoAjax') ?>",
-                type: 'POST',
-                dataType: 'json',
-                data: csrfData({idInvoice: id}),
-                success: function (res) {
-                    updateCsrf(res);
-                    $btn.prop('disabled', false);
-                    if (!res || res.error) {
-                        Swal.fire('Error', (res && res.message) ? res.message : 'No se pudo consultar SAP.', 'error');
-                        return;
-                    }
-                    var live = res.live || {};
-                    $('#folioFiscalRead').val(live.folioFiscal || '');
-                    $('#archivoXMLRead').val(live.archivoXML || '');
-                    $('#archivoPDFRead').val(live.archivoPDF || '');
-                    Swal.fire(
-                            'Estatus actualizado desde SAP',
-                            live.folioFiscal ? ('UUID: ' + live.folioFiscal) : (live.errorTimbrado || 'Aún sin timbrar en SAP.'),
-                            live.folioFiscal ? 'success' : (live.errorTimbrado ? 'error' : 'info')
-                            ).then(function () {
-                        window.location.reload();
+                if (!thenSendToSap) {
+                    setSubmitButtonsDisabled(false);
+                    Swal.fire('Guardado', res.message, 'success').then(function () {
+                        window.location.href = "<?= base_url('admin/invoicesSAP/edit') ?>/" + encodeURIComponent(res.UUID);
                     });
-                },
-                error: function (xhr) {
-                    $btn.prop('disabled', false);
-                    Swal.fire('Error', extractAjaxError(xhr), 'error');
+                    return;
                 }
-            });
+
+                // Paso 2: enviar inmediatamente a SAP Service Layer con el nuevo token CSRF
+                $.ajax({
+                    url: "<?= base_url('admin/invoicesSAP/sendToSAP') ?>",
+                    type: 'POST',
+                    dataType: 'json',
+                    data: csrfData({ idInvoice: res.id }),
+                    success: function (sapRes) {
+                        updateCsrf(sapRes);
+                        setSubmitButtonsDisabled(false);
+                        if (!sapRes || sapRes.error) {
+                            Swal.fire(
+                                'Borrador guardado, pero SAP rechazó el envío',
+                                (sapRes && sapRes.message) ? sapRes.message : 'Error en Service Layer.',
+                                'warning'
+                            );
+                        } else {
+                            Swal.fire('Documento creado en SAP', sapRes.message, 'success').then(function () {
+                                window.location.href = "<?= base_url('admin/invoicesSAP/edit') ?>/" + encodeURIComponent(res.UUID);
+                            });
+                        }
+                    },
+                    error: function (xhr) {
+                        setSubmitButtonsDisabled(false);
+                        Swal.fire('Error al enviar a SAP', extractAjaxError(xhr, 'Fallo de red o servidor.'), 'error');
+                    }
+                });
+            },
+            error: function (xhr) {
+                setSubmitButtonsDisabled(false);
+                Swal.fire('Error al guardar', extractAjaxError(xhr, 'Fallo de red o servidor.'), 'error');
+            }
         });
+    }
 
-        // =========================================================================
-        // 9. INICIALIZACIÓN AL ABRIR LA PANTALLA
-        // =========================================================================
+    $('#btnSaveDraft').on('click', function () {
+        saveDraft(false);
+    });
 
-        $(function () {
-            initStaticSelect2();
-            initSucursalSelect2();
-            syncCpUI(initialInvoice.billZipCode || '');
-            var hasExisting = parseInt(initialInvoice.id || 0, 10) > 0;
+    $('#btnSaveAndSendSAP').on('click', function () {
+        if (!validateBeforeSave(true)) return;
 
+        Swal.fire({
+            title: '¿Guardar y enviar a SAP?',
+            text: 'Se creará el documento oficial en SAP B1 con el C.P. fiscal (' + ($('#billZipCode').val() || 'N/D') + ') y los datos de timbrado configurados.',
+            icon: 'question',
+            type: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#28a745',
+            confirmButtonText: 'Sí, enviar a SAP',
+            cancelButtonText: 'Cancelar'
+        }).then(function (r) {
+            if (isSwalConfirmed(r)) {
+                saveDraft(true);
+            }
+        });
+    });
+
+    $('#btnRefreshTimbradoForm').on('click', function () {
+        var id = $('#idInvoice').val();
+        if (!id) return;
+        var $btn = $(this).prop('disabled', true);
+        $.ajax({
+            url: "<?= base_url('admin/invoicesSAP/refreshTimbradoAjax') ?>",
+            type: 'POST',
+            dataType: 'json',
+            data: csrfData({ idInvoice: id }),
+            success: function (res) {
+                updateCsrf(res);
+                $btn.prop('disabled', false);
+                if (!res || res.error) {
+                    Swal.fire('Error', (res && res.message) ? res.message : 'No se pudo consultar SAP.', 'error');
+                    return;
+                }
+                var live = res.live || {};
+                $('#folioFiscalRead').val(live.folioFiscal || '');
+                $('#archivoXMLRead').val(live.archivoXML || '');
+                $('#archivoPDFRead').val(live.archivoPDF || '');
+                Swal.fire(
+                    'Estatus actualizado desde SAP',
+                    live.folioFiscal ? ('UUID: ' + live.folioFiscal) : (live.errorTimbrado || 'Aún sin timbrar en SAP.'),
+                    live.folioFiscal ? 'success' : (live.errorTimbrado ? 'error' : 'info')
+                ).then(function () {
+                    window.location.reload();
+                });
+            },
+            error: function (xhr) {
+                $btn.prop('disabled', false);
+                Swal.fire('Error', extractAjaxError(xhr), 'error');
+            }
+        });
+    });
+
+    // =========================================================================
+    // 9. INICIALIZACIÓN AL ABRIR LA PANTALLA
+    // =========================================================================
+
+    $(function () {
+        initStaticSelect2();
+        initSucursalSelect2();
+        syncCpUI(initialInvoice.billZipCode || '');
+
+        var hasExisting = parseInt(initialInvoice.id || 0, 10) > 0;
+        var hasBranch   = $('#idSucursal').val() && $('#idSucursal').val() !== '0';
+
+        if (hasExisting || hasBranch) {
             loadContextAndCatalogs(hasExisting, false).always(function () {
                 if (hasExisting && initialInvoice.cardCode) {
                     loadClientDetails(initialInvoice.cardCode, true).always(function () {
@@ -2387,7 +2295,11 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
                     isInitializing = false;
                 }
             });
-        });
-    })();
+        } else {
+            recalcTotals();
+            isInitializing = false;
+        }
+    });
+})();
 </script>
 <?= $this->endSection() ?>
