@@ -3736,4 +3736,123 @@ class InvoicesSAPController extends BaseController
 
         return number_format($monto, 2) . " {$nombreMoneda} {$sufijo}";
     }
+    
+    public function getBranchesAjax()
+    {
+        try {
+            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
+            $allowAll   = ((int) ($this->request->getPost('allowAll') ?? 0)) === 1;
+
+            $uid        = (int) user()->id;
+            $authEmps   = $this->getAuthorizedEmpresas($uid);
+            $authEmpIds = array_map('intval', array_column($authEmps, 'id'));
+
+            if (empty($authEmpIds)) {
+                return $this->response->setJSON([
+                    'results' => [],
+                    'data'    => [],
+                    'token'   => csrf_hash(),
+                ]);
+            }
+
+            // En formularios de alta/edición (allowAll = 0), exigir empresa seleccionada
+            if ($idEmpresa <= 0 && !$allowAll) {
+                return $this->response->setJSON([
+                    'results' => [],
+                    'data'    => [],
+                    'token'   => csrf_hash(),
+                ]);
+            }
+
+            if ($idEmpresa > 0 && !in_array($idEmpresa, $authEmpIds, true)) {
+                return $this->response->setJSON([
+                    'results' => [],
+                    'data'    => [],
+                    'token'   => csrf_hash(),
+                ]);
+            }
+
+            $table   = $this->sucursales->table;
+            $fields  = $this->sucursales->db->getFieldNames($table);
+            $compCol = null;
+
+            foreach (['compania', 'idEmpresa', 'id_empresa', 'empresa_id'] as $candidate) {
+                if (in_array($candidate, $fields, true)) {
+                    $compCol = $candidate;
+                    break;
+                }
+            }
+
+            $builder = $this->sucursales->builder();
+            if (in_array('deleted_at', $fields, true)) {
+                $builder->where('deleted_at IS NULL', null, false);
+            }
+
+            if ($compCol !== null) {
+                if ($idEmpresa > 0) {
+                    $builder->where($compCol, $idEmpresa);
+                } else {
+                    $builder->whereIn($compCol, $authEmpIds);
+                }
+            }
+
+            if ($searchTerm !== '') {
+                $builder->groupStart()
+                    ->like('name', $searchTerm);
+                if (in_array('key', $fields, true)) {
+                    $builder->orLike('key', $searchTerm);
+                }
+                $builder->groupEnd();
+            }
+
+            $rows = $builder
+                ->orderBy('name', 'ASC')
+                ->limit(100)
+                ->get()
+                ->getResultArray();
+
+            // Mapa de BPLId enlazados en SAP para la empresa seleccionada
+            $bplMap    = [];
+            $linkQuery = $this->linkSapBranchOffice->where('deleted_at', null);
+            if ($idEmpresa > 0) {
+                $linkQuery->where('idEmpresa', $idEmpresa);
+            } else {
+                $linkQuery->whereIn('idEmpresa', $authEmpIds);
+            }
+            foreach ($linkQuery->findAll() as $lk) {
+                $bplMap[(int) $lk['idBranchOffice']] = (int) $lk['idBranchOfficeSAP'];
+            }
+
+            $results = [];
+            foreach ($rows as $r) {
+                $bid   = (int) $r['id'];
+                $label = trim((string) (($r['key'] ?? '') . ' ' . ($r['name'] ?? '')));
+                if ($label === '') {
+                    $label = 'Sucursal #' . $bid;
+                }
+                if (isset($bplMap[$bid]) && $bplMap[$bid] > 0) {
+                    $label .= ' [BPL ' . $bplMap[$bid] . ']';
+                }
+                $results[] = [
+                    'id'       => (string) $bid,
+                    'text'     => $label,
+                    'bplIdSAP' => $bplMap[$bid] ?? 0,
+                ];
+            }
+
+            return $this->response->setJSON([
+                'results' => $results,
+                'data'    => $results,
+                'token'   => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'results' => [],
+                'data'    => [],
+                'error'   => $e->getMessage(),
+                'token'   => csrf_hash(),
+            ]);
+        }
+    }
 }

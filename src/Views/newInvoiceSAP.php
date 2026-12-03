@@ -126,6 +126,7 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
 <?= $this->endSection() ?>
 
 <?= $this->section('content') ?>
+
 <div class="card inv-form-card shadow-sm">
     <!-- BARRA SUPERIOR -->
     <div class="card-header py-2 d-flex flex-wrap justify-content-between align-items-center">
@@ -1128,6 +1129,35 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
                 return;
             $('#idSucursal').select2({
                 width: '100%',
+                placeholder: 'Seleccione Sucursal',
+                minimumInputLength: 0,
+                ajax: {
+                    url: "<?= base_url('admin/invoicesSAP/getBranchesAjax') ?>",
+                    type: 'POST',
+                    dataType: 'json',
+                    delay: 250,
+                    data: function (params) {
+                        return csrfData({
+                            searchTerm: params.term || '',
+                            idEmpresa: $('#idEmpresa').val(),
+                            allowAll: 0
+                        });
+                    },
+                    processResults: function (response) {
+                        updateCsrf(response);
+                        return {results: (response && Array.isArray(response.results)) ? response.results : []};
+                    },
+                    cache: false
+                }
+            });
+        }
+
+        // =========================================================================
+        // 1. SINCRONIZAC  function initSucursalSelect2() {
+            if (!$.fn.select2)
+                return;
+            $('#idSucursal').select2({
+                width: '100%',
                 ajax: {
                     url: "<?= site_url('admin/sucursales/getSucursalesAjax') ?>",
                     type: 'POST',
@@ -1146,10 +1176,7 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
                     cache: false
                 }
             });
-        }
-
-        // =========================================================================
-        // 1. SINCRONIZACIÓN DE CÓDIGO POSTAL (CABECERA <-> PESTAÑA LOGÍSTICA)
+        }IÓN DE CÓDIGO POSTAL (CABECERA <-> PESTAÑA LOGÍSTICA)
         // =========================================================================
 
         function syncCpUI(cp) {

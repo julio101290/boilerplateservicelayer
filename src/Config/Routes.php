@@ -199,14 +199,14 @@ $routes->group('admin', function ($routes) {
     $routes->post('servicelayer/refundsauth/authorizeVoucher'
             , 'RefundsAuthController::authorizeVoucher'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
             ]
     );
 
     $routes->post('servicelayer/refundsauth/showVoucherDetails'
             , 'RefundsAuthController::showVoucherDetails'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
             ]
     );
 
@@ -226,48 +226,48 @@ $routes->group('admin', function ($routes) {
     $routes->post('servicelayer/refunds/sendToSAP'
             , 'RefundsController::sendToSAP'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-                'filter' => 'permission:refundssendsap-permission'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundssendsap-permission'
             ]
     );
 
     $routes->post('servicelayer/refunds/notifyVoucher'
             , 'RefundsController::notifyVoucher'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-                'filter' => 'permission:refundsnotify-permission'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundsnotify-permission'
             ]
     );
 
     $routes->post('servicelayer/refunds/authorizeVoucher'
             , 'RefundsController::authorizeVoucher'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-                'filter' => 'permission:refundsauth-permission'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundsauth-permission'
             ]
     );
 
     $routes->post('servicelayer/refunds/rejectVoucher'
             , 'RefundsController::rejectVoucher'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-                'filter' => 'permission:refundsauth-permission'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundsauth-permission'
             ]
     );
 
     $routes->post('servicelayer/refunds/payRefundInvoicesSAP'
             , 'RefundsController::payRefundInvoicesSAP'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-                'filter' => 'permission:refundspay-permission'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundspay-permission'
             ]
     );
 
     $routes->post('servicelayer/refunds/payRefundToEmployeeSAP'
             , 'RefundsController::payRefundToEmployeeSAP'
             , [
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
-                'filter' => 'permission:refundspay-permission'
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:refundspay-permission'
             ]
     );
 
@@ -362,8 +362,8 @@ $routes->group('admin', function ($routes) {
     $routes->get('servicelayer/materials'
             , 'SapMaterialController::index'
             , [
-                'filter' => 'permission:SAPMaterials-permission',
-                'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        'filter' => 'permission:SAPMaterials-permission',
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers'
             ]
     );
 
@@ -1136,5 +1136,42 @@ $routes->group('admin', function ($routes) {
                 $routes->post('getRelationshipMapAjax', 'InvoicesSAPController::getRelationshipMapAjax');
 
                 $routes->get('printInvoice/(:num)', 'InvoicesSAPController::printInvoice/$1');
+                
+                $routes->post('getBranchesAjax', 'InvoicesSAPController::getBranchesAjax');
+            });
+
+    // =========================================================================
+    // PAGOS RECIBIDOS SAP (ORCT / RCT2 / COMPLEMENTO DE PAGO REP)
+    // =========================================================================
+    $routes->group('incomingPaymentsSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:incomingPaymentsSAP-permission',
+            ], static function ($routes) {
+                $routes->get('', 'IncomingPaymentsSAPController::index');
+                $routes->get('newPayment', 'IncomingPaymentsSAPController::newPayment', ['filter' => 'permission:incomingPaymentsSAP-create-permission']);
+                $routes->get('edit/(:segment)', 'IncomingPaymentsSAPController::editPayment/$1');
+                $routes->get('printPayment/(:num)', 'IncomingPaymentsSAPController::printPayment/$1', ['filter' => 'permission:incomingPaymentsSAP-print']);
+
+                // Contexto, catálogos (series ORCT, cuentas bancarias, formas de pago) y clientes CRD8
+                $routes->post('getUserContextAjax', 'IncomingPaymentsSAPController::getUserContextAjax');
+                $routes->post('getCatalogsSAPAjax', 'IncomingPaymentsSAPController::getCatalogsSAPAjax');
+                $routes->post('getClientsSAPAjax', 'IncomingPaymentsSAPController::getClientsSAPAjax');
+                $routes->post('getClientDataSAPAjax', 'IncomingPaymentsSAPController::getClientDataSAPAjax');
+
+                // Documentos abiertos por cobrar (OINV + ODPI con saldo pendiente)
+                $routes->post('getOpenDocumentsSAPAjax', 'IncomingPaymentsSAPController::getOpenDocumentsSAPAjax');
+
+                // CRUD local, envío a SAP Service Layer (IncomingPayments) y refresco REP
+                $routes->post('save', 'IncomingPaymentsSAPController::save');
+                $routes->post('showPaymentDetails', 'IncomingPaymentsSAPController::showPaymentDetails');
+                $routes->post('sendToSAP', 'IncomingPaymentsSAPController::sendToSAP');
+                $routes->post('refreshTimbradoAjax', 'IncomingPaymentsSAPController::refreshTimbradoAjax');
+                $routes->delete('delete/(:num)', 'IncomingPaymentsSAPController::delete/$1');
+
+                // Historial y Mapa de Relaciones
+                $routes->post('getPaymentLogsAjax', 'IncomingPaymentsSAPController::getPaymentLogsAjax');
+                $routes->post('getRelationshipMapAjax', 'IncomingPaymentsSAPController::getRelationshipMapAjax');
+                
+                $routes->post('getBranchesAjax', 'IncomingPaymentsSAPController::getBranchesAjax');
             });
 });

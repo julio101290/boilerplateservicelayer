@@ -380,24 +380,22 @@
             $('#fSucursal').select2({
                 width: '100%',
                 ajax: {
-                    url: "<?= site_url('admin/sucursales/getSucursalesAjax') ?>",
+                    url: "<?= base_url('admin/invoicesSAP/getBranchesAjax') ?>",
                     type: 'POST',
                     dataType: 'json',
                     delay: 250,
                     data: function (params) {
                         return csrfData({
                             searchTerm: params.term || '',
-                            idEmpresa: $('#fEmpresa').val()
+                            idEmpresa: $('#fEmpresa').val(),
+                            allowAll: 1
                         });
                     },
                     processResults: function (response) {
                         updateCsrf(response);
-                        var rows = (response && Array.isArray(response.data)) ? response.data : [];
-                        var filtered = rows.filter(function (r) {
-                            return String(r.id) !== '0';
-                        });
+                        var rows = (response && Array.isArray(response.results)) ? response.results : [];
                         return {
-                            results: [{id: '0', text: '-- Todas --'}].concat(filtered)
+                            results: [{id: '0', text: '-- Todas --'}].concat(rows)
                         };
                     },
                     cache: false

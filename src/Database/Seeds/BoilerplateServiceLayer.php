@@ -115,6 +115,14 @@ class BoilerplateServiceLayer extends Seeder
             'invoicesSAP-cn-permission'  => 'Crear y editar Nota de Credito SAP (ORIN)',
             'invoicesSAP-send-sap'       => 'Enviar documentos de Facturacion a SAP Service Layer',
             'invoicesSAP-delete'         => 'Eliminar borradores locales de Facturacion SAP',
+            // Permisos Pagos Recibidos SAP (ORCT / Complemento de Pago REP)
+            'incomingPaymentsSAP-permission'         => 'Pagos Recibidos SAP (Acceso al modulo)',
+            'incomingPaymentsSAP-view-all'           => 'Ver todos los Pagos Recibidos SAP',
+            'incomingPaymentsSAP-create-permission'  => 'Crear y editar Pagos Recibidos de Clientes SAP',
+            'incomingPaymentsSAP-account-permission' => 'Crear Pagos Recibidos a Cuenta Contable SAP',
+            'incomingPaymentsSAP-send-sap'           => 'Enviar Pagos Recibidos a SAP Service Layer',
+            'incomingPaymentsSAP-delete'             => 'Eliminar borradores locales de Pagos Recibidos SAP',
+            'incomingPaymentsSAP-print'              => 'Imprimir Recibo / Complemento de Pago (PDF)',
         ];
 
         foreach ($invoicePermissions as $permName => $permDesc) {
@@ -134,6 +142,14 @@ class BoilerplateServiceLayer extends Seeder
         foreach ($refundPermissions as $permName => $permDesc) {
             $this->ensurePermission($permName, $permDesc, 1);
         }
+        
+        $this->ensureMenuItem([
+            'title'          => 'Pagos Recibidos SAP',
+            'icon'           => 'fas fa-hand-holding-usd',
+            'route'          => 'admin/incomingPaymentsSAP',
+            'permission'     => 'incomingPaymentsSAP-permission',
+            'sibling_routes' => ['admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
+        ]);
 
         // =====================================================================
         // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)
