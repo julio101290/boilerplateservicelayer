@@ -1176,9 +1176,8 @@ $allowedBaseSources = $copyFromOptions[$cat] ?? $copyFromOptions['INV'];
                     cache: false
                 }
             });
-        }IÓN DE CÓDIGO POSTAL (CABECERA <-> PESTAÑA LOGÍSTICA)
-        // =========================================================================
-
+        
+   
         function syncCpUI(cp) {
             var val = String(cp || '').replace(/\D/g, '').substring(0, 5);
             if ($('#billZipCode').val() !== val)
