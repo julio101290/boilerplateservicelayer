@@ -9,15 +9,40 @@
         --corp-red: #a82020;
         --corp-red-dark: #821414;
     }
-    .bg-corp-red { background-color: var(--corp-red) !important; color: #ffffff !important; }
-    .btn-corp-red { background-color: var(--corp-red) !important; border-color: var(--corp-red-dark) !important; color: #ffffff !important; }
-    .btn-corp-red:hover { background-color: var(--corp-red-dark) !important; color: #ffffff !important; }
-    .card-corp-red.card-outline { border-top: 3px solid var(--corp-red) !important; }
-    .select2-container--default .select2-results__option--highlighted[aria-selected] { background-color: var(--corp-red) !important; }
+    .bg-corp-red {
+        background-color: var(--corp-red) !important;
+        color: #ffffff !important;
+    }
+    .btn-corp-red {
+        background-color: var(--corp-red) !important;
+        border-color: var(--corp-red-dark) !important;
+        color: #ffffff !important;
+    }
+    .btn-corp-red:hover {
+        background-color: var(--corp-red-dark) !important;
+        color: #ffffff !important;
+    }
+    .card-corp-red.card-outline {
+        border-top: 3px solid var(--corp-red) !important;
+    }
+    .select2-container--default .select2-results__option--highlighted[aria-selected] {
+        background-color: var(--corp-red) !important;
+    }
 
-    #tableLineasOrden th { font-size: 11px; white-space: nowrap; vertical-align: middle; }
-    #tableLineasOrden td { padding: 4px !important; vertical-align: middle; }
-    #tableLineasOrden .form-control-sm { font-size: 12px; padding: 2px 5px; height: 28px; }
+    #tableLineasOrden th {
+        font-size: 11px;
+        white-space: nowrap;
+        vertical-align: middle;
+    }
+    #tableLineasOrden td {
+        padding: 4px !important;
+        vertical-align: middle;
+    }
+    #tableLineasOrden .form-control-sm {
+        font-size: 12px;
+        padding: 2px 5px;
+        height: 28px;
+    }
     .sap-section-label {
         font-size: 11px;
         font-weight: 700;
@@ -475,7 +500,6 @@
         </div>
     </div>
 </div>
-
 <!-- =========================================================================
      MODAL A: CATÁLOGO DE ARTÍCULOS SAP (CON STOCK Y BANDERA DE VALE)
      ========================================================================= -->
@@ -555,38 +579,39 @@
 
 <?= $this->section('js') ?>
 <script>
-    var isReadOnly       = <?= $isReadOnly ? 'true' : 'false' ?>;
+    var isReadOnly = <?= $isReadOnly ? 'true' : 'false' ?>;
     var tableProductsSAP = null;
-    var isInitializing   = true;
+    var isInitializing = true;
+    var isUpdatingLineFromTotal = false;
 
     var savedState = {
-        idOrder:       <?= (int) ($idOrder ?? 0) ?>,
-        idSucursal:    "<?= esc($idSucursal ?? 0) ?>",
-        bplIdSAP:      "<?= esc($bplIdSAP ?? 0) ?>",
-        seriesSAP:     "<?= esc($seriesSAP ?? '') ?>",
-        whsCode:       "<?= esc($whsCode ?? '') ?>",
-        idPriceList:   "<?= esc($idPriceList ?? 0) ?>",
-        groupNum:      "<?= esc($groupNum ?? '') ?>",
+        idOrder: <?= (int) ($idOrder ?? 0) ?>,
+        idSucursal: "<?= esc($idSucursal ?? 0) ?>",
+        bplIdSAP: "<?= esc($bplIdSAP ?? 0) ?>",
+        seriesSAP: "<?= esc($seriesSAP ?? '') ?>",
+        whsCode: "<?= esc($whsCode ?? '') ?>",
+        idPriceList: "<?= esc($idPriceList ?? 0) ?>",
+        groupNum: "<?= esc($groupNum ?? '') ?>",
         paymentMethod: "<?= esc($paymentMethod ?? '03') ?>",
-        proyecto:      "<?= esc($proyecto ?? '') ?>",
-        slpCodeSAP:    "<?= esc($slpCodeSAP ?? '') ?>",
-        ownerCodeSAP:  "<?= esc($ownerCodeSAP ?? '') ?>",
-        cntctCode:     "<?= esc($cntctCode ?? '') ?>",
-        cardCode:      "<?= esc($cardCode ?? '') ?>"
+        proyecto: "<?= esc($proyecto ?? '') ?>",
+        slpCodeSAP: "<?= esc($slpCodeSAP ?? '') ?>",
+        ownerCodeSAP: "<?= esc($ownerCodeSAP ?? '') ?>",
+        cntctCode: "<?= esc($cntctCode ?? '') ?>",
+        cardCode: "<?= esc($cardCode ?? '') ?>"
     };
 
     var initialProducts = <?= json_encode($productos ?: [], JSON_UNESCAPED_UNICODE) ?>;
 
     var catalogsSAP = {
-        almacenes:    [],
-        condiciones:  [],
-        formasPago:   [],
-        proyectos:    [],
-        dimEquipoAF:  [],
-        dimDepto:     [],
-        dimSubSuc:    [],
-        impuestos:    [],
-        vendedores:   [],
+        almacenes: [],
+        condiciones: [],
+        formasPago: [],
+        proyectos: [],
+        dimEquipoAF: [],
+        dimDepto: [],
+        dimSubSuc: [],
+        impuestos: [],
+        vendedores: [],
         propietarios: []
     };
 
@@ -604,21 +629,22 @@
 
     function escHtml(str) {
         return String(str ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
     }
 
     function buildOptionsHtml(list, selectedVal, emptyLabel) {
         var html = emptyLabel !== null ? `<option value="">${escHtml(emptyLabel)}</option>` : '';
-        var sel  = String(selectedVal ?? '');
+        var sel = String(selectedVal ?? '');
         var found = false;
 
         (list || []).forEach(function (item) {
-            var id   = String(item.id ?? '');
+            var id = String(item.id ?? '');
             var isSel = (id === sel && sel !== '');
-            if (isSel) found = true;
+            if (isSel)
+                found = true;
             var extraAttr = (item.rate !== undefined) ? ` data-rate="${item.rate}"` : '';
             html += `<option value="${escHtml(id)}"${extraAttr}${isSel ? ' selected' : ''}>${escHtml(item.text || id)}</option>`;
         });
@@ -632,18 +658,20 @@
     function getDefaultTaxCodeByRate(rate) {
         var r = parseFloat(rate);
         var match = (catalogsSAP.impuestos || []).find(t => Math.abs(parseFloat(t.rate) - r) < 0.01);
-        if (match) return match.id;
+        if (match)
+            return match.id;
         return r === 8 ? 'IVA8' : (r === 0 ? 'IVA0' : 'IVA16');
     }
 
     function getTaxRateByCode(code) {
         var match = (catalogsSAP.impuestos || []).find(t => String(t.id) === String(code));
-        if (match) return parseFloat(match.rate) || 0;
+        if (match)
+            return parseFloat(match.rate) || 0;
         return parseFloat($('#porcIva').val()) || 0;
     }
 
     $(document).ready(function () {
-        $('.select2').select2({ width: '100%' });
+        $('.select2').select2({width: '100%'});
 
         // Select2 AJAX de Clientes SAP (OCRD)
         $('#cardCode').select2({
@@ -658,12 +686,12 @@
                     return csrfData({
                         searchTerm: params.term || '',
                         idEmpresa: $('#idEmpresa').val(),
-                        bplIdSAP:   $('#bplIdSAP').val()
+                        bplIdSAP: $('#bplIdSAP').val()
                     });
                 },
                 processResults: function (res) {
                     updateCsrf(res);
-                    return { results: res.results || [] };
+                    return {results: res.results || []};
                 },
                 cache: true
             }
@@ -676,29 +704,32 @@
         // EVENTOS DE CABECERA
         // =====================================================================
         $('#idEmpresa').on('change', function () {
-            if (isInitializing) return;
-            savedState.idSucursal  = "0";
-            savedState.seriesSAP   = "";
-            savedState.whsCode     = "";
+            if (isInitializing)
+                return;
+            savedState.idSucursal = "0";
+            savedState.seriesSAP = "";
+            savedState.whsCode = "";
             savedState.idPriceList = "0";
             inicializarPantalla(false);
         });
 
         $('#idSucursal').on('change', function () {
-            if (isInitializing) return;
-            var $opt    = $(this).find('option:selected');
+            if (isInitializing)
+                return;
+            var $opt = $(this).find('option:selected');
             var porcIva = $opt.attr('data-iva');
-            var bplId   = $opt.attr('data-bpl');
-            if (bplId) $('#bplIdSAP').val(bplId);
+            var bplId = $opt.attr('data-bpl');
+            if (bplId)
+                $('#bplIdSAP').val(bplId);
             if (porcIva !== undefined) {
                 $('#porcIva').val(porcIva);
             }
-            
+
             if (!isInitializing) {
                 $('#cardCode').val(null).trigger('change');
                 $('#cardName, #rfc').val('');
             }
-            
+
             cargarContextoUsuario(false);
         });
 
@@ -706,11 +737,13 @@
             var sName = $(this).find('option:selected').attr('data-seriesname') || '';
             $('#seriesName').val(sName);
         });
-        
+
         $('#cardCode').on('select2:select', function (e) {
             var d = e.params.data || {};
-            if (d.cardName) $('#cardName').val(d.cardName);
-            if (d.rfc !== undefined) $('#rfc').val(d.rfc);
+            if (d.cardName)
+                $('#cardName').val(d.cardName);
+            if (d.rfc !== undefined)
+                $('#rfc').val(d.rfc);
         });
 
         $('#idPriceList').on('change', function () {
@@ -722,9 +755,11 @@
         });
 
         $('#cardCode').on('change', function () {
-            if (isInitializing) return;
+            if (isInitializing)
+                return;
             var code = $(this).val();
-            if (!code) return;
+            if (!code)
+                return;
             cargarDatosClienteSAP(code, false);
         });
 
@@ -734,7 +769,7 @@
         $('#btnAplicarAlmacenLineas').on('click', function () {
             var whs = $('#whsCode').val();
             if (!whs) {
-                Toast.fire({ icon: 'warning', title: 'Selecciona un almacén en cabecera primero.' });
+                Toast.fire({icon: 'warning', title: 'Selecciona un almacén en cabecera primero.'});
                 return;
             }
             $('.linea-whs').each(function () {
@@ -744,10 +779,54 @@
                 $(this).val(whs);
             });
             recalcularTotales();
-            Toast.fire({ icon: 'success', title: 'Almacén aplicado a todas las partidas.' });
+            Toast.fire({icon: 'success', title: 'Almacén aplicado a todas las partidas.'});
         });
 
-        $(document).on('change keyup', '.linea-cant, .linea-precio, .linea-desc, .linea-tax, #descuentoPrcnt, #porcIva', function () {
+        $(document).on('change keyup', '.linea-cant, .linea-precio, .linea-desc', function () {
+            $(this).closest('tr.linea-orden').find('.linea-total').removeData('manualTotal');
+            recalcularTotales();
+        });
+
+        $(document).on('change keyup', '.linea-tax, #descuentoPrcnt, #porcIva', function () {
+            recalcularTotales();
+        });
+
+        // Edición inversa en Importe Total hacia abajo -> calcula % Desc
+        $(document).on('change blur', '.linea-total', function () {
+            if (isReadOnly || isUpdatingLineFromTotal)
+                return;
+
+            var $tr = $(this).closest('tr.linea-orden');
+            var qty = parseFloat($tr.find('.linea-cant').val()) || 0;
+            var price = parseFloat($tr.find('.linea-precio').val()) || 0;
+            var bruto = qty * price;
+
+            if (bruto <= 0) {
+                $(this).data('manualTotal', 0).val('0.00');
+                $tr.find('.linea-desc').val('0');
+                recalcularTotales();
+                return;
+            }
+
+            var nuevoImporte = parseFloat($(this).val());
+            if (isNaN(nuevoImporte) || nuevoImporte < 0) {
+                nuevoImporte = 0;
+            }
+
+            if (nuevoImporte > bruto) {
+                nuevoImporte = bruto;
+                Toast.fire({icon: 'info', title: 'El importe de línea no puede superar el subtotal sin descuento.'});
+            }
+
+            var nuevoDesc = ((bruto - nuevoImporte) / bruto) * 100;
+            nuevoDesc = Math.min(100, Math.max(0, Math.round(nuevoDesc * 10000) / 10000));
+
+            isUpdatingLineFromTotal = true;
+            $(this).data('manualTotal', nuevoImporte);
+            $tr.find('.linea-desc').val(nuevoDesc);
+            $(this).val(nuevoImporte.toFixed(2));
+            isUpdatingLineFromTotal = false;
+
             recalcularTotales();
         });
 
@@ -777,24 +856,24 @@
         $(document).on('click', '.btnAddProductSAP', function () {
             var defaultTax = getDefaultTaxCodeByRate($('#porcIva').val());
             agregarRenglonDOM({
-                clave:       $(this).attr('data-code'),
+                clave: $(this).attr('data-code'),
                 descripcion: $(this).attr('data-name'),
-                unidad:      $(this).attr('data-unit') || 'PZA',
-                whsCode:     $('#whsCode').val() || '',
-                cantidad:    1,
-                precio:      parseFloat($(this).attr('data-price')) || 0,
-                descuento:   0,
-                taxCode:     defaultTax,
-                proyecto:    $('#proyecto').val() || '',
-                ocrCode:     '',
-                ocrCode2:    '',
-                ocrCode3:    '',
-                baseType:    '',
-                baseEntry:   '',
-                baseLine:    ''
+                unidad: $(this).attr('data-unit') || 'PZA',
+                whsCode: $('#whsCode').val() || '',
+                cantidad: 1,
+                precio: parseFloat($(this).attr('data-price')) || 0,
+                descuento: 0,
+                taxCode: defaultTax,
+                proyecto: $('#proyecto').val() || '',
+                ocrCode: '',
+                ocrCode2: '',
+                ocrCode3: '',
+                baseType: '',
+                baseEntry: '',
+                baseLine: ''
             });
             recalcularTotales();
-            Toast.fire({ icon: 'success', title: 'Agregado: ' + $(this).attr('data-code') });
+            Toast.fire({icon: 'success', title: 'Agregado: ' + $(this).attr('data-code')});
         });
 
         // =====================================================================
@@ -812,8 +891,8 @@
 
             $.post("<?= site_url('admin/salesOrdersSAP/getOpenQuotesSAPAjax') ?>", csrfData({
                 idEmpresa: $('#idEmpresa').val(),
-                cardCode:  cardCode,
-                bplIdSAP:  $('#bplIdSAP').val()
+                cardCode: cardCode,
+                bplIdSAP: $('#bplIdSAP').val()
             }), function (res) {
                 updateCsrf(res);
                 var tbody = $('#tableOpenQuotesSAP tbody').empty();
@@ -828,8 +907,8 @@
 
                 res.data.forEach(function (q) {
                     var linkedWarn = parseInt(q.LinkedOrders || 0) > 0
-                        ? `<span class="badge badge-danger ml-1" title="Ya tiene ${q.LinkedOrders} pedido(s) ligado(s)">Ligada (${q.LinkedOrders})</span>`
-                        : `<span class="badge badge-success ml-1">Libre</span>`;
+                            ? `<span class="badge badge-danger ml-1" title="Ya tiene ${q.LinkedOrders} pedido(s) ligado(s)">Ligada (${q.LinkedOrders})</span>`
+                            : `<span class="badge badge-success ml-1">Libre</span>`;
 
                     tbody.append(`
                         <tr>
@@ -855,13 +934,13 @@
 
         $(document).on('click', '.btnSelectBaseQuote', function () {
             var docEntry = $(this).data('docentry');
-            var docNum   = $(this).data('docnum');
+            var docNum = $(this).data('docnum');
 
-            Swal.fire({ title: `Cargando Oferta #${docNum}...`, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            Swal.fire({title: `Cargando Oferta #${docNum}...`, allowOutsideClick: false, didOpen: () => Swal.showLoading()});
 
             $.post("<?= site_url('admin/salesOrdersSAP/getQuoteLinesSAPAjax') ?>", csrfData({
                 idEmpresa: $('#idEmpresa').val(),
-                docEntry:  docEntry
+                docEntry: docEntry
             }), function (res) {
                 Swal.close();
                 updateCsrf(res);
@@ -878,20 +957,34 @@
                 $('#lblBaseEntry').text(h.baseEntry || docEntry);
                 $('#bannerBaseQuote').removeClass('d-none').addClass('d-flex');
 
-                if (h.numAtCard)     $('#numAtCard').val(h.numAtCard);
-                if (h.groupNum)      $('#groupNum').val(String(h.groupNum)).trigger('change');
-                if (h.paymentMethod) $('#paymentMethod').val(h.paymentMethod).trigger('change');
-                if (h.slpCode)       $('#slpCodeSAP').val(String(h.slpCode)).trigger('change');
-                if (h.ownerCode)     $('#ownerCodeSAP').val(String(h.ownerCode)).trigger('change');
-                if (h.proyecto)      $('#proyecto').val(h.proyecto).trigger('change');
-                if (h.whsCode)       $('#whsCode').val(h.whsCode).trigger('change');
-                if (h.tipoVenta)     $('#tipoVenta').val(h.tipoVenta);
-                if (h.usoCFDI)       $('#usoCFDI').val(h.usoCFDI).trigger('change');
-                if (h.regimenFiscal) $('#regimenFiscal').val(h.regimenFiscal).trigger('change');
-                if (h.metodoPago)    $('#metodoPago').val(h.metodoPago);
-                if (h.timbrar)       $('#timbrar').val(h.timbrar);
-                if (h.discPrcnt !== undefined) $('#descuentoPrcnt').val(h.discPrcnt);
-                if (h.comments)      $('#observaciones').val(h.comments);
+                if (h.numAtCard)
+                    $('#numAtCard').val(h.numAtCard);
+                if (h.groupNum)
+                    $('#groupNum').val(String(h.groupNum)).trigger('change');
+                if (h.paymentMethod)
+                    $('#paymentMethod').val(h.paymentMethod).trigger('change');
+                if (h.slpCode)
+                    $('#slpCodeSAP').val(String(h.slpCode)).trigger('change');
+                if (h.ownerCode)
+                    $('#ownerCodeSAP').val(String(h.ownerCode)).trigger('change');
+                if (h.proyecto)
+                    $('#proyecto').val(h.proyecto).trigger('change');
+                if (h.whsCode)
+                    $('#whsCode').val(h.whsCode).trigger('change');
+                if (h.tipoVenta)
+                    $('#tipoVenta').val(h.tipoVenta);
+                if (h.usoCFDI)
+                    $('#usoCFDI').val(h.usoCFDI).trigger('change');
+                if (h.regimenFiscal)
+                    $('#regimenFiscal').val(h.regimenFiscal).trigger('change');
+                if (h.metodoPago)
+                    $('#metodoPago').val(h.metodoPago);
+                if (h.timbrar)
+                    $('#timbrar').val(h.timbrar);
+                if (h.discPrcnt !== undefined)
+                    $('#descuentoPrcnt').val(h.discPrcnt);
+                if (h.comments)
+                    $('#observaciones').val(h.comments);
 
                 $('#tbodyLineasOrden').empty();
                 (res.lines || []).forEach(function (l) {
@@ -900,7 +993,7 @@
                 recalcularTotales();
 
                 $('#modalCopiarDeOferta').modal('hide');
-                Toast.fire({ icon: 'success', title: `Oferta #${h.baseDocNum} copiada (${(res.lines || []).length} partidas).` });
+                Toast.fire({icon: 'success', title: `Oferta #${h.baseDocNum} copiada (${(res.lines || []).length} partidas).`});
             }, 'json');
         });
 
@@ -909,7 +1002,7 @@
             $('#bannerBaseQuote').removeClass('d-flex').addClass('d-none');
             $('.linea-basetype, .linea-baseentry, .linea-baseline').val('');
             serializarPartidas();
-            Toast.fire({ icon: 'info', title: 'Oferta base desvinculada. La orden se enviará independiente.' });
+            Toast.fire({icon: 'info', title: 'Oferta base desvinculada. La orden se enviará independiente.'});
         });
 
         // =====================================================================
@@ -934,26 +1027,25 @@
             });
         });
     });
-
-    // =========================================================================
+// =========================================================================
     // FUNCIONES DE INICIALIZACIÓN Y CATÁLOGOS
     // =========================================================================
 
     function inicializarPantalla(primeraCarga) {
         isInitializing = true;
-        var idEmpresa  = $('#idEmpresa').val();
+        var idEmpresa = $('#idEmpresa').val();
 
-        $.post("<?= site_url('admin/salesOrdersSAP/getCatalogsSAPAjax') ?>", csrfData({ idEmpresa: idEmpresa }), function (resCat) {
+        $.post("<?= site_url('admin/salesOrdersSAP/getCatalogsSAPAjax') ?>", csrfData({idEmpresa: idEmpresa}), function (resCat) {
             updateCsrf(resCat);
             if (!resCat.error) {
-                catalogsSAP.condiciones  = resCat.condiciones  || [];
-                catalogsSAP.formasPago   = resCat.formasPago   || [];
-                catalogsSAP.proyectos    = resCat.proyectos    || [];
-                catalogsSAP.dimEquipoAF  = resCat.dimEquipoAF  || [];
-                catalogsSAP.dimDepto     = resCat.dimDepto     || [];
-                catalogsSAP.dimSubSuc    = resCat.dimSubSuc    || [];
-                catalogsSAP.impuestos    = resCat.impuestos    || [];
-                catalogsSAP.vendedores   = resCat.vendedores   || [];
+                catalogsSAP.condiciones = resCat.condiciones || [];
+                catalogsSAP.formasPago = resCat.formasPago || [];
+                catalogsSAP.proyectos = resCat.proyectos || [];
+                catalogsSAP.dimEquipoAF = resCat.dimEquipoAF || [];
+                catalogsSAP.dimDepto = resCat.dimDepto || [];
+                catalogsSAP.dimSubSuc = resCat.dimSubSuc || [];
+                catalogsSAP.impuestos = resCat.impuestos || [];
+                catalogsSAP.vendedores = resCat.vendedores || [];
                 catalogsSAP.propietarios = resCat.propietarios || [];
 
                 $('#groupNum').html(buildOptionsHtml(catalogsSAP.condiciones, savedState.groupNum, '-- Seleccione --')).trigger('change.select2');
@@ -971,16 +1063,16 @@
 
     function cargarContextoUsuario(primeraCarga) {
         isInitializing = true;
-        var idEmpresa  = $('#idEmpresa').val();
+        var idEmpresa = $('#idEmpresa').val();
         var idSucursal = primeraCarga ? savedState.idSucursal : $('#idSucursal').val();
 
         $.post("<?= site_url('admin/salesOrdersSAP/getUserContextAjax') ?>", csrfData({
-            idEmpresa:  idEmpresa,
+            idEmpresa: idEmpresa,
             idSucursal: idSucursal
         }), function (res) {
             updateCsrf(res);
             if (res.error) {
-                Toast.fire({ icon: 'error', title: res.message || 'Error al cargar contexto' });
+                Toast.fire({icon: 'error', title: res.message || 'Error al cargar contexto'});
             }
 
             // 1. Sucursales
@@ -992,8 +1084,8 @@
                     var sel = (String(s.idSucursal) === String(idSucursal)) || (idSucursal == "0" && idx === 0);
                     $suc.append(new Option(s.text, s.idSucursal, sel, sel));
                     $suc.find(`option[value="${s.idSucursal}"]`)
-                        .attr('data-iva', s.porcIva)
-                        .attr('data-bpl', s.bplIdSAP);
+                            .attr('data-iva', s.porcIva)
+                            .attr('data-bpl', s.bplIdSAP);
                 });
             }
             $suc.trigger('change.select2');
@@ -1008,7 +1100,7 @@
             } else {
                 res.series.forEach(function (sr, idx) {
                     var sel = (primeraCarga && String(sr.id) === String(savedState.seriesSAP))
-                        || (!savedState.seriesSAP && idx === 0);
+                            || (!savedState.seriesSAP && idx === 0);
                     var opt = new Option(sr.text, sr.id, sel, sel);
                     $(opt).attr('data-seriesname', sr.seriesName);
                     $ser.append(opt);
@@ -1019,8 +1111,8 @@
             // 3. Almacenes
             catalogsSAP.almacenes = res.almacenes || [];
             var defaultWhs = (primeraCarga && savedState.whsCode)
-                ? savedState.whsCode
-                : (catalogsSAP.almacenes.length ? catalogsSAP.almacenes[0].id : '');
+                    ? savedState.whsCode
+                    : (catalogsSAP.almacenes.length ? catalogsSAP.almacenes[0].id : '');
             $('#whsCode').html(buildOptionsHtml(catalogsSAP.almacenes, defaultWhs, '-- Almacén --')).trigger('change.select2');
 
             // 4. Listas de precios
@@ -1030,7 +1122,7 @@
             } else {
                 res.listasPrecios.forEach(function (l, idx) {
                     var sel = (primeraCarga && String(l.id) === String(savedState.idPriceList))
-                        || ((!savedState.idPriceList || savedState.idPriceList == "0") && idx === 0);
+                            || ((!savedState.idPriceList || savedState.idPriceList == "0") && idx === 0);
                     $lp.append(new Option(l.text, l.id, sel, sel));
                 });
             }
@@ -1039,9 +1131,11 @@
 
             // 5. Empleado y Propietario por defecto si es orden nueva
             if (savedState.idOrder === 0) {
-                if (res.nextFolio) $('#codigo').val(res.nextFolio);
+                if (res.nextFolio)
+                    $('#codigo').val(res.nextFolio);
                 var ivaSuc = $('#idSucursal option:selected').attr('data-iva');
-                if (ivaSuc !== undefined) $('#porcIva').val(ivaSuc);
+                if (ivaSuc !== undefined)
+                    $('#porcIva').val(ivaSuc);
 
                 if (res.employeeInfo) {
                     if (res.employeeInfo.slpCode && !$('#slpCodeSAP').val()) {
@@ -1075,22 +1169,31 @@
     function cargarDatosClienteSAP(cardCode, soloContactos) {
         $.post("<?= site_url('admin/salesOrdersSAP/getClientDataSAPAjax') ?>", csrfData({
             idEmpresa: $('#idEmpresa').val(),
-            cardCode:  cardCode
+            cardCode: cardCode
         }), function (res) {
             updateCsrf(res);
-            if (res.error) return;
+            if (res.error)
+                return;
 
             $('#cntctCode').html(buildOptionsHtml(res.contacts || [], savedState.cntctCode, '-- Sin contacto --')).trigger('change.select2');
 
-            if (soloContactos) return;
+            if (soloContactos)
+                return;
 
-            if (res.cardName)      $('#cardName').val(res.cardName);
-            if (res.rfc !== undefined) $('#rfc').val(res.rfc);
-            if (res.moneda)        $('#moneda').val(res.moneda);
-            if (res.groupNum)      $('#groupNum').val(String(res.groupNum)).trigger('change');
-            if (res.paymentMethod) $('#paymentMethod').val(res.paymentMethod).trigger('change');
-            if (res.regimenFiscal) $('#regimenFiscal').val(res.regimenFiscal).trigger('change');
-            if (res.usoCFDI)       $('#usoCFDI').val(res.usoCFDI).trigger('change');
+            if (res.cardName)
+                $('#cardName').val(res.cardName);
+            if (res.rfc !== undefined)
+                $('#rfc').val(res.rfc);
+            if (res.moneda)
+                $('#moneda').val(res.moneda);
+            if (res.groupNum)
+                $('#groupNum').val(String(res.groupNum)).trigger('change');
+            if (res.paymentMethod)
+                $('#paymentMethod').val(res.paymentMethod).trigger('change');
+            if (res.regimenFiscal)
+                $('#regimenFiscal').val(res.regimenFiscal).trigger('change');
+            if (res.usoCFDI)
+                $('#usoCFDI').val(res.usoCFDI).trigger('change');
             if (res.slpCode && res.slpCode > 0 && !$('#slpCodeSAP').val()) {
                 $('#slpCodeSAP').val(String(res.slpCode)).trigger('change');
             }
@@ -1115,9 +1218,9 @@
                 url: "<?= site_url('admin/salesOrdersSAP/getProductsSAPAjax') ?>",
                 type: "POST",
                 data: function (d) {
-                    d.idEmpresa   = $('#idEmpresa').val();
+                    d.idEmpresa = $('#idEmpresa').val();
                     d.idPriceList = $('#idPriceList').val();
-                    d.whsCode     = $('#whsCode').val();
+                    d.whsCode = $('#whsCode').val();
                     d[$('.txt_csrfname').attr('name')] = $('.txt_csrfname').val();
                 },
                 dataSrc: function (json) {
@@ -1126,18 +1229,22 @@
                 }
             },
             columns: [
-                { data: 'ItemCode', className: 'font-weight-bold text-danger text-center' },
-                { data: 'ItemName' },
-                { data: 'Unidad', className: 'text-center' },
+                {data: 'ItemCode', className: 'font-weight-bold text-danger text-center'},
+                {data: 'ItemName'},
+                {data: 'Unidad', className: 'text-center'},
                 {
                     data: 'Stock',
                     className: 'text-right',
-                    render: function (d) { return parseFloat(d || 0).toFixed(2); }
+                    render: function (d) {
+                        return parseFloat(d || 0).toFixed(2);
+                    }
                 },
                 {
                     data: 'Price',
                     className: 'text-right font-weight-bold',
-                    render: function (d) { return '$' + parseFloat(d || 0).toFixed(2); }
+                    render: function (d) {
+                        return '$' + parseFloat(d || 0).toFixed(2);
+                    }
                 },
                 {
                     data: 'UsaVale',
@@ -1169,19 +1276,19 @@
     // =========================================================================
 
     function agregarRenglonDOM(it) {
-        var disAttr    = isReadOnly ? 'disabled' : '';
-        var roAttr     = isReadOnly ? 'readonly' : '';
-        var whsVal     = it.whsCode || $('#whsCode').val() || '';
-        var taxVal     = it.taxCode || getDefaultTaxCodeByRate($('#porcIva').val());
-        var qty        = parseFloat(it.cantidad ?? 1) || 0;
-        var price      = parseFloat(it.precio ?? 0) || 0;
-        var disc       = parseFloat(it.descuento ?? 0) || 0;
-        var lineTotal  = qty * price * (1 - (disc / 100));
-        var baseBadge  = it.baseEntry ? `<span class="badge badge-info" title="Base OQUT Line ${it.baseLine}">OQUT</span>` : '';
+        var disAttr = isReadOnly ? 'disabled' : '';
+        var roAttr = isReadOnly ? 'readonly' : '';
+        var whsVal = it.whsCode || $('#whsCode').val() || '';
+        var taxVal = it.taxCode || getDefaultTaxCodeByRate($('#porcIva').val());
+        var qty = parseFloat(it.cantidad ?? 1) || 0;
+        var price = parseFloat(it.precio ?? 0) || 0;
+        var disc = parseFloat(it.descuento ?? 0) || 0;
+        var lineTotal = qty * price * (1 - (disc / 100));
+        var baseBadge = it.baseEntry ? `<span class="badge badge-info" title="Base OQUT Line ${it.baseLine}">OQUT</span>` : '';
 
         var btnDel = isReadOnly
-            ? `<span class="text-muted small"><i class="fas fa-lock"></i></span>`
-            : `<button type="button" class="btn btn-danger btn-xs btnQuitarLinea" title="Quitar renglón"><i class="fas fa-times"></i></button>`;
+                ? `<span class="text-muted small"><i class="fas fa-lock"></i></span>`
+                : `<button type="button" class="btn btn-danger btn-xs btnQuitarLinea" title="Quitar renglón"><i class="fas fa-times"></i></button>`;
 
         var tr = `
             <tr class="linea-orden">
@@ -1204,7 +1311,7 @@
                 <td><select class="form-control form-control-sm linea-dim1" ${disAttr}>${buildOptionsHtml(catalogsSAP.dimEquipoAF, it.ocrCode || '', '-')}</select></td>
                 <td><select class="form-control form-control-sm linea-dim2" ${disAttr}>${buildOptionsHtml(catalogsSAP.dimDepto, it.ocrCode2 || '', '-')}</select></td>
                 <td><select class="form-control form-control-sm linea-dim3" ${disAttr}>${buildOptionsHtml(catalogsSAP.dimSubSuc, it.ocrCode3 || '', '-')}</select></td>
-                <td><input type="text" class="form-control form-control-sm text-right font-weight-bold linea-total" value="${lineTotal.toFixed(2)}" readonly></td>
+                <td><input type="number" step="any" min="0" class="form-control form-control-sm text-right font-weight-bold linea-total" value="${lineTotal.toFixed(2)}" ${roAttr}></td>
             </tr>
         `;
 
@@ -1212,28 +1319,35 @@
     }
 
     function recalcularTotales() {
-        var antesDesc     = 0;
-        var descDocPrcnt  = parseFloat($('#descuentoPrcnt').val()) || 0;
-        var factorDoc     = 1 - (descDocPrcnt / 100);
+        var antesDesc = 0;
+        var descDocPrcnt = parseFloat($('#descuentoPrcnt').val()) || 0;
+        var factorDoc = 1 - (descDocPrcnt / 100);
         var impuestoTotal = 0;
 
         $('#tbodyLineasOrden tr.linea-orden').each(function () {
-            var qty     = parseFloat($(this).find('.linea-cant').val()) || 0;
-            var price   = parseFloat($(this).find('.linea-precio').val()) || 0;
-            var disc    = parseFloat($(this).find('.linea-desc').val()) || 0;
+            var $totalInput = $(this).find('.linea-total');
+            var qty = parseFloat($(this).find('.linea-cant').val()) || 0;
+            var price = parseFloat($(this).find('.linea-precio').val()) || 0;
+            var disc = parseFloat($(this).find('.linea-desc').val()) || 0;
             var taxCode = $(this).find('.linea-tax').val();
             var taxRate = getTaxRateByCode(taxCode);
 
-            var importe = qty * price * (1 - (disc / 100));
-            $(this).find('.linea-total').val(importe.toFixed(2));
+            var manualTotal = $totalInput.data('manualTotal');
+            var importe = (manualTotal !== undefined && manualTotal !== null)
+                    ? parseFloat(manualTotal)
+                    : (qty * price * (1 - (disc / 100)));
 
-            antesDesc     += importe;
+            if (!isUpdatingLineFromTotal) {
+                $totalInput.val(importe.toFixed(2));
+            }
+
+            antesDesc += importe;
             impuestoTotal += (importe * factorDoc) * (taxRate / 100);
         });
 
         var descSum = antesDesc * (descDocPrcnt / 100);
-        var neto    = antesDesc - descSum;
-        var total   = neto + impuestoTotal;
+        var neto = antesDesc - descSum;
+        var total = neto + impuestoTotal;
 
         $('#lblAntesDescuento').val(antesDesc.toFixed(2));
         $('#descuentoSum').val(descSum.toFixed(2));
@@ -1249,24 +1363,24 @@
         $('#tbodyLineasOrden tr.linea-orden').each(function (idx) {
             var taxCode = $(this).find('.linea-tax').val() || '';
             lista.push({
-                renglon:     idx + 1,
-                clave:       $(this).find('.linea-clave').val(),
+                renglon: idx + 1,
+                clave: $(this).find('.linea-clave').val(),
                 descripcion: $(this).find('.linea-desc-txt').val(),
-                whsCode:     $(this).find('.linea-whs').val() || '',
-                unidad:      $(this).find('.linea-uom').val() || 'PZA',
-                cantidad:    parseFloat($(this).find('.linea-cant').val()) || 0,
-                precio:      parseFloat($(this).find('.linea-precio').val()) || 0,
-                descuento:   parseFloat($(this).find('.linea-desc').val()) || 0,
-                taxCode:     taxCode,
-                vatPrcnt:    getTaxRateByCode(taxCode),
-                total:       parseFloat($(this).find('.linea-total').val()) || 0,
-                proyecto:    $(this).find('.linea-proy').val() || '',
-                ocrCode:     $(this).find('.linea-dim1').val() || '',
-                ocrCode2:    $(this).find('.linea-dim2').val() || '',
-                ocrCode3:    $(this).find('.linea-dim3').val() || '',
-                baseType:    $(this).find('.linea-basetype').val() || '',
-                baseEntry:   $(this).find('.linea-baseentry').val() || '',
-                baseLine:    $(this).find('.linea-baseline').val() || ''
+                whsCode: $(this).find('.linea-whs').val() || '',
+                unidad: $(this).find('.linea-uom').val() || 'PZA',
+                cantidad: parseFloat($(this).find('.linea-cant').val()) || 0,
+                precio: parseFloat($(this).find('.linea-precio').val()) || 0,
+                descuento: parseFloat($(this).find('.linea-desc').val()) || 0,
+                taxCode: taxCode,
+                vatPrcnt: getTaxRateByCode(taxCode),
+                total: parseFloat($(this).find('.linea-total').val()) || 0,
+                proyecto: $(this).find('.linea-proy').val() || '',
+                ocrCode: $(this).find('.linea-dim1').val() || '',
+                ocrCode2: $(this).find('.linea-dim2').val() || '',
+                ocrCode3: $(this).find('.linea-dim3').val() || '',
+                baseType: $(this).find('.linea-basetype').val() || '',
+                baseEntry: $(this).find('.linea-baseentry').val() || '',
+                baseLine: $(this).find('.linea-baseline').val() || ''
             });
         });
 
@@ -1323,7 +1437,7 @@
                     return;
                 }
 
-                $.post("<?= base_url('admin/salesOrdersSAP/sendToSAP') ?>", csrfData({ idOrder: res.idOrder }), function (resSap) {
+                $.post("<?= base_url('admin/salesOrdersSAP/sendToSAP') ?>", csrfData({idOrder: res.idOrder}), function (resSap) {
                     updateCsrf(resSap);
                     $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', false);
                     if (!resSap.error) {
@@ -1332,10 +1446,10 @@
                         });
                     } else {
                         Swal.fire(
-                            'Borrador guardado, pero SAP bloqueó el envío',
-                            resSap.message,
-                            'warning'
-                        );
+                                'Borrador guardado, pero SAP bloqueó el envío',
+                                resSap.message,
+                                'warning'
+                                );
                     }
                 }, 'json').fail(function (xhr) {
                     $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', false);
