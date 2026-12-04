@@ -2605,6 +2605,7 @@ class SalesOrdersSAPController extends BaseController {
     //    CON VALIDACIÓN ANTI-ROBO DE OFERTA BASE (OQUT)
     // =========================================================================
 
+
     public function sendToSAP() {
         try {
             $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
@@ -2628,6 +2629,8 @@ class SalesOrdersSAPController extends BaseController {
             $bplIdSAP = (int) ($order['bplIdSAP'] ?: $idSucursal);
             $whsCode = trim((string) ($order['whsCode'] ?? ''));
             $seriesSAP = (int) ($order['seriesSAP'] ?? 0);
+            $idPriceList = (int) ($order['idPriceList'] ?? 0);
+            $listNameSAP = trim((string) ($order['namePriceList'] ?? ''));
             $porcIva = (float) ($order['porcIva'] ?? 16);
             $defaultTax = $porcIva == 8 ? 'IVA8' : ($porcIva == 0 ? 'IVA0' : 'IVA16');
 
@@ -2656,6 +2659,61 @@ class SalesOrdersSAPController extends BaseController {
                 }
                 if ($rowCrd8 !== null && (int) ($rowCrd8['Asignado'] ?? 0) === 0) {
                     throw new Exception("El cliente {$order['cardCode']} no está asignado en SAP a la sucursal seleccionada (BPLId: {$bplIdSAP}). Asígnalo en Socio de Negocios -> Asignación de sucursales o selecciona otro cliente.");
+                }
+
+                // 0.5) Resolver el ListName exacto desde OPLN para U_ListName (evita rechazo -10017)
+                if ($idPriceList <= 0 && $listNameSAP !== '') {
+                    $cleanName = trim((string) preg_replace('/^\d+\s*-\s*/', '', $listNameSAP));
+                    $nameEsc = str_replace("'", "''", $cleanName);
+                    $rsPlByName = @odbc_exec($conn, "
+                        SELECT \"ListNum\", \"ListName\"
+                        FROM \"OPLN\"
+                        WHERE \"ListName\" = '{$nameEsc}'
+                        LIMIT 1
+                    ");
+                    if ($rsPlByName && ($rowPlByName = odbc_fetch_array($rsPlByName))) {
+                        $idPriceList = (int) ($rowPlByName['ListNum'] ?? 0);
+                        $listNameSAP = trim($this->toUtf8($rowPlByName['ListName'] ?? ''));
+                    }
+                    if ($rsPlByName) {
+                        odbc_free_result($rsPlByName);
+                    }
+                }
+
+                if ($idPriceList <= 0) {
+                    $rsOcrdPl = @odbc_exec($conn, "
+                        SELECT \"ListNum\"
+                        FROM \"OCRD\"
+                        WHERE \"CardCode\" = '{$cardEsc}'
+                        LIMIT 1
+                    ");
+                    if ($rsOcrdPl && ($rowOcrdPl = odbc_fetch_array($rsOcrdPl))) {
+                        $idPriceList = (int) ($rowOcrdPl['ListNum'] ?? 0);
+                    }
+                    if ($rsOcrdPl) {
+                        odbc_free_result($rsOcrdPl);
+                    }
+                }
+
+                if ($idPriceList > 0) {
+                    $rsPl = @odbc_exec($conn, "
+                        SELECT \"ListName\"
+                        FROM \"OPLN\"
+                        WHERE \"ListNum\" = {$idPriceList}
+                        LIMIT 1
+                    ");
+                    if ($rsPl && ($rowPl = odbc_fetch_array($rsPl))) {
+                        $listNameSAP = trim($this->toUtf8($rowPl['ListName'] ?? ''));
+                    }
+                    if ($rsPl) {
+                        odbc_free_result($rsPl);
+                    }
+                } else {
+                    $listNameSAP = trim((string) preg_replace('/^\d+\s*-\s*/', '', $listNameSAP));
+                }
+
+                if ($listNameSAP === '') {
+                    throw new Exception('No se pudo determinar el nombre exacto de la Lista de Precios en SAP (OPLN) para enviar en U_ListName. Selecciona una lista de precios válida.');
                 }
 
                 if ($seriesSAP <= 0) {
@@ -2724,9 +2782,9 @@ class SalesOrdersSAPController extends BaseController {
                     $activeTargets = $this->findActiveTargetDocsForBase($conn, 23, $qEntry, $lineNums);
                     if (!empty($activeTargets)) {
                         throw new Exception(
-                                        "¡Operación bloqueada! La Oferta base #{$qRow['DocNum']} ya fue ligada en SAP a: "
-                                        . implode(', ', $activeTargets) . '.'
-                                );
+                            "¡Operación bloqueada! La Oferta base #{$qRow['DocNum']} ya fue ligada en SAP a: "
+                            . implode(', ', $activeTargets) . '.'
+                        );
                     }
 
                     if (!empty($requestedLines)) {
@@ -2812,7 +2870,7 @@ class SalesOrdersSAPController extends BaseController {
                 'Comments' => mb_substr((string) ($order['observaciones'] ?: "Orden Web #{$order['codigo']}"), 0, 254),
                 'U_TipoVenta' => (string) ($order['tipoVenta'] ?: 'C'),
                 'U_WhsCode' => $whsCode,
-                'U_ListName' => mb_substr((string) ($order['namePriceList'] ?? ''), 0, 30),
+                'U_ListName' => mb_substr($listNameSAP, 0, 30),
                 'U_RegimenFiscal' => (string) ($order['regimenFiscal'] ?? ''),
                 'U_Timbrar' => (($order['timbrar'] ?? 'Y') === 'N') ? 'N' : 'Y',
                 'U_UsoCFDI' => $usoCFDI,
@@ -2862,17 +2920,23 @@ class SalesOrdersSAPController extends BaseController {
             $docEntry = (int) ($sapRes['DocEntry'] ?? 0);
             $docNum = (int) ($sapRes['DocNum'] ?? $docEntry);
 
-            $this->salesOrdersModel->update($idOrder, [
+            $updateData = [
                 'seriesSAP' => $seriesSAP ?: ($order['seriesSAP'] ?? null),
                 'whsCode' => $whsCode,
                 'slpCodeSAP' => $slpCode,
                 'ownerCodeSAP' => $ownerCode,
+                'namePriceList' => $listNameSAP,
                 'sapDocEntry' => $docEntry,
                 'sapDocNum' => $docNum,
                 'sapSynced' => 1,
                 'status' => 'ABI',
                 'updated_by' => (int) user()->id,
-            ]);
+            ];
+            if (array_key_exists('idPriceList', $order) && $idPriceList > 0) {
+                $updateData['idPriceList'] = $idPriceList;
+            }
+
+            $this->salesOrdersModel->update($idOrder, $updateData);
 
             $this->orderLogModel->record([
                 'idOrder' => $idOrder,
@@ -2890,21 +2954,20 @@ class SalesOrdersSAPController extends BaseController {
             ]);
 
             return $this->response->setJSON([
-                        'error' => false,
-                        'message' => "Orden de Venta creada en SAP exitosamente (DocNum: {$docNum}).",
-                        'docEntry' => $docEntry,
-                        'docNum' => $docNum,
-                        'token' => csrf_hash(),
+                'error' => false,
+                'message' => "Orden de Venta creada en SAP exitosamente (DocNum: {$docNum}).",
+                'docEntry' => $docEntry,
+                'docNum' => $docNum,
+                'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                        'error' => true,
-                        'message' => $e->getMessage(),
-                        'token' => csrf_hash(),
+                'error' => true,
+                'message' => $e->getMessage(),
+                'token' => csrf_hash(),
             ]);
         }
     }
-
     // =========================================================================
     // 8. LOG DE MODIFICACIONES (MARIADB + ADOC DE SAP) Y MAPA DE RELACIONES
     // =========================================================================
@@ -4050,5 +4113,28 @@ class SalesOrdersSAPController extends BaseController {
             return (string) $value;
         }
         return mb_convert_encoding((string) $value, 'UTF-8', 'ISO-8859-1');
+    }
+
+    private function getPriceListNameByNum(array $empresa, int $listNum): string {
+        if ($listNum <= 0) {
+            return '';
+        }
+
+        $conn = $this->connectSAPODBC($empresa); // usa tu mismo helper ODBC existente
+        if (!$conn) {
+            return '';
+        }
+
+        $schema = $this->sanitizeSchema($empresa['companyDB'] ?? '');
+        $sql = "SELECT \"ListName\" FROM \"{$schema}\".\"OPLN\" WHERE \"ListNum\" = {$listNum}";
+        $rs = @odbc_exec($conn, $sql);
+        $name = '';
+
+        if ($rs && odbc_fetch_row($rs)) {
+            $name = trim((string) odbc_result($rs, 'ListName'));
+        }
+
+        @odbc_close($conn);
+        return $name;
     }
 }
