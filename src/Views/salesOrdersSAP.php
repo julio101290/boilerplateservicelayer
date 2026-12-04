@@ -122,6 +122,9 @@
                         <select id="filterStatus" class="form-control form-control-sm">
                             <option value="ALL">Todos los estatus</option>
                             <option value="BOR">BOR - Borrador Local</option>
+                            <option value="AUT">AUT - Pendiente de Autorización</option>
+                            <option value="APR">APR - Descuento Autorizado</option>
+                            <option value="REJ">REJ - Descuento Rechazado</option>
                             <option value="ABI">ABI - Abierta en SAP</option>
                             <option value="ENT">ENT - Con Entrega (ODLN)</option>
                             <option value="FAC">FAC - Facturada (OINV)</option>
@@ -153,7 +156,7 @@
                                 <th>Entrega</th>
                                 <th>Estatus / Flujo</th>
                                 <th>SAP / Vales</th>
-                                <th style="width: 245px;">Acciones</th>
+                                <th style="width: 265px;">Acciones</th>
                             </tr>
                         </thead>
                         <tbody></tbody>
@@ -289,7 +292,6 @@
                         <button type="button" id="btnReimpVales" class="btn btn-warning btn-sm">
                             <i class="fas fa-print mr-1"></i> Habilitar Reimpresión
                         </button>
-                        
                         <button type="button" id="btnImprimirValesPDF" class="btn btn-info btn-sm ml-1">
                             <i class="fas fa-file-pdf mr-1"></i> Imprimir Vales PDF
                         </button>
@@ -555,6 +557,7 @@
 
 <?= $this->section('js') ?>
 <script>
+    var canAuthorizeDiscount = <?= !empty($canAuthorizeDiscount) ? 'true' : 'false' ?>;
     var tableSalesOrdersSAP = null;
     var valesState = {idOrder: 0, baseFolio: 0, itemsMap: {}, rows: []};
     var relMapState = {nodes: [], edges: [], positions: {}};
@@ -574,10 +577,10 @@
 
     function escHtml(str) {
         return String(str ?? '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
     }
 
     function fmtMoney(val) {
@@ -610,8 +613,7 @@
                     data: 'sapDocNum',
                     className: 'text-center',
                     render: function (data, type, row) {
-                        if (!data)
-                            return '<span class="text-muted">-</span>';
+                        if (!data) return '<span class="text-muted">-</span>';
                         var ser = row.seriesName ? row.seriesName + '-' : '';
                         return `<span class="badge badge-primary">${escHtml(ser + data)}</span>`;
                     }
@@ -634,16 +636,12 @@
                 {
                     data: 'neto',
                     className: 'text-right',
-                    render: function (data) {
-                        return fmtMoney(data);
-                    }
+                    render: function (data) { return fmtMoney(data); }
                 },
                 {
                     data: 'total',
                     className: 'text-right font-weight-bold',
-                    render: function (data) {
-                        return fmtMoney(data);
-                    }
+                    render: function (data) { return fmtMoney(data); }
                 },
                 {data: 'fecha', className: 'text-center'},
                 {data: 'fechaEntrega', className: 'text-center'},
@@ -662,6 +660,19 @@
                             html = `<span class="badge badge-secondary"><i class="fas fa-lock mr-1"></i>Cerrada</span>`;
                         } else if (st === 'CAN') {
                             html = `<span class="badge badge-danger"><i class="fas fa-ban mr-1"></i>Cancelada</span>`;
+                        } else if (st === 'AUT') {
+                            var detailAut = (row.auth_max_applied && row.auth_max_allowed !== null && row.auth_max_allowed !== undefined)
+                                ? `${parseFloat(row.auth_max_applied).toFixed(1)}% > ${parseFloat(row.auth_max_allowed).toFixed(1)}%`
+                                : 'Requiere autorización';
+                            html = `<span class="badge badge-danger" title="${escHtml(row.auth_notes || '')}"><i class="fas fa-user-shield mr-1"></i>Pend. Autoriz.</span>`
+                                 + `<br><small class="text-danger">${escHtml(detailAut)}</small>`;
+                        } else if (st === 'APR') {
+                            html = `<span class="badge badge-success" title="${escHtml(row.auth_notes || '')}"><i class="fas fa-check-double mr-1"></i>Autorizada</span>`;
+                            if (row.authorized_by_name) {
+                                html += `<br><small class="text-success">${escHtml(row.authorized_by_name)}</small>`;
+                            }
+                        } else if (st === 'REJ') {
+                            html = `<span class="badge badge-dark" title="${escHtml(row.auth_notes || '')}"><i class="fas fa-times-circle mr-1"></i>Rechazada</span>`;
                         } else {
                             html = `<span class="badge badge-warning"><i class="fas fa-edit mr-1"></i>Borrador</span>`;
                         }
@@ -680,8 +691,8 @@
                     className: 'text-center',
                     render: function (data, type, row) {
                         var badge = parseInt(data) === 1
-                                ? '<span class="badge badge-success"><i class="fas fa-check"></i> En SAP</span>'
-                                : '<span class="badge badge-secondary"><i class="fas fa-clock"></i> Local</span>';
+                            ? '<span class="badge badge-success"><i class="fas fa-check"></i> En SAP</span>'
+                            : '<span class="badge badge-secondary"><i class="fas fa-clock"></i> Local</span>';
                         if (parseInt(row.valesCount || 0) > 0) {
                             badge += ` <span class="badge badge-purple" style="background:#6f42c1;color:#fff;" title="Vales activos">${row.valesCount} Vales</span>`;
                         }
@@ -697,7 +708,8 @@
                         var uuid = row.UUID;
                         var folio = row.sapDocNum ? ('SAP #' + row.sapDocNum) : ('#' + row.codigo);
                         var synced = parseInt(row.sapSynced) === 1;
-                        var isOpen = synced && (row.sapDocStatus === 'O' || row.status === 'ABI' || row.status === 'ENT') && row.sapCanceled !== 'Y';
+                        var st = String(row.status || 'BOR').toUpperCase();
+                        var isOpen = synced && (row.sapDocStatus === 'O' || st === 'ABI' || st === 'ENT') && row.sapCanceled !== 'Y';
 
                         var btns = `<div class="btn-group">`;
 
@@ -717,9 +729,30 @@
                             btns += `<a href="<?= base_url('admin/salesOrdersSAP/edit') ?>/${uuid}" class="btn btn-warning btn-xs" title="Editar Borrador">
                                         <i class="fas fa-edit"></i>
                                      </a>`;
-                            btns += `<button type="button" class="btn btn-success btn-xs btnSendOrderSAP" data-id="${id}" data-codigo="${row.codigo}" title="Enviar a SAP (ORDR)">
-                                        <i class="fas fa-cloud-upload-alt"></i>
-                                     </button>`;
+
+                            if (st === 'AUT' && canAuthorizeDiscount) {
+                                btns += `<button type="button" class="btn btn-primary btn-xs btnAuthorizeOrder" data-id="${id}" data-codigo="${row.codigo}" title="Autorizar Descuento">
+                                            <i class="fas fa-user-check"></i>
+                                         </button>`;
+                                btns += `<button type="button" class="btn btn-outline-danger btn-xs btnRejectOrder" data-id="${id}" data-codigo="${row.codigo}" title="Rechazar Descuento">
+                                            <i class="fas fa-user-times"></i>
+                                         </button>`;
+                            }
+
+                            var sendBlocked = (!canAuthorizeDiscount && (st === 'AUT' || st === 'REJ'));
+                            if (sendBlocked) {
+                                var blockTitle = st === 'REJ'
+                                    ? 'Descuento rechazado: edita el borrador para ajustar el descuento'
+                                    : 'Pendiente de autorización de descuento (U_DesMax)';
+                                btns += `<button type="button" class="btn btn-secondary btn-xs" disabled title="${escHtml(blockTitle)}">
+                                            <i class="fas fa-lock"></i>
+                                         </button>`;
+                            } else {
+                                btns += `<button type="button" class="btn btn-success btn-xs btnSendOrderSAP" data-id="${id}" data-codigo="${row.codigo}" title="Enviar a SAP (ORDR)">
+                                            <i class="fas fa-cloud-upload-alt"></i>
+                                         </button>`;
+                            }
+
                             btns += `<button type="button" class="btn btn-danger btn-xs btnDeleteOrder" data-id="${id}" data-codigo="${row.codigo}" title="Eliminar Borrador">
                                         <i class="fas fa-trash"></i>
                                      </button>`;
@@ -759,7 +792,7 @@
         });
 
         // =====================================================================
-        // 2. VER PARTIDAS, ENVIAR A SAP Y ELIMINAR BORRADOR
+        // 2. VER PARTIDAS, AUTORIZAR/RECHAZAR, ENVIAR A SAP Y ELIMINAR BORRADOR
         // =====================================================================
         $(document).on('click', '.btnViewOrderDetails', function () {
             var id = $(this).data('id');
@@ -795,13 +828,86 @@
             }, 'json');
         });
 
+        $(document).on('click', '.btnAuthorizeOrder', function () {
+            var id = $(this).data('id');
+            var codigo = $(this).data('codigo');
+
+            Swal.fire({
+                title: `¿Autorizar descuento de la Orden #${codigo}?`,
+                input: 'text',
+                inputLabel: 'Comentario de autorización (opcional)',
+                inputPlaceholder: 'Ej. Autorizado por gerencia',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#28a745',
+                confirmButtonText: 'Sí, autorizar',
+                cancelButtonText: 'Cancelar'
+            }).then(function (r) {
+                if (r.dismiss || (!r.isConfirmed && r.value === undefined)) return;
+                Swal.fire({title: 'Autorizando...', allowOutsideClick: false, didOpen: () => Swal.showLoading()});
+                $.post("<?= base_url('admin/salesOrdersSAP/authorizeOrder') ?>", csrfData({
+                    idOrder: id,
+                    notes: r.value || ''
+                }), function (res) {
+                    updateCsrf(res);
+                    if (!res.error) {
+                        Swal.fire('¡Autorizada!', res.message, 'success');
+                        tableSalesOrdersSAP.ajax.reload(null, false);
+                    } else {
+                        Swal.fire('Error', res.message, 'error');
+                    }
+                }, 'json').fail(function (xhr) {
+                    Swal.fire('Error', xhr.responseText || 'Error de comunicación con el servidor.', 'error');
+                });
+            });
+        });
+
+        $(document).on('click', '.btnRejectOrder', function () {
+            var id = $(this).data('id');
+            var codigo = $(this).data('codigo');
+
+            Swal.fire({
+                title: `Rechazar descuento de Orden #${codigo}`,
+                input: 'textarea',
+                inputLabel: 'Motivo del rechazo (obligatorio)',
+                inputPlaceholder: 'Indica al vendedor qué descuento ajustar...',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                confirmButtonText: 'Rechazar',
+                cancelButtonText: 'Cancelar',
+                inputValidator: function (value) {
+                    if (!value || !value.trim()) {
+                        return 'Debes escribir el motivo del rechazo.';
+                    }
+                }
+            }).then(function (r) {
+                if (r.dismiss || (!r.isConfirmed && !r.value)) return;
+                Swal.fire({title: 'Registrando rechazo...', allowOutsideClick: false, didOpen: () => Swal.showLoading()});
+                $.post("<?= base_url('admin/salesOrdersSAP/rejectOrder') ?>", csrfData({
+                    idOrder: id,
+                    notes: r.value || ''
+                }), function (res) {
+                    updateCsrf(res);
+                    if (!res.error) {
+                        Swal.fire('Rechazada', res.message, 'info');
+                        tableSalesOrdersSAP.ajax.reload(null, false);
+                    } else {
+                        Swal.fire('Error', res.message, 'error');
+                    }
+                }, 'json').fail(function (xhr) {
+                    Swal.fire('Error', xhr.responseText || 'Error de comunicación con el servidor.', 'error');
+                });
+            });
+        });
+
         $(document).on('click', '.btnSendOrderSAP', function () {
             var id = $(this).data('id');
             var codigo = $(this).data('codigo');
 
             Swal.fire({
                 title: `¿Enviar Orden #${codigo} a SAP?`,
-                text: 'Se validará que la oferta base (si existe) siga libre y se creará la Orden de Venta (ORDR) por Service Layer.',
+                text: 'Se validará que la oferta base (si existe) siga libre, el límite de descuento y se creará la Orden de Venta (ORDR) por Service Layer.',
                 icon: 'question',
                 showCancelButton: true,
                 confirmButtonText: 'Sí, enviar a SAP',
@@ -816,6 +922,7 @@
                             tableSalesOrdersSAP.ajax.reload(null, false);
                         } else {
                             Swal.fire('Validación / Error SAP', res.message, 'error');
+                            tableSalesOrdersSAP.ajax.reload(null, false);
                         }
                     }, 'json').fail(function (xhr) {
                         Swal.fire('Error', xhr.responseText || 'Error de comunicación con el servidor.', 'error');
@@ -864,8 +971,7 @@
         function cargarModalVales(idOrder, folioLabel) {
             valesState = {idOrder: idOrder, baseFolio: 0, itemsMap: {}, rows: []};
             $('#valesIdOrder').val(idOrder);
-            if (folioLabel)
-                $('#lblValesOrden').text(folioLabel);
+            if (folioLabel) $('#lblValesOrden').text(folioLabel);
             $('#valesNumVal, #valesCantVal').val('');
             $('#valesCbArt').empty().append('<option value="">Cargando artículos...</option>');
             $('#tableValesGrid tbody').html('<tr><td colspan="9" class="text-center">Consultando SAP...</td></tr>');
@@ -960,8 +1066,8 @@
                 }
                 var rowCls = r.cancelado === 'Y' ? 'table-danger' : (r.esNuevo === 1 ? 'table-success' : '');
                 var badgeOrig = r.esNuevo === 1
-                        ? '<span class="badge badge-success">Nuevo</span>'
-                        : '<span class="badge badge-secondary">SAP</span>';
+                    ? '<span class="badge badge-success">Nuevo</span>'
+                    : '<span class="badge badge-secondary">SAP</span>';
 
                 tbody.append(`
                     <tr class="${rowCls}">
@@ -985,9 +1091,7 @@
 
         $('#chkAllVales').on('change', function () {
             var checked = $(this).is(':checked');
-            valesState.rows.forEach(r => {
-                r.sel = checked;
-            });
+            valesState.rows.forEach(r => { r.sel = checked; });
             $('.chk-vale-row').prop('checked', checked);
         });
 
@@ -1021,20 +1125,18 @@
             var acumulado = 0;
             var maxVale = valesState.baseFolio;
             valesState.rows.forEach(function (r) {
-                if (r.cancelado !== 'Y')
-                    acumulado += parseFloat(r.cant || 0);
+                if (r.cancelado !== 'Y') acumulado += parseFloat(r.cant || 0);
                 var v = parseInt(r.vale, 10) || 0;
-                if (v > maxVale)
-                    maxVale = v;
+                if (v > maxVale) maxVale = v;
             });
 
             var cantNueva = numVales * cantVale;
             if ((acumulado + cantNueva) > (parseFloat(info.Quantity) + 0.0001)) {
                 Swal.fire(
-                        'Validación denegada',
-                        `El total acumulado (${(acumulado + cantNueva).toFixed(2)}) excede el límite permitido [${parseFloat(info.Quantity).toFixed(2)}].`,
-                        'warning'
-                        );
+                    'Validación denegada',
+                    `El total acumulado (${(acumulado + cantNueva).toFixed(2)}) excede el límite permitido [${parseFloat(info.Quantity).toFixed(2)}].`,
+                    'warning'
+                );
                 return;
             }
 
@@ -1064,8 +1166,7 @@
             valesState.rows.forEach(function (r) {
                 if (r.esNuevo === 0) {
                     var v = parseInt(r.vale, 10) || 0;
-                    if (v > base)
-                        base = v;
+                    if (v > base) base = v;
                 }
             });
             valesState.rows.forEach(function (r) {
@@ -1088,8 +1189,7 @@
 
             for (var i = valesState.rows.length - 1; i >= 0; i--) {
                 var r = valesState.rows[i];
-                if (!r.sel)
-                    continue;
+                if (!r.sel) continue;
                 if (r.esNuevo === 1) {
                     valesState.rows.splice(i, 1);
                     removedLocal++;
@@ -1156,14 +1256,11 @@
                 }
             }, 'json');
         });
-        
-        
+
         $('#btnImprimirValesPDF').on('click', function () {
             var idOrder = valesState.idOrder;
             if (!idOrder) return;
 
-            // Si hay checkboxes seleccionados de vales ya guardados en SAP, imprime esos;
-            // si no seleccionó ninguno, imprime todos los pendientes (U_IMP = N) del artículo actual
             var selCodes = valesState.rows
                 .filter(r => r.sel && r.esNuevo === 0 && r.cancelado !== 'Y')
                 .map(r => r.code);
@@ -1181,7 +1278,6 @@
             var url = "<?= base_url('admin/salesOrdersSAP/printVales') ?>/" + idOrder + '?' + params.join('&');
             window.open(url, '_blank');
 
-            // Refrescar el grid a los 2 segundos para que aparezca Impreso = Y
             setTimeout(function () {
                 $('#valesCbArt').trigger('change');
             }, 2200);
@@ -1330,12 +1426,10 @@
             var code = String($(this).data('code'));
             var checked = $(this).is(':checked');
             var obj = copyToValesAll.find(v => String(v.Code) === code);
-            if (!obj)
-                return;
+            if (!obj) return;
 
             obj.checked = checked;
 
-            // Validar que la suma de vales seleccionados por artículo no exceda la cantidad a entregar
             if (checked) {
                 var maxQtyArt = 0;
                 $('#tableCopyToLines tbody tr').each(function () {
@@ -1344,17 +1438,17 @@
                     }
                 });
                 var sumArt = copyToValesAll
-                        .filter(v => v.checked && v.ItemCode === obj.ItemCode)
-                        .reduce((acc, v) => acc + parseFloat(v.Cant || 0), 0);
+                    .filter(v => v.checked && v.ItemCode === obj.ItemCode)
+                    .reduce((acc, v) => acc + parseFloat(v.Cant || 0), 0);
 
                 if (sumArt > maxQtyArt + 0.0001) {
                     obj.checked = false;
                     $(this).prop('checked', false);
                     Swal.fire(
-                            'Validación de Vales',
-                            `Los vales seleccionados para ${obj.ItemCode} (${sumArt.toFixed(2)}) superan la cantidad a entregar (${maxQtyArt.toFixed(2)}).`,
-                            'warning'
-                            );
+                        'Validación de Vales',
+                        `Los vales seleccionados para ${obj.ItemCode} (${sumArt.toFixed(2)}) superan la cantidad a entregar (${maxQtyArt.toFixed(2)}).`,
+                        'warning'
+                    );
                 }
             }
             actualizarResumenCopyToVales();
@@ -1522,8 +1616,7 @@
             var columns = {};
             relMapState.nodes.forEach(function (n) {
                 var col = getRelColumnIndex(parseInt(n.objType, 10));
-                if (!columns[col])
-                    columns[col] = [];
+                if (!columns[col]) columns[col] = [];
                 columns[col].push(n);
             });
 
@@ -1538,17 +1631,15 @@
                     var x = 25 + visualColIdx * colGap;
                     var y = 25 + rowIdx * rowGap;
                     relMapState.positions[node.id] = {x: x, y: y};
-                    if (x + 260 > maxX)
-                        maxX = x + 260;
-                    if (y + 160 > maxY)
-                        maxY = y + 160;
+                    if (x + 260 > maxX) maxX = x + 260;
+                    if (y + 160 > maxY) maxY = y + 160;
 
                     var uuidRow = node.uuid
-                            ? `<div class="text-truncate small text-success" title="${escHtml(node.uuid)}"><i class="fas fa-stamp mr-1"></i>${escHtml(node.uuid)}</div>`
-                            : '';
+                        ? `<div class="text-truncate small text-success" title="${escHtml(node.uuid)}"><i class="fas fa-stamp mr-1"></i>${escHtml(node.uuid)}</div>`
+                        : '';
                     var totalRow = parseFloat(node.total || 0) > 0
-                            ? `<div class="font-weight-bold text-dark">${fmtMoney(node.total)}</div>`
-                            : '';
+                        ? `<div class="font-weight-bold text-dark">${fmtMoney(node.total)}</div>`
+                        : '';
 
                     var $el = $(`
                         <div class="rel-node ${node.current ? 'rel-current' : ''}" data-node-id="${escHtml(node.id)}"
@@ -1588,8 +1679,7 @@
             });
 
             $(document).on('mousemove.rel_' + nodeId, function (e) {
-                if (!dragging)
-                    return;
+                if (!dragging) return;
                 var nx = Math.max(8, origX + (e.clientX - startX));
                 var ny = Math.max(8, origY + (e.clientY - startY));
                 $el.css({left: nx + 'px', top: ny + 'px'});
@@ -1604,8 +1694,7 @@
 
         function drawRelMapEdges() {
             var svg = document.getElementById('relMapSvg');
-            if (!svg)
-                return;
+            if (!svg) return;
             var w = $('#relMapCanvas').width();
             var h = $('#relMapCanvas').height();
             svg.setAttribute('width', w);
@@ -1622,8 +1711,7 @@
             relMapState.edges.forEach(function (edge) {
                 var $from = $(`.rel-node[data-node-id="${edge.from}"]`);
                 var $to = $(`.rel-node[data-node-id="${edge.to}"]`);
-                if (!$from.length || !$to.length)
-                    return;
+                if (!$from.length || !$to.length) return;
 
                 var x1 = (parseFloat($from.css('left')) || 0) + $from.outerWidth();
                 var y1 = (parseFloat($from.css('top')) || 0) + ($from.outerHeight() / 2);

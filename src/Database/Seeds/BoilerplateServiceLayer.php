@@ -9,8 +9,8 @@ use Myth\Auth\Models\UserModel;
 /**
  * Class BoilerplateServiceLayer.
  */
-class BoilerplateServiceLayer extends Seeder
-{
+class BoilerplateServiceLayer extends Seeder {
+
     /**
      * @var \Myth\Auth\Authorization\FlatAuthorization
      */
@@ -26,15 +26,13 @@ class BoilerplateServiceLayer extends Seeder
      */
     protected $users;
 
-    public function __construct()
-    {
+    public function __construct() {
         $this->authorize = Services::authorization();
-        $this->db        = \Config\Database::connect();
-        $this->users     = new UserModel();
+        $this->db = \Config\Database::connect();
+        $this->users = new UserModel();
     }
 
-    public function run()
-    {
+    public function run() {
         // =====================================================================
         // 1. PERMISOS
         // =====================================================================
@@ -107,26 +105,41 @@ class BoilerplateServiceLayer extends Seeder
         // PERMISOS FACTURACIÓN CLIENTES SAP (DEUDORES, RESERVA, ANTICIPO, NC)
         // =====================================================================
         $invoicePermissions = [
-            'invoicesSAP-permission'     => 'Facturacion Clientes SAP (Acceso al modulo)',
-            'invoicesSAP-view-all'       => 'Ver todas las Facturas Clientes SAP',
+            'invoicesSAP-permission' => 'Facturacion Clientes SAP (Acceso al modulo)',
+            'invoicesSAP-view-all' => 'Ver todas las Facturas Clientes SAP',
             'invoicesSAP-inv-permission' => 'Crear y editar Factura de Deudores SAP (OINV)',
             'invoicesSAP-res-permission' => 'Crear y editar Factura de Reserva SAP (OINV)',
             'invoicesSAP-dpm-permission' => 'Crear y editar Factura de Anticipo SAP (ODPI)',
-            'invoicesSAP-cn-permission'  => 'Crear y editar Nota de Credito SAP (ORIN)',
-            'invoicesSAP-send-sap'       => 'Enviar documentos de Facturacion a SAP Service Layer',
-            'invoicesSAP-delete'         => 'Eliminar borradores locales de Facturacion SAP',
+            'invoicesSAP-cn-permission' => 'Crear y editar Nota de Credito SAP (ORIN)',
+            'invoicesSAP-send-sap' => 'Enviar documentos de Facturacion a SAP Service Layer',
+            'invoicesSAP-delete' => 'Eliminar borradores locales de Facturacion SAP',
             // Permisos Pagos Recibidos SAP (ORCT / Complemento de Pago REP)
-            'incomingPaymentsSAP-permission'         => 'Pagos Recibidos SAP (Acceso al modulo)',
-            'incomingPaymentsSAP-view-all'           => 'Ver todos los Pagos Recibidos SAP',
-            'incomingPaymentsSAP-create-permission'  => 'Crear y editar Pagos Recibidos de Clientes SAP',
+            'incomingPaymentsSAP-permission' => 'Pagos Recibidos SAP (Acceso al modulo)',
+            'incomingPaymentsSAP-view-all' => 'Ver todos los Pagos Recibidos SAP',
+            'incomingPaymentsSAP-create-permission' => 'Crear y editar Pagos Recibidos de Clientes SAP',
             'incomingPaymentsSAP-account-permission' => 'Crear Pagos Recibidos a Cuenta Contable SAP',
-            'incomingPaymentsSAP-send-sap'           => 'Enviar Pagos Recibidos a SAP Service Layer',
-            'incomingPaymentsSAP-delete'             => 'Eliminar borradores locales de Pagos Recibidos SAP',
-            'incomingPaymentsSAP-print'              => 'Imprimir Recibo / Complemento de Pago (PDF)',
+            'incomingPaymentsSAP-send-sap' => 'Enviar Pagos Recibidos a SAP Service Layer',
+            'incomingPaymentsSAP-delete' => 'Eliminar borradores locales de Pagos Recibidos SAP',
+            'incomingPaymentsSAP-print' => 'Imprimir Recibo / Complemento de Pago (PDF)',
         ];
 
         foreach ($invoicePermissions as $permName => $permDesc) {
             $this->ensurePermission($permName, $permDesc, 1);
+        }
+
+        // Permiso para autorizar descuentos superiores a OWHS.U_DesMax en Órdenes de Venta SAP
+        $permExists = $this->db->table('auth_permissions')
+                ->where('name', 'salesOrdersSAP-authorize')
+                ->get()
+                ->getRowArray();
+
+        if (!$permExists) {
+            $this->authorize->createPermission(
+                    'salesOrdersSAP-authorize',
+                    'Autorizar descuentos que superen el limite U_DesMax en Ordenes de Venta SAP'
+            );
+            $this->authorize->addPermissionToGroup('salesOrdersSAP-authorize', 'admin');
+            $this->authorize->addPermissionToGroup('salesOrdersSAP-authorize', 'super-admin');
         }
 
         // =====================================================================
@@ -134,20 +147,20 @@ class BoilerplateServiceLayer extends Seeder
         // =====================================================================
         $refundPermissions = [
             'refundssendsap-permission' => 'Enviar comprobantes de reembolso a SAP Service Layer',
-            'refundsnotify-permission'  => 'Notificar reembolsos al area (Estatus 2)',
-            'refundsauth-permission'    => 'Autorizar y rechazar reembolsos (Estatus 4)',
-            'refundspay-permission'     => 'Generar pagos de reembolsos en SAP (OVPM)',
+            'refundsnotify-permission' => 'Notificar reembolsos al area (Estatus 2)',
+            'refundsauth-permission' => 'Autorizar y rechazar reembolsos (Estatus 4)',
+            'refundspay-permission' => 'Generar pagos de reembolsos en SAP (OVPM)',
         ];
 
         foreach ($refundPermissions as $permName => $permDesc) {
             $this->ensurePermission($permName, $permDesc, 1);
         }
-        
+
         $this->ensureMenuItem([
-            'title'          => 'Pagos Recibidos SAP',
-            'icon'           => 'fas fa-hand-holding-usd',
-            'route'          => 'admin/incomingPaymentsSAP',
-            'permission'     => 'incomingPaymentsSAP-permission',
+            'title' => 'Pagos Recibidos SAP',
+            'icon' => 'fas fa-hand-holding-usd',
+            'route' => 'admin/incomingPaymentsSAP',
+            'permission' => 'incomingPaymentsSAP-permission',
             'sibling_routes' => ['admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
         ]);
 
@@ -155,18 +168,18 @@ class BoilerplateServiceLayer extends Seeder
         // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)
         // =====================================================================
         $this->ensureMenuItem([
-            'title'          => 'Facturación Clientes SAP',
-            'icon'           => 'fas fa-file-invoice-dollar',
-            'route'          => 'admin/invoicesSAP',
-            'permission'     => 'invoicesSAP-permission',
+            'title' => 'Facturación Clientes SAP',
+            'icon' => 'fas fa-file-invoice-dollar',
+            'route' => 'admin/invoicesSAP',
+            'permission' => 'invoicesSAP-permission',
             'sibling_routes' => ['admin/salesOrdersSAP', 'admin/quotesSAP'],
         ]);
 
         $this->ensureMenuItem([
-            'title'          => 'Órdenes de Venta SAP',
-            'icon'           => 'fas fa-shopping-cart',
-            'route'          => 'admin/salesOrdersSAP',
-            'permission'     => 'salesOrdersSAP-permission',
+            'title' => 'Órdenes de Venta SAP',
+            'icon' => 'fas fa-shopping-cart',
+            'route' => 'admin/salesOrdersSAP',
+            'permission' => 'salesOrdersSAP-permission',
             'sibling_routes' => ['admin/quotesSAP', 'quotesSAP'],
         ]);
     }
@@ -174,26 +187,25 @@ class BoilerplateServiceLayer extends Seeder
     /**
      * Crea el permiso si no existe y lo asigna al usuario indicado sin duplicar registros.
      */
-    private function ensurePermission(string $name, string $description, int $userId = 1): void
-    {
+    private function ensurePermission(string $name, string $description, int $userId = 1): void {
         $perm = $this->db->table('auth_permissions')
-            ->where('name', $name)
-            ->get()
-            ->getRowArray();
+                ->where('name', $name)
+                ->get()
+                ->getRowArray();
 
         if (!$perm) {
             $this->authorize->createPermission($name, $description);
             $perm = $this->db->table('auth_permissions')
-                ->where('name', $name)
-                ->get()
-                ->getRowArray();
+                    ->where('name', $name)
+                    ->get()
+                    ->getRowArray();
         }
 
         if ($perm && $userId > 0) {
             $exists = $this->db->table('auth_users_permissions')
-                ->where('user_id', $userId)
-                ->where('permission_id', (int) $perm['id'])
-                ->countAllResults();
+                    ->where('user_id', $userId)
+                    ->where('permission_id', (int) $perm['id'])
+                    ->countAllResults();
 
             if ($exists === 0) {
                 $this->authorize->addPermissionToUser($name, $userId);
@@ -205,44 +217,43 @@ class BoilerplateServiceLayer extends Seeder
      * Inserta el elemento de menú si no existe aún, detectando automáticamente
      * las columnas reales de `menu` y copiando padre/grupos del menú hermano.
      */
-    private function ensureMenuItem(array $config): void
-    {
+    private function ensureMenuItem(array $config): void {
         if (!$this->db->tableExists('menu')) {
             return;
         }
 
         $fields = $this->db->getFieldNames('menu');
-        $route  = $config['route'];
+        $route = $config['route'];
 
         // Evitar duplicados si el seeder se vuelve a ejecutar
         $exists = $this->db->table('menu')
-            ->where('route', $route)
-            ->get()
-            ->getRowArray();
+                ->where('route', $route)
+                ->get()
+                ->getRowArray();
 
         if ($exists) {
             return;
         }
 
         // Buscar menú hermano (Cotizaciones SAP) para heredar parent_id y grupos
-        $sibling  = null;
+        $sibling = null;
         $parentId = 0;
         $sequence = 99;
 
         foreach ($config['sibling_routes'] ?? [] as $sibRoute) {
             $row = $this->db->table('menu')
-                ->where('route', $sibRoute)
-                ->get()
-                ->getRowArray();
+                    ->where('route', $sibRoute)
+                    ->get()
+                    ->getRowArray();
             if ($row) {
-                $sibling  = $row;
+                $sibling = $row;
                 $parentId = (int) ($row['parent_id'] ?? 0);
                 $sequence = ((int) ($row['sequence'] ?? 10)) + 1;
                 break;
             }
         }
 
-        $now  = date('Y-m-d H:i:s');
+        $now = date('Y-m-d H:i:s');
         $data = [];
 
         if (in_array('parent_id', $fields, true)) {
@@ -282,10 +293,10 @@ class BoilerplateServiceLayer extends Seeder
 
             if ($sibling && !empty($sibling['id'])) {
                 $sibGroups = $this->db->table('groups_menu')
-                    ->select('group_id')
-                    ->where('menu_id', (int) $sibling['id'])
-                    ->get()
-                    ->getResultArray();
+                        ->select('group_id')
+                        ->where('menu_id', (int) $sibling['id'])
+                        ->get()
+                        ->getResultArray();
                 $groupIds = array_column($sibGroups, 'group_id');
             }
 
@@ -296,14 +307,13 @@ class BoilerplateServiceLayer extends Seeder
             foreach (array_unique($groupIds) as $gId) {
                 $this->db->table('groups_menu')->insert([
                     'group_id' => (int) $gId,
-                    'menu_id'  => $newMenuId,
+                    'menu_id' => $newMenuId,
                 ]);
             }
         }
     }
 
-    public function down()
-    {
+    public function down() {
         //
     }
 }

@@ -76,6 +76,143 @@ class SalesOrdersSAPController extends BaseController {
         return $target;
     }
 
+    private function canAuthorizeDiscount(): bool {
+        return has_permission('salesOrdersSAP-authorize') || in_groups('super-admin');
+    }
+
+    /**
+     * Consulta OWHS."U_DesMax" para una lista de almacenes en SAP HANA.
+     * Devuelve ['PCL' => 20.0, 'BCL' => null, ...].
+     * Si el campo viene vacío/NULL en SAP, se interpreta como sin límite (null).
+     */
+    private function getWarehouseMaxDiscounts(int $idEmpresa, array $whsCodes, $existingConn = null): array {
+        $cleanCodes = [];
+        foreach ($whsCodes as $c) {
+            $c = trim((string) $c);
+            if ($c !== '') {
+                $cleanCodes[$c] = $c;
+            }
+        }
+
+        if (empty($cleanCodes)) {
+            return [];
+        }
+
+        $result = [];
+        $ownConn = ($existingConn === null);
+        $conn = $existingConn ?: $this->connectODBC($idEmpresa);
+
+        try {
+            $inSql = implode(',', array_map(
+                            fn($c) => "'" . str_replace("'", "''", $c) . "'",
+                            array_values($cleanCodes)
+                    ));
+
+            $rs = @odbc_exec($conn, "
+                SELECT \"WhsCode\", \"U_DesMax\"
+                FROM \"OWHS\"
+                WHERE \"WhsCode\" IN ({$inSql})
+            ");
+
+            if ($rs) {
+                while ($row = odbc_fetch_array($rs)) {
+                    $code = trim($this->toUtf8($row['WhsCode'] ?? ''));
+                    $raw = $row['U_DesMax'] ?? null;
+                    $result[$code] = ($raw !== null && trim((string) $raw) !== '' && is_numeric($raw)) ? (float) $raw : null;
+                }
+                odbc_free_result($rs);
+            }
+        } finally {
+            if ($ownConn && $conn) {
+                odbc_close($conn);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Evalúa si el descuento efectivo de alguna partida (combinando % línea + % cabecera)
+     * o el descuento de cabecera rebasa OWHS."U_DesMax" de su almacén.
+     */
+    private function evaluateDiscountAuthorization(
+            int $idEmpresa,
+            string $headerWhs,
+            float $headerDiscPrcnt,
+            array $productos,
+            $existingConn = null
+    ): array {
+        $headerWhs = trim($headerWhs);
+        $headerDisc = max(0.0, min(100.0, $headerDiscPrcnt));
+
+        $whsList = [];
+        if ($headerWhs !== '') {
+            $whsList[] = $headerWhs;
+        }
+        foreach ($productos as $p) {
+            $lw = trim((string) ($p['whsCode'] ?? '')) ?: $headerWhs;
+            if ($lw !== '') {
+                $whsList[] = $lw;
+            }
+        }
+
+        $limitsMap = $this->getWarehouseMaxDiscounts($idEmpresa, $whsList, $existingConn);
+
+        $required = false;
+        $maxAppliedGlobal = $headerDisc;
+        $violationWhs = null;
+        $violationLimit = null;
+        $violationApplied = 0.0;
+        $violations = [];
+
+        foreach ($productos as $idx => $p) {
+            $lineWhs = trim((string) ($p['whsCode'] ?? '')) ?: $headerWhs;
+            $lineDisc = max(0.0, min(100.0, (float) ($p['descuento'] ?? 0)));
+
+            // Descuento efectivo compuesto: 1 - (1 - dLinea) * (1 - dCabecera)
+            $effectiveDisc = round((1 - (1 - ($lineDisc / 100)) * (1 - ($headerDisc / 100))) * 100, 4);
+
+            if ($effectiveDisc > $maxAppliedGlobal) {
+                $maxAppliedGlobal = $effectiveDisc;
+            }
+
+            if ($lineWhs !== '' && array_key_exists($lineWhs, $limitsMap) && $limitsMap[$lineWhs] !== null) {
+                $limit = (float) $limitsMap[$lineWhs];
+                if ($effectiveDisc > ($limit + 0.0001)) {
+                    $required = true;
+                    $clave = trim((string) ($p['clave'] ?? ('Renglón ' . ($idx + 1))));
+                    $violations[] = "{$clave} (Alm. {$lineWhs}): " . number_format($effectiveDisc, 2) . '% > límite ' . number_format($limit, 2) . '%';
+
+                    if ($violationWhs === null || ($effectiveDisc - $limit) > ($violationApplied - (float) $violationLimit)) {
+                        $violationWhs = $lineWhs;
+                        $violationLimit = $limit;
+                        $violationApplied = $effectiveDisc;
+                    }
+                }
+            }
+        }
+
+        if (!$required && $headerWhs !== '' && array_key_exists($headerWhs, $limitsMap) && $limitsMap[$headerWhs] !== null) {
+            $limitHdr = (float) $limitsMap[$headerWhs];
+            if ($headerDisc > ($limitHdr + 0.0001)) {
+                $required = true;
+                $violationWhs = $headerWhs;
+                $violationLimit = $limitHdr;
+                $violationApplied = $headerDisc;
+                $violations[] = "Descuento cabecera (Alm. {$headerWhs}): " . number_format($headerDisc, 2) . '% > límite ' . number_format($limitHdr, 2) . '%';
+            }
+        }
+
+        return [
+            'required' => $required,
+            'whsCode' => $violationWhs,
+            'maxAllowed' => $violationLimit,
+            'maxApplied' => round($required ? $violationApplied : $maxAppliedGlobal, 4),
+            'violations' => $violations,
+            'limitsMap' => $limitsMap,
+        ];
+    }
+
     // =========================================================================
     // 1. LISTADO PRINCIPAL DE ÓRDENES DE VENTA (MARIADB + FLUJO VIVO EN SAP)
     // =========================================================================
@@ -91,7 +228,7 @@ class SalesOrdersSAPController extends BaseController {
         $empresasID = count($titulos['empresas']) === 0 ? [0] : array_column($titulos['empresas'], 'id');
 
         $allowedBranches = $this->getAllowedBranchIdsForUser($idUser, $empresasID);
-        $canViewAll = has_permission('salesOrdersSAP-view-all') || in_groups('super-admin');
+        $canViewAll = has_permission('salesOrdersSAP-view-all') || $this->canAuthorizeDiscount();
 
         if ($this->request->isAJAX()) {
             $request = service('request');
@@ -176,6 +313,7 @@ class SalesOrdersSAPController extends BaseController {
 
         $titulos['title'] = 'Administración de Órdenes de Venta SAP';
         $titulos['subtitle'] = 'Órdenes de venta (ORDR), Vales, Copiar de/a y Mapa de Relaciones';
+        $titulos['canAuthorizeDiscount'] = $this->canAuthorizeDiscount();
 
         return view('julio101290\boilerplateservicelayer\Views\salesOrdersSAP', $titulos);
     }
@@ -329,7 +467,7 @@ class SalesOrdersSAPController extends BaseController {
         $empresas = $this->empresa->mdlEmpresasPorUsuario($idUser);
         $empresasID = count($empresas) === 0 ? [0] : array_column($empresas, 'id');
         $allowedBranches = $this->getAllowedBranchIdsForUser($idUser, $empresasID);
-        $canViewAll = has_permission('salesOrdersSAP-view-all') || in_groups('super-admin');
+        $canViewAll = has_permission('salesOrdersSAP-view-all') || $this->canAuthorizeDiscount();
 
         $this->applyCompanyFilter($this->salesOrdersModel, 'sales_orders_sap', $empresasID);
         $this->salesOrdersModel->whereIn('idSucursal', $allowedBranches);
@@ -477,6 +615,15 @@ class SalesOrdersSAPController extends BaseController {
             'observaciones' => $order['observaciones'] ?? '',
             'productos' => !empty($order['productos']) ? json_decode($order['productos'], true) : [],
             'status' => $order['status'] ?? 'BOR',
+            'auth_required' => (int) ($order['auth_required'] ?? 0),
+            'auth_whs_code' => $order['auth_whs_code'] ?? '',
+            'auth_max_allowed' => $order['auth_max_allowed'] ?? null,
+            'auth_max_applied' => $order['auth_max_applied'] ?? null,
+            'authorized_by' => $order['authorized_by'] ?? null,
+            'authorized_by_name' => $order['authorized_by_name'] ?? '',
+            'authorized_at' => $order['authorized_at'] ?? '',
+            'auth_notes' => $order['auth_notes'] ?? '',
+            'canAuthorizeDiscount' => $this->canAuthorizeDiscount(),
             'sapSynced' => (int) ($order['sapSynced'] ?? 0),
             'sapDocEntry' => (int) ($order['sapDocEntry'] ?? 0),
             'sapDocNum' => (int) ($order['sapDocNum'] ?? 0),
@@ -882,15 +1029,23 @@ class SalesOrdersSAPController extends BaseController {
                 $where .= ' AND "WhsCode" IN (' . implode(',', $escapedCodes) . ') ';
             }
 
-            $sql = 'SELECT "WhsCode", "WhsName" FROM "OWHS" ' . $where . ' ORDER BY "WhsCode" ASC';
-            $rs = odbc_exec($conn, $sql);
+            $sql = 'SELECT "WhsCode", "WhsName", "U_DesMax" FROM "OWHS" ' . $where . ' ORDER BY "WhsCode" ASC';
+            $rs = @odbc_exec($conn, $sql);
+            if (!$rs) {
+                $sql = 'SELECT "WhsCode", "WhsName" FROM "OWHS" ' . $where . ' ORDER BY "WhsCode" ASC';
+                $rs = odbc_exec($conn, $sql);
+            }
             if ($rs) {
                 while ($row = odbc_fetch_array($rs)) {
                     $code = trim($this->toUtf8($row['WhsCode']));
                     $name = trim($this->toUtf8($row['WhsName']));
+                    $rawMax = $row['U_DesMax'] ?? null;
+                    $desMax = ($rawMax !== null && trim((string) $rawMax) !== '' && is_numeric($rawMax)) ? (float) $rawMax : null;
+
                     $warehouses[] = [
                         'id' => $code,
                         'text' => "{$code} - {$name}",
+                        'desMax' => $desMax,
                     ];
                 }
                 odbc_free_result($rs);
@@ -933,7 +1088,6 @@ class SalesOrdersSAPController extends BaseController {
         try {
             $conn = $this->connectODBC($idEmpresa);
 
-            // 1. Verificar si corresponde a OHEM.empID (Propietario)
             $rsOhem = @odbc_exec($conn, "SELECT \"empID\", \"salesPrson\" FROM \"OHEM\" WHERE \"empID\" = {$rawSapEmp} LIMIT 1");
             if ($rsOhem && ($rowOhem = odbc_fetch_array($rsOhem))) {
                 $info['ownerCode'] = (int) $rowOhem['empID'];
@@ -944,7 +1098,6 @@ class SalesOrdersSAPController extends BaseController {
                 }
             }
 
-            // 2. Si aún no tenemos SlpCode, verificar si rawSapEmp ya es un SlpCode en OSLP
             if ($info['slpCode'] === null) {
                 $rsOslp = @odbc_exec($conn, "SELECT \"SlpCode\" FROM \"OSLP\" WHERE \"SlpCode\" = {$rawSapEmp} AND \"SlpCode\" > 0 LIMIT 1");
                 if ($rsOslp && ($rowOslp = odbc_fetch_array($rsOslp))) {
@@ -1083,7 +1236,6 @@ class SalesOrdersSAPController extends BaseController {
                 odbc_free_result($rs);
             }
 
-            // Consultar opcionalmente UDFs fiscales en OCRD sin romper si algún campo no existe en el esquema
             $rsFiscal = @odbc_exec($conn, "SELECT \"U_RegimenFiscal\", \"U_UsoCFDI\" FROM \"OCRD\" WHERE \"CardCode\" = '{$codeClean}' LIMIT 1");
             if ($rsFiscal && ($rf = odbc_fetch_array($rsFiscal))) {
                 $data['regimenFiscal'] = trim($this->toUtf8($rf['U_RegimenFiscal'] ?? ''));
@@ -1091,7 +1243,6 @@ class SalesOrdersSAPController extends BaseController {
                 odbc_free_result($rsFiscal);
             }
 
-            // Contactos del socio de negocios (OCPR)
             $rsCnt = @odbc_exec($conn, "SELECT \"CntctCode\", \"Name\", \"Position\" FROM \"OCPR\" WHERE \"CardCode\" = '{$codeClean}' AND \"Active\" = 'Y' ORDER BY \"Name\" ASC");
             if ($rsCnt) {
                 while ($rc = odbc_fetch_array($rsCnt)) {
@@ -1228,10 +1379,6 @@ class SalesOrdersSAPController extends BaseController {
     // 5. COPIAR DE: OFERTAS DE VENTA ABIERTAS EN SAP (OQUT / OBJTYPE 23)
     // =========================================================================
 
-    /**
-     * Lista Ofertas de Venta (OQUT) abiertas del cliente (y sucursal si aplica)
-     * que aún tengan partidas abiertas y no hayan sido ganadas/cerradas en SAP.
-     */
     public function getOpenQuotesSAPAjax() {
         try {
             $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
@@ -1317,781 +1464,6 @@ class SalesOrdersSAPController extends BaseController {
         }
     }
 
-    private function cargarPlantillaVale(string $fileName): string {
-        $clean = basename($fileName);
-        if (!preg_match('/^[a-zA-Z0-9_\-\.]+\.html$/', $clean)) {
-            return '';
-        }
-
-        $path = WRITEPATH . 'templates/vales/' . $clean;
-        if (!is_file($path)) {
-            return '';
-        }
-
-        $content = (string) file_get_contents($path);
-        if (preg_match('/<\?(php|=)?|<script\b/i', $content)) {
-            return '';
-        }
-
-        return $content;
-    }
-
-    private function prepararImagenTCPDF(array $rutasRelativas, string $cachePrefix): string {
-        $archivoOrigen = '';
-        foreach ($rutasRelativas as $rel) {
-            $candidatoRoot = ROOTPATH . ltrim($rel, '/\\');
-            $candidatoFc = FCPATH . ltrim(preg_replace('#^public/#', '', $rel), '/\\');
-
-            if (is_file($candidatoRoot)) {
-                $archivoOrigen = $candidatoRoot;
-                break;
-            }
-            if (is_file($candidatoFc)) {
-                $archivoOrigen = $candidatoFc;
-                break;
-            }
-        }
-
-        if ($archivoOrigen === '') {
-            return '';
-        }
-
-        $publicCacheDir = rtrim(FCPATH, '/\\') . '/images/logo/';
-        if (!is_dir($publicCacheDir)) {
-            @mkdir($publicCacheDir, 0775, true);
-        }
-
-        $destinoJpg = $publicCacheDir . $cachePrefix . '.jpg';
-
-        if (!is_file($destinoJpg) || filemtime($archivoOrigen) > filemtime($destinoJpg)) {
-            if (function_exists('imagecreatefromstring')) {
-                $raw = @file_get_contents($archivoOrigen);
-                $srcImg = $raw ? @imagecreatefromstring($raw) : false;
-                if ($srcImg !== false) {
-                    $w = imagesx($srcImg);
-                    $h = imagesy($srcImg);
-                    $canvas = imagecreatetruecolor($w, $h);
-                    $white = imagecolorallocate($canvas, 255, 255, 255);
-                    imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
-                    imagecopy($canvas, $srcImg, 0, 0, 0, 0, $w, $h);
-                    @imagejpeg($canvas, $destinoJpg, 95);
-                    imagedestroy($srcImg);
-                    imagedestroy($canvas);
-                }
-            }
-
-            if (!is_file($destinoJpg)) {
-                $ext = pathinfo($archivoOrigen, PATHINFO_EXTENSION) ?: 'png';
-                $destinoCopia = $publicCacheDir . $cachePrefix . '.' . $ext;
-                @copy($archivoOrigen, $destinoCopia);
-                return is_file($destinoCopia) ? $destinoCopia : $archivoOrigen;
-            }
-        }
-
-        return $destinoJpg;
-    }
-
-    public function createValesAjax() {
-        try {
-            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
-            $itemCode = trim((string) ($this->request->getPost('itemCode') ?? ''));
-            $almacen = trim((string) ($this->request->getPost('almacen') ?? ''));
-            $nuevosVales = json_decode((string) ($this->request->getPost('nuevosVales') ?? '[]'), true);
-
-            if ($itemCode === '' || $almacen === '') {
-                throw new Exception('Artículo y almacén son obligatorios para generar vales.');
-            }
-            if (empty($nuevosVales) || !is_array($nuevosVales)) {
-                throw new Exception('No hay vales nuevos por crear.');
-            }
-
-            $order = $this->salesOrdersModel->find($idOrder);
-            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
-                throw new Exception('La Orden de Venta debe estar sincronizada en SAP.');
-            }
-
-            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
-            $docEntry = (int) $order['sapDocEntry'];
-            $docNum = (string) $order['sapDocNum'];
-            $itemEsc = str_replace("'", "''", $itemCode);
-            $almEsc = str_replace("'", "''", $almacen);
-
-            $cantNuevaTotal = 0.0;
-            foreach ($nuevosVales as $nv) {
-                $c = (float) ($nv['cant'] ?? 0);
-                if ($c <= 0) {
-                    throw new Exception('Todos los vales deben tener cantidad mayor a cero.');
-                }
-                $cantNuevaTotal += $c;
-            }
-
-            $conn = $this->connectODBC($idEmpresa);
-            try {
-                $rsLim = odbc_exec($conn, "
-                    SELECT
-                        (SELECT COALESCE(SUM(\"Quantity\"), 0) FROM \"RDR1\" WHERE \"DocEntry\" = {$docEntry} AND \"ItemCode\" = '{$itemEsc}') AS \"MaxPermitido\",
-                        (SELECT COALESCE(SUM(\"U_CANT\"), 0) FROM \"@VALESINFO\" WHERE \"U_DOCNUM\" = '{$docNum}' AND \"U_ITEMCODE\" = '{$itemEsc}' AND IFNULL(\"U_CANCEL\", 'N') <> 'Y') AS \"AcumuladoActual\"
-                    FROM DUMMY
-                ");
-                $lim = $rsLim ? odbc_fetch_array($rsLim) : null;
-                if ($rsLim) {
-                    odbc_free_result($rsLim);
-                }
-
-                $maxPermitido = (float) ($lim['MaxPermitido'] ?? 0);
-                $acumuladoActual = (float) ($lim['AcumuladoActual'] ?? 0);
-
-                if ($maxPermitido <= 0) {
-                    throw new Exception("El artículo {$itemCode} no se encontró en la Orden #{$docNum}.");
-                }
-                if (($acumuladoActual + $cantNuevaTotal) > ($maxPermitido + 0.0001)) {
-                    throw new Exception(
-                                    '¡Validación denegada! El acumulado (' . round($acumuladoActual + $cantNuevaTotal, 2)
-                                    . ') excede el límite permitido [' . round($maxPermitido, 2) . '].'
-                            );
-                }
-
-                $rsFol = odbc_exec($conn, "SELECT IFNULL(TO_INT(\"U_folioVale\"), 0) AS \"ActualVale\" FROM \"OWHS\" WHERE \"WhsCode\" = '{$almEsc}' LIMIT 1");
-                $rowFol = $rsFol ? odbc_fetch_array($rsFol) : null;
-                if ($rsFol) {
-                    odbc_free_result($rsFol);
-                }
-                if (!$rowFol) {
-                    throw new Exception("No se encontró el almacén '{$almacen}' en SAP.");
-                }
-
-                $numVale = (int) ($rowFol['ActualVale'] ?? 0);
-                $folioInicial = $numVale;
-
-                $folioValeType = 'N';
-                $rsType = @odbc_exec($conn, "SELECT \"TypeID\" FROM \"CUFD\" WHERE \"TableID\" = 'OWHS' AND \"AliasID\" = 'folioVale' LIMIT 1");
-                if ($rsType && ($rt = odbc_fetch_array($rsType))) {
-                    $folioValeType = strtoupper(trim((string) ($rt['TypeID'] ?? 'N')));
-                    odbc_free_result($rsType);
-                }
-
-                // Detectar si @VALESINFO es Sin objeto con incremento automático (OUTB.ObjectType = '5')
-                $isAutoInc = false;
-                $rsOutb = @odbc_exec($conn, "SELECT \"ObjectType\" FROM \"OUTB\" WHERE \"TableName\" = 'VALESINFO' LIMIT 1");
-                if ($rsOutb && ($rOutb = odbc_fetch_array($rsOutb))) {
-                    $isAutoInc = trim((string) ($rOutb['ObjectType'] ?? '')) === '5';
-                    odbc_free_result($rsOutb);
-                }
-
-                $nextCode = 0;
-                if (!$isAutoInc) {
-                    $rsCode = @odbc_exec($conn, "SELECT IFNULL(MAX(CASE WHEN \"Code\" LIKE_REGEXPR '^[0-9]+$' THEN TO_INT(\"Code\") ELSE 0 END), 0) AS \"MaxCode\" FROM \"@VALESINFO\"");
-                    $nextCode = ($rsCode && ($rc = odbc_fetch_array($rsCode))) ? (int) $rc['MaxCode'] : 0;
-                    if ($rsCode) {
-                        odbc_free_result($rsCode);
-                    }
-                }
-
-                $fechaHoy = date('Y-m-d');
-                $registrosSL = [];
-
-                foreach ($nuevosVales as $nv) {
-                    $cant = (float) $nv['cant'];
-
-                    $numVale++;
-                    while (true) {
-                        $rsDup = odbc_exec($conn, "SELECT COUNT(*) AS \"Existe\" FROM \"@VALESINFO\" WHERE \"U_VALE\" = '{$numVale}' AND \"U_WHSCODE\" = '{$almEsc}'");
-                        $rDup = $rsDup ? odbc_fetch_array($rsDup) : ['Existe' => 0];
-                        if ($rsDup) {
-                            odbc_free_result($rsDup);
-                        }
-                        if ((int) ($rDup['Existe'] ?? 0) > 0) {
-                            $numVale++;
-                        } else {
-                            break;
-                        }
-                    }
-
-                    $reg = [
-                        'U_OBJTYPE' => '17',
-                        'U_DOCNUM' => $docNum,
-                        'U_ITEMCODE' => $itemCode,
-                        'U_VALE' => (string) $numVale,
-                        'U_CANT' => $cant,
-                        'U_IMP' => 'N',
-                        'U_CANCEL' => 'N',
-                        'U_DOCENTRYUSO' => 0,
-                        'U_WHSCODE' => $almacen,
-                        'U_DOCDATE' => $fechaHoy,
-                        'U_DOCENTRY' => $docEntry,
-                    ];
-
-                    if (!$isAutoInc) {
-                        $nextCode++;
-                        while (true) {
-                            $rsCDup = odbc_exec($conn, "SELECT COUNT(*) AS \"Existe\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$nextCode}'");
-                            $rCDup = $rsCDup ? odbc_fetch_array($rsCDup) : ['Existe' => 0];
-                            if ($rsCDup) {
-                                odbc_free_result($rsCDup);
-                            }
-                            if ((int) ($rCDup['Existe'] ?? 0) > 0) {
-                                $nextCode++;
-                            } else {
-                                break;
-                            }
-                        }
-                        $reg['Code'] = (string) $nextCode;
-                        $reg['Name'] = (string) $nextCode;
-                    }
-
-                    $registrosSL[] = $reg;
-                }
-            } finally {
-                odbc_close($conn);
-            }
-
-            $session = $this->openServiceLayerSession($idEmpresa);
-            $creados = [];
-            try {
-                foreach ($registrosSL as $reg) {
-                    $this->callServiceLayerWithSession($session, 'POST', 'U_VALESINFO', $reg);
-                    $creados[] = $reg['U_VALE'];
-                }
-
-                if ($numVale > $folioInicial) {
-                    $valFolio = ($folioValeType === 'N') ? $numVale : (string) $numVale;
-                    $whsKey = rawurlencode($almacen);
-                    $this->callServiceLayerWithSession($session, 'PATCH', "Warehouses('{$whsKey}')", [
-                        'U_folioVale' => $valFolio,
-                    ]);
-                }
-            } finally {
-                $this->closeServiceLayerSession($session);
-            }
-
-            $this->orderLogModel->record([
-                'idOrder' => $idOrder,
-                'uuidOrder' => $order['UUID'] ?? null,
-                'sapDocEntry' => $docEntry,
-                'sapDocNum' => (int) $docNum,
-                'action' => 'VALES_CREATE',
-                'description' => 'Se generaron ' . count($creados) . " vales para {$itemCode} (Almacén {$almacen}, Folios: " . implode(', ', $creados) . ')',
-                'changes' => [
-                    'itemCode' => $itemCode,
-                    'almacen' => $almacen,
-                    'folios' => $creados,
-                    'cantTotal' => $cantNuevaTotal,
-                    'nuevoConsec' => $numVale,
-                ],
-            ]);
-
-            return $this->response->setJSON([
-                        'error' => false,
-                        'message' => '¡Vales guardados en @VALESINFO y consecutivo actualizado en OWHS!',
-                        'folios' => $creados,
-                        'nuevoFolio' => $numVale,
-                        'token' => csrf_hash(),
-            ]);
-        } catch (Throwable $e) {
-            return $this->response->setJSON([
-                        'error' => true,
-                        'message' => $e->getMessage(),
-                        'token' => csrf_hash(),
-            ]);
-        }
-    }
-
-    public function cancelValesAjax() {
-        try {
-            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
-            $codes = json_decode((string) ($this->request->getPost('codes') ?? '[]'), true);
-
-            if (empty($codes) || !is_array($codes)) {
-                throw new Exception('Seleccione al menos un vale para cancelar.');
-            }
-
-            $order = $this->salesOrdersModel->find($idOrder);
-            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
-                throw new Exception('Orden de Venta no sincronizada en SAP.');
-            }
-
-            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
-            $validCodes = [];
-            $warnings = [];
-
-            $conn = $this->connectODBC($idEmpresa);
-            try {
-                foreach ($codes as $code) {
-                    $cClean = str_replace("'", "''", trim((string) $code));
-                    if ($cClean === '') {
-                        continue;
-                    }
-
-                    $rs = odbc_exec($conn, "SELECT \"Code\", \"U_VALE\", IFNULL(\"U_CANCEL\", 'N') AS \"Canc\", IFNULL(\"U_DOCENTRYUSO\", 0) AS \"Uso\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$cClean}' LIMIT 1");
-                    $row = $rs ? odbc_fetch_array($rs) : null;
-                    if ($rs) {
-                        odbc_free_result($rs);
-                    }
-
-                    if (!$row) {
-                        $warnings[] = "Vale Code {$code} no encontrado.";
-                        continue;
-                    }
-                    if (strtoupper(trim((string) $row['Canc'])) === 'Y') {
-                        $warnings[] = "El vale #{$row['U_VALE']} ya está cancelado.";
-                        continue;
-                    }
-                    if ((int) ($row['Uso'] ?? 0) > 0) {
-                        $warnings[] = "El vale #{$row['U_VALE']} ya fue usado en doc {$row['Uso']}.";
-                        continue;
-                    }
-
-                    $validCodes[] = ['code' => trim((string) $row['Code']), 'vale' => trim((string) $row['U_VALE'])];
-                }
-            } finally {
-                odbc_close($conn);
-            }
-
-            if (empty($validCodes)) {
-                throw new Exception(!empty($warnings) ? implode(' ', $warnings) : 'No hay vales elegibles para cancelar.');
-            }
-
-            $session = $this->openServiceLayerSession($idEmpresa);
-            try {
-                foreach ($validCodes as $vc) {
-                    $this->patchValeInfoSL($session, $vc['code'], [
-                        'U_CANCEL' => 'Y',
-                    ]);
-                }
-            } finally {
-                $this->closeServiceLayerSession($session);
-            }
-
-            $foliosCanc = array_column($validCodes, 'vale');
-            $this->orderLogModel->record([
-                'idOrder' => $idOrder,
-                'uuidOrder' => $order['UUID'] ?? null,
-                'sapDocEntry' => (int) $order['sapDocEntry'],
-                'sapDocNum' => (int) $order['sapDocNum'],
-                'action' => 'VALES_CANCEL',
-                'description' => 'Se cancelaron los vales: ' . implode(', ', $foliosCanc),
-                'changes' => ['cancelados' => $foliosCanc, 'avisos' => $warnings],
-            ]);
-
-            $msg = 'Se cancelaron ' . count($foliosCanc) . ' vale(s) correctamente.';
-            if (!empty($warnings)) {
-                $msg .= ' Avisos: ' . implode(' ', $warnings);
-            }
-
-            return $this->response->setJSON([
-                        'error' => false,
-                        'message' => $msg,
-                        'token' => csrf_hash(),
-            ]);
-        } catch (Throwable $e) {
-            return $this->response->setJSON([
-                        'error' => true,
-                        'message' => $e->getMessage(),
-                        'token' => csrf_hash(),
-            ]);
-        }
-    }
-
-    public function reprintValesAjax() {
-        try {
-            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
-            $codes = json_decode((string) ($this->request->getPost('codes') ?? '[]'), true);
-
-            if (empty($codes) || !is_array($codes)) {
-                throw new Exception('Seleccione al menos un vale para habilitar reimpresión.');
-            }
-
-            $order = $this->salesOrdersModel->find($idOrder);
-            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
-                throw new Exception('Orden de Venta no sincronizada en SAP.');
-            }
-
-            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
-            $validCodes = [];
-            $warnings = [];
-
-            $conn = $this->connectODBC($idEmpresa);
-            try {
-                foreach ($codes as $code) {
-                    $cClean = str_replace("'", "''", trim((string) $code));
-                    if ($cClean === '') {
-                        continue;
-                    }
-
-                    $rs = odbc_exec($conn, "SELECT \"Code\", \"U_VALE\", IFNULL(\"U_IMP\", 'N') AS \"Imp\", IFNULL(\"U_CANCEL\", 'N') AS \"Canc\", IFNULL(\"U_DOCENTRYUSO\", 0) AS \"Uso\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$cClean}' LIMIT 1");
-                    $row = $rs ? odbc_fetch_array($rs) : null;
-                    if ($rs) {
-                        odbc_free_result($rs);
-                    }
-
-                    if (!$row) {
-                        continue;
-                    }
-                    if (strtoupper(trim((string) $row['Canc'])) === 'Y') {
-                        $warnings[] = "El vale #{$row['U_VALE']} está cancelado.";
-                        continue;
-                    }
-                    if (strtoupper(trim((string) $row['Imp'])) !== 'Y') {
-                        $warnings[] = "El vale #{$row['U_VALE']} no está marcado como impreso.";
-                        continue;
-                    }
-                    if ((int) ($row['Uso'] ?? 0) > 0) {
-                        $warnings[] = "El vale #{$row['U_VALE']} ya fue usado en doc {$row['Uso']}.";
-                        continue;
-                    }
-
-                    $validCodes[] = ['code' => trim((string) $row['Code']), 'vale' => trim((string) $row['U_VALE'])];
-                }
-            } finally {
-                odbc_close($conn);
-            }
-
-            if (empty($validCodes)) {
-                throw new Exception(!empty($warnings) ? implode(' ', $warnings) : 'No hay vales elegibles para reimprimir.');
-            }
-
-            $session = $this->openServiceLayerSession($idEmpresa);
-            try {
-                foreach ($validCodes as $vc) {
-                    $this->patchValeInfoSL($session, $vc['code'], [
-                        'U_IMP' => 'N',
-                    ]);
-                }
-            } finally {
-                $this->closeServiceLayerSession($session);
-            }
-
-            $foliosReimp = array_column($validCodes, 'vale');
-            $this->orderLogModel->record([
-                'idOrder' => $idOrder,
-                'uuidOrder' => $order['UUID'] ?? null,
-                'sapDocEntry' => (int) $order['sapDocEntry'],
-                'sapDocNum' => (int) $order['sapDocNum'],
-                'action' => 'VALES_REPRINT',
-                'description' => 'Se restableció U_IMP=N para reimpresión en vales: ' . implode(', ', $foliosReimp),
-            ]);
-
-            return $this->response->setJSON([
-                        'error' => false,
-                        'message' => 'Se habilitó la reimpresión para ' . count($foliosReimp) . ' vale(s).',
-                        'token' => csrf_hash(),
-            ]);
-        } catch (Throwable $e) {
-            return $this->response->setJSON([
-                        'error' => true,
-                        'message' => $e->getMessage(),
-                        'token' => csrf_hash(),
-            ]);
-        }
-    }
-
-    /**
-     * Imprime vales en PDF (TCPDF) replicando SBO_RP_Vales + VALE.rpt:
-     * 2 columnas por fila (6 vales por hoja Carta), ocultando la caja derecha
-     * cuando el total es impar, y marcando U_IMP='Y' + U_DOCDATEIMP vía Service Layer.
-     */
-    public function printVales(int $idOrder) {
-        $auth = service('authentication');
-        if (!$auth->check()) {
-            return redirect()->route('admin');
-        }
-
-        $order = $this->salesOrdersModel->find($idOrder);
-        if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
-            return $this->response
-                            ->setStatusCode(404)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('Orden de Venta no encontrada o no sincronizada en SAP.');
-        }
-
-        $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
-        $docEntry = (int) $order['sapDocEntry'];
-        $docNum = (string) $order['sapDocNum'];
-        $codesParam = trim((string) ($this->request->getGet('codes') ?? ''));
-        $itemCode = trim((string) ($this->request->getGet('itemCode') ?? ''));
-        $markPrinted = ((string) ($this->request->getGet('markPrinted') ?? '1')) !== '0';
-
-        $codesFilter = [];
-        if ($codesParam !== '') {
-            foreach (explode(',', $codesParam) as $c) {
-                $c = trim($c);
-                if ($c !== '') {
-                    $codesFilter[] = $c;
-                }
-            }
-        }
-
-        $templateCard = $this->cargarPlantillaVale('vale_card_template.html');
-        if ($templateCard === '') {
-            return $this->response
-                            ->setStatusCode(500)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('No se encontró la plantilla writable/templates/vales/vale_card_template.html o contiene código no permitido.');
-        }
-
-        $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
-
-        $vales = [];
-        try {
-            $conn = $this->connectODBC($idEmpresa);
-            try {
-                $whereExtra = '';
-                if (!empty($codesFilter)) {
-                    $inCodes = implode(',', array_map(fn($c) => "'" . str_replace("'", "''", $c) . "'", $codesFilter));
-                    $whereExtra .= " AND t0.\"Code\" IN ({$inCodes}) ";
-                } else {
-                    $whereExtra .= " AND IFNULL(t0.\"U_IMP\", 'N') <> 'Y' ";
-                }
-
-                if ($itemCode !== '') {
-                    $itemEsc = str_replace("'", "''", $itemCode);
-                    $whereExtra .= " AND t0.\"U_ITEMCODE\" = '{$itemEsc}' ";
-                }
-
-                $sql = "
-                    SELECT
-                        t0.\"Code\",
-                        IFNULL(t0.\"U_VALE\", '') AS \"NumVale\",
-                        COALESCE(NULLIF(t1.\"U_WhsCode\", ''), IFNULL(t0.\"U_WHSCODE\", '')) AS \"Almacen\",
-                        t1.\"DocNum\",
-                        TO_VARCHAR(t1.\"DocDate\", 'DD/MM/YYYY') AS \"DocDate\",
-                        IFNULL(t1.\"CardCode\", '') AS \"Cliente\",
-                        IFNULL(t1.\"CardName\", '') AS \"CardName\",
-                        IFNULL(t3.\"ItemCode\", '') AS \"ItemCode\",
-                        IFNULL(t3.\"ItemName\", '') AS \"ItemName\",
-                        IFNULL(t3.\"InvntryUom\", '') AS \"UomCode\",
-                        TO_DECIMAL(IFNULL(t0.\"U_CANT\", 0), 19, 6) AS \"Cant\",
-                        IFNULL(t2.\"FedTaxID\", '') AS \"Telefono\",
-                        IFNULL(t0.\"U_IMP\", 'N') AS \"Impreso\",
-                        '' AS \"Consignatario\",
-                        '30 DIAS' AS \"Vence\",
-                        'RECOGE EN PLANTA' AS \"Destino\",
-                        'NOTA: EN CASO DE EXTRAVIO LA EMPRESA NO SE HACE RESPONSABLE PARA SU REPOSICION' AS \"Nota\"
-                    FROM \"@VALESINFO\" t0
-                    INNER JOIN \"ORDR\" t1
-                        ON t1.\"DocEntry\" = t0.\"U_DOCENTRY\"
-                       AND t1.\"ObjType\" = t0.\"U_OBJTYPE\"
-                    LEFT JOIN \"OWHS\" t2
-                        ON t2.\"WhsCode\" = COALESCE(NULLIF(t1.\"U_WhsCode\", ''), t0.\"U_WHSCODE\")
-                    INNER JOIN \"OITM\" t3
-                        ON t3.\"ItemCode\" = t0.\"U_ITEMCODE\"
-                    WHERE t1.\"DocEntry\" = {$docEntry}
-                      AND t1.\"ObjType\" = '17'
-                      AND IFNULL(t0.\"U_CANCEL\", 'N') <> 'Y'
-                      {$whereExtra}
-                    ORDER BY t0.\"Code\" ASC
-                ";
-
-                $rs = odbc_exec($conn, $sql);
-                if ($rs) {
-                    while ($r = odbc_fetch_array($rs)) {
-                        $vales[] = [
-                            'Code' => trim($this->toUtf8($r['Code'] ?? '')),
-                            'Almacen' => trim($this->toUtf8($r['Almacen'] ?? '')),
-                            'NumVale' => trim($this->toUtf8($r['NumVale'] ?? '')),
-                            'DocNum' => trim($this->toUtf8($r['DocNum'] ?? $docNum)),
-                            'Cliente' => trim($this->toUtf8($r['Cliente'] ?? '')),
-                            'CardName' => trim($this->toUtf8($r['CardName'] ?? '')),
-                            'Consignatario' => trim($this->toUtf8($r['Consignatario'] ?? '')),
-                            'ItemName' => trim($this->toUtf8($r['ItemName'] ?? '')),
-                            'Cant' => (float) ($r['Cant'] ?? 0),
-                            'UomCode' => trim($this->toUtf8($r['UomCode'] ?? '')),
-                            'DocDate' => trim((string) ($r['DocDate'] ?? date('d/m/Y'))),
-                            'Destino' => trim($this->toUtf8($r['Destino'] ?? 'RECOGE EN PLANTA')),
-                            'Vence' => trim($this->toUtf8($r['Vence'] ?? '30 DIAS')),
-                            'Nota' => trim($this->toUtf8($r['Nota'] ?? '')),
-                            'Telefono' => trim($this->toUtf8($r['Telefono'] ?? '')),
-                            'Impreso' => strtoupper(trim((string) ($r['Impreso'] ?? 'N'))),
-                        ];
-                    }
-                    odbc_free_result($rs);
-                }
-            } finally {
-                odbc_close($conn);
-            }
-        } catch (Throwable $e) {
-            return $this->response
-                            ->setStatusCode(500)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('Error consultando vales en SAP: ' . $e->getMessage());
-        }
-
-        if (empty($vales)) {
-            return $this->response
-                            ->setStatusCode(404)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('No hay vales pendientes por imprimir para esta Orden de Venta.');
-        }
-
-        $yaImpresos = array_values(array_filter($vales, fn($v) => $v['Impreso'] === 'Y'));
-        if ($markPrinted && !empty($yaImpresos) && !has_permission('sapvouchers') && !in_groups('super-admin')) {
-            $foliosImp = implode(', ', array_column($yaImpresos, 'NumVale'));
-            return $this->response
-                            ->setStatusCode(403)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody("Los vales ({$foliosImp}) ya fueron impresos anteriormente. Habilita reimpresión primero.");
-        }
-
-        // Logo corporativo (tratamiento anti-alfa PNG para TCPDF)
-        $rutasLogo = [
-            'writable/templates/vales/logoReportes.png',
-            'writable/templates/quotes/logoReportes.png',
-            'public/img/logoReportes.png',
-            'public/images/logoReportes.png',
-        ];
-        if (!empty($datosEmpresa['logo'])) {
-            array_unshift($rutasLogo, 'public/images/logo/' . $datosEmpresa['logo']);
-        }
-        $logoPath = $this->prepararImagenTCPDF($rutasLogo, 'pdf_vale_logo_' . $idEmpresa);
-        $logoHtml = $logoPath ? '<img src="' . $logoPath . '" style="width:90px;">' : '';
-
-        $cardsHtml = [];
-        foreach ($vales as $v) {
-            $reemplazos = [
-                '{{LOGO_HEADER_HTML}}' => $logoHtml,
-                '{{TELEFONO}}' => esc($v['Telefono']),
-                '{{ALMACEN}}' => esc($v['Almacen']),
-                '{{NUM_VALE}}' => esc($v['NumVale']),
-                '{{DOCNUM}}' => esc($v['DocNum']),
-                '{{CARDCODE}}' => esc($v['Cliente']),
-                '{{CARDNAME}}' => esc($v['CardName']),
-                '{{CONSIGNATARIO}}' => esc($v['Consignatario']),
-                '{{ITEMNAME}}' => esc($v['ItemName']),
-                '{{CANTIDAD}}' => number_format($v['Cant'], 2, '.', ''),
-                '{{UOM}}' => esc($v['UomCode']),
-                '{{FECHA}}' => esc($v['DocDate']),
-                '{{DESTINO}}' => esc($v['Destino']),
-                '{{VIGENCIA}}' => esc($v['Vence']),
-                '{{NOTA}}' => esc($v['Nota']),
-            ];
-
-            $cardsHtml[] = strtr($templateCard, $reemplazos);
-        }
-
-        // Marcar U_IMP = 'Y' y U_DOCDATEIMP = hoy en SAP ANTES de entregar el PDF
-        if ($markPrinted) {
-            $pendientesMarcar = array_values(array_filter($vales, fn($v) => $v['Impreso'] !== 'Y'));
-            if (!empty($pendientesMarcar)) {
-                try {
-                    $session = $this->openServiceLayerSession($idEmpresa);
-                    $fechaIso = date('Y-m-d');
-                    $fechaCompacta = date('Ymd');
-
-                    try {
-                        foreach ($pendientesMarcar as $vp) {
-                            try {
-                                $this->patchValeInfoSL($session, $vp['Code'], [
-                                    'U_IMP' => 'Y',
-                                    'U_DOCDATEIMP' => $fechaIso,
-                                ]);
-                            } catch (Throwable $eDate) {
-                                $this->patchValeInfoSL($session, $vp['Code'], [
-                                    'U_IMP' => 'Y',
-                                    'U_DOCDATEIMP' => $fechaCompacta,
-                                ]);
-                            }
-                        }
-                    } finally {
-                        $this->closeServiceLayerSession($session);
-                    }
-
-                    $this->orderLogModel->record([
-                        'idOrder' => $idOrder,
-                        'uuidOrder' => $order['UUID'] ?? null,
-                        'sapDocEntry' => $docEntry,
-                        'sapDocNum' => (int) $docNum,
-                        'action' => 'VALES_PRINT',
-                        'description' => 'Se imprimieron ' . count($pendientesMarcar) . ' vale(s): ' . implode(', ', array_column($pendientesMarcar, 'NumVale')),
-                    ]);
-                } catch (Throwable $e) {
-                    log_message('error', 'Error marcando U_IMP=Y en vales: ' . $e->getMessage());
-                    return $this->response
-                                    ->setStatusCode(500)
-                                    ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                                    ->setBody('No se pudieron marcar los vales como impresos en SAP: ' . $e->getMessage());
-                }
-            }
-        }
-
-        // Generar PDF Carta Vertical (2 columnas x 3 filas = 6 vales por hoja)
-        $pdf = new \TCPDF('P', 'mm', 'LETTER', true, 'UTF-8', false);
-        $pdf->setPrintHeader(false);
-        $pdf->setPrintFooter(false);
-        $pdf->SetMargins(6, 7, 6);
-        $pdf->SetAutoPageBreak(false, 7);
-
-        $paginas = array_chunk($cardsHtml, 6);
-        foreach ($paginas as $cardsPagina) {
-            $pdf->AddPage();
-            $pares = array_chunk($cardsPagina, 2);
-
-            foreach ($pares as $par) {
-                $izq = $par[0];
-                $der = $par[1] ?? null;
-
-                $celdaDer = ($der !== null) ? '<td style="width:49%; border:1px solid #000000; padding:5px; vertical-align:top;">' . $der . '</td>' : '<td style="width:49%; border:none; padding:5px;">&nbsp;</td>';
-
-                $filaHtml = '
-                    <table cellpadding="0" cellspacing="0" border="0" style="width:100%;">
-                        <tr>
-                            <td style="width:49%; border:1px solid #000000; padding:5px; vertical-align:top;">' . $izq . '</td>
-                            <td style="width:2%; border:none;">&nbsp;</td>
-                            ' . $celdaDer . '
-                        </tr>
-                    </table>
-                    <div style="height:5mm; font-size:2pt;">&nbsp;</div>
-                ';
-
-                $pdf->writeHTML($filaHtml, true, false, false, false, '');
-            }
-        }
-
-        if (ob_get_length()) {
-            ob_end_clean();
-        }
-
-        $fileName = "VALES_OV_{$docNum}.pdf";
-        $pdfBinary = $pdf->Output($fileName, 'S');
-        $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
-
-        return $this->response
-                        ->setStatusCode(200)
-                        ->setHeader('Content-Type', 'application/pdf')
-                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
-                        ->setHeader('Content-Length', (string) strlen($pdfBinary))
-                        ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-                        ->setHeader('Pragma', 'no-cache')
-                        ->setHeader('Expires', '0')
-                        ->setBody($pdfBinary);
-    }
-
-    /**
-     * Actualiza un registro de @VALESINFO vía Service Layer.
-     * En UDTs autoincrementales (OUTB.ObjectType = '5'), OData exige llave entera
-     * sin comillas: U_VALESINFO(2002). Si la tabla fuera alfanumérica, reintenta con comillas.
-     */
-    private function patchValeInfoSL(array $session, string $code, array $payload): void {
-        $codeTrim = trim($code);
-        $isIntKey = (bool) preg_match('/^\d+$/', $codeTrim);
-
-        $primaryEndpoint = $isIntKey ? "U_VALESINFO({$codeTrim})" : "U_VALESINFO('" . rawurlencode($codeTrim) . "')";
-        $fallbackEndpoint = $isIntKey ? "U_VALESINFO('" . rawurlencode($codeTrim) . "')" : null;
-
-        try {
-            $this->callServiceLayerWithSession($session, 'PATCH', $primaryEndpoint, $payload);
-        } catch (Throwable $e) {
-            if ($fallbackEndpoint !== null && stripos($e->getMessage(), 'query syntax') !== false) {
-                $this->callServiceLayerWithSession($session, 'PATCH', $fallbackEndpoint, $payload);
-                return;
-            }
-            throw $e;
-        }
-    }
-
-    /**
-     * Devuelve cabecera y partidas ABIERTAS (OpenQty > 0) de una Oferta de Venta (OQUT)
-     * para precargar el formulario de Orden de Venta (Copiar de).
-     */
     public function getQuoteLinesSAPAjax() {
         try {
             $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
@@ -2103,7 +1475,6 @@ class SalesOrdersSAPController extends BaseController {
 
             $conn = $this->connectODBC($idEmpresa);
 
-            // 1. Verificar que la oferta siga abierta y no haya sido ligada ya a otro pedido/factura
             $sqlHead = "
                 SELECT
                     Q.\"DocEntry\",
@@ -2148,7 +1519,6 @@ class SalesOrdersSAPController extends BaseController {
                 throw new Exception("La Oferta #{$head['DocNum']} ya está cerrada o cancelada en SAP.");
             }
 
-            // Validar que no haya sido tomada ya por otro pedido/entrega/factura activo
             $linked = $this->findActiveTargetDocsForBase($conn, 23, $docEntry);
             if (!empty($linked)) {
                 odbc_close($conn);
@@ -2157,7 +1527,6 @@ class SalesOrdersSAPController extends BaseController {
                         );
             }
 
-            // 2. Traer partidas abiertas con sus dimensiones y existencias
             $sqlLines = "
                 SELECT
                     L.\"LineNum\",
@@ -2260,11 +1629,6 @@ class SalesOrdersSAPController extends BaseController {
         }
     }
 
-    /**
-     * Busca documentos destino activos (ORDR, ODLN, OINV) que ya hayan tomado
-     * como base un documento (por ejemplo, Oferta OQUT BaseType=23).
-     * Evita que dos usuarios copien/ganen la misma oferta.
-     */
     private function findActiveTargetDocsForBase($conn, int $baseType, int $baseEntry, ?array $baseLines = null): array {
         $targets = [];
         $lineFilter = '';
@@ -2302,7 +1666,7 @@ class SalesOrdersSAPController extends BaseController {
     }
 
     // =========================================================================
-    // 6. GUARDAR BORRADOR EN MARIADB + LOG DE MODIFICACIONES (DIFF)
+    // 6. GUARDAR BORRADOR EN MARIADB + VALIDACIÓN U_DesMax + LOG (DIFF)
     // =========================================================================
 
     public function save() {
@@ -2314,6 +1678,7 @@ class SalesOrdersSAPController extends BaseController {
         $idUser = (int) user()->id;
         $userName = (string) user()->username;
         $fullName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+        $canAuthorize = $this->canAuthorizeDiscount();
         $datos = $this->request->getPost();
 
         try {
@@ -2323,6 +1688,7 @@ class SalesOrdersSAPController extends BaseController {
             $idPriceList = (int) ($datos['idPriceList'] ?? 0);
             $whsCode = trim((string) ($datos['whsCode'] ?? ''));
             $cardCode = trim((string) ($datos['cardCode'] ?? ''));
+            $cardName = trim((string) ($datos['cardName'] ?? ''));
             $uuid = trim((string) ($datos['UUID'] ?? generaUUID()));
             $productos = json_decode((string) ($datos['listaProductos'] ?? '[]'), true);
 
@@ -2331,6 +1697,9 @@ class SalesOrdersSAPController extends BaseController {
             }
             if ($cardCode === '' || $cardCode === '0') {
                 throw new Exception('Seleccione un Cliente de SAP.');
+            }
+            if ($cardName === '') {
+                throw new Exception('Capture el Nombre del Cliente (CardName).');
             }
             if (empty($productos) || !is_array($productos)) {
                 throw new Exception('La orden de venta no se puede guardar sin partidas.');
@@ -2374,8 +1743,53 @@ class SalesOrdersSAPController extends BaseController {
             $fechaDoc = !empty($datos['fecha']) ? date('Y-m-d', strtotime((string) $datos['fecha'])) : date('Y-m-d');
             $fechaEnt = !empty($datos['fechaEntrega']) ? date('Y-m-d', strtotime((string) $datos['fechaEntrega'])) : $fechaDoc;
             $fechaTax = !empty($datos['fechaDocumento']) ? date('Y-m-d', strtotime((string) $datos['fechaDocumento'])) : $fechaDoc;
+            $descHeader = (float) ($datos['descuentoPrcnt'] ?? 0);
 
-            $saveData = [
+            // Evaluar límite de descuento por almacén (OWHS.U_DesMax)
+            $authEval = $this->evaluateDiscountAuthorization($idEmpresa, $whsCode, $descHeader, $productos);
+            $authMessage = '';
+
+            if (!$authEval['required']) {
+                $nextStatus = 'BOR';
+                $authFields = [
+                    'auth_required' => 0,
+                    'auth_whs_code' => null,
+                    'auth_max_allowed' => null,
+                    'auth_max_applied' => $authEval['maxApplied'],
+                    'authorized_by' => null,
+                    'authorized_by_name' => null,
+                    'authorized_at' => null,
+                    'auth_notes' => null,
+                ];
+            } elseif ($canAuthorize) {
+                $nextStatus = 'APR';
+                $authFields = [
+                    'auth_required' => 1,
+                    'auth_whs_code' => $authEval['whsCode'],
+                    'auth_max_allowed' => $authEval['maxAllowed'],
+                    'auth_max_applied' => $authEval['maxApplied'],
+                    'authorized_by' => $idUser,
+                    'authorized_by_name' => $fullName,
+                    'authorized_at' => date('Y-m-d H:i:s'),
+                    'auth_notes' => 'Autorizado directamente al guardar por ' . $fullName . '. ' . implode(' | ', $authEval['violations']),
+                ];
+            } else {
+                $nextStatus = 'AUT';
+                $authMessage = 'La Orden #' . $codigo . ' se guardó en estatus PENDIENTE DE AUTORIZACIÓN (AUT) porque el descuento supera el límite permitido en SAP: '
+                        . implode('; ', $authEval['violations']) . '.';
+                $authFields = [
+                    'auth_required' => 1,
+                    'auth_whs_code' => $authEval['whsCode'],
+                    'auth_max_allowed' => $authEval['maxAllowed'],
+                    'auth_max_applied' => $authEval['maxApplied'],
+                    'authorized_by' => null,
+                    'authorized_by_name' => null,
+                    'authorized_at' => null,
+                    'auth_notes' => 'Requiere autorización de descuento: ' . implode(' | ', $authEval['violations']),
+                ];
+            }
+
+            $saveData = array_merge([
                 'idEmpresa' => $idEmpresa,
                 'idSucursal' => $idSucursal,
                 'bplIdSAP' => $bplIdSAP,
@@ -2391,7 +1805,7 @@ class SalesOrdersSAPController extends BaseController {
                 'slpCodeSAP' => !empty($datos['slpCodeSAP']) ? (int) $datos['slpCodeSAP'] : null,
                 'ownerCodeSAP' => !empty($datos['ownerCodeSAP']) ? (int) $datos['ownerCodeSAP'] : null,
                 'cardCode' => $cardCode,
-                'cardName' => trim((string) ($datos['cardName'] ?? '')),
+                'cardName' => mb_substr($cardName, 0, 100),
                 'rfc' => trim((string) ($datos['rfc'] ?? '')),
                 'cntctCode' => !empty($datos['cntctCode']) ? (int) $datos['cntctCode'] : null,
                 'numAtCard' => trim((string) ($datos['numAtCard'] ?? '')),
@@ -2416,7 +1830,7 @@ class SalesOrdersSAPController extends BaseController {
                 'baseEntry' => !empty($datos['baseEntry']) ? (int) $datos['baseEntry'] : null,
                 'baseDocNum' => trim((string) ($datos['baseDocNum'] ?? '')),
                 'porcIva' => (float) ($datos['porcIva'] ?? 16),
-                'descuentoPrcnt' => (float) ($datos['descuentoPrcnt'] ?? 0),
+                'descuentoPrcnt' => $descHeader,
                 'descuentoSum' => (float) ($datos['descuentoSum'] ?? 0),
                 'neto' => (float) ($datos['neto'] ?? 0),
                 'impuesto' => (float) ($datos['impuesto'] ?? 0),
@@ -2424,43 +1838,46 @@ class SalesOrdersSAPController extends BaseController {
                 'observaciones' => trim((string) ($datos['observaciones'] ?? '')),
                 'productos' => json_encode($productos, JSON_UNESCAPED_UNICODE),
                 'UUID' => $uuid,
+                'status' => $nextStatus,
                 'updated_by' => $idUser,
-            ];
+                    ], $authFields);
 
             if (!$existing) {
-                $saveData['status'] = 'BOR';
                 $saveData['created_by'] = $idUser;
                 $this->salesOrdersModel->insert($saveData);
                 $idOrder = (int) $this->salesOrdersModel->getInsertID();
 
-                $msgLog = "Se creó Orden de Venta borrador #{$codigo} (Cliente: {$cardCode}"
+                $msgLog = "Se creó Orden de Venta borrador #{$codigo} (Cliente: {$cardCode}, Estatus: {$nextStatus}"
                         . (!empty($saveData['baseDocNum']) ? ", Copiada de Oferta #{$saveData['baseDocNum']}" : '') . ')';
 
                 $this->orderLogModel->record([
                     'idOrder' => $idOrder,
                     'uuidOrder' => $uuid,
-                    'action' => 'CREATE',
+                    'action' => $nextStatus === 'AUT' ? 'AUTH_REQUIRED' : 'CREATE',
                     'description' => $msgLog,
                     'changes' => [
                         'cliente' => $cardCode . ' - ' . $saveData['cardName'],
                         'total' => $saveData['total'],
                         'partidas' => count($productos),
-                        'baseDoc' => $saveData['baseDocNum'] ?: null,
-                        'timbrar' => $saveData['timbrar'],
-                        'usoCFDI' => $saveData['usoCFDI'],
+                        'status' => $nextStatus,
+                        'descuentoMaxAplicado' => $authEval['maxApplied'],
+                        'limiteAlmacen' => $authEval['maxAllowed'],
                     ],
                 ]);
             } else {
                 $idOrder = (int) $existing['id'];
                 $diff = $this->computeOrderDiff($existing, $saveData);
+                if (($existing['status'] ?? '') !== $nextStatus) {
+                    $diff['Estatus'] = ['antes' => (string) ($existing['status'] ?? ''), 'despues' => $nextStatus];
+                }
 
                 $this->salesOrdersModel->update($idOrder, $saveData);
-                $msgLog = "Se modificó Orden de Venta #{$codigo} (" . count($diff) . ' cambios registrados)';
+                $msgLog = "Se modificó Orden de Venta #{$codigo} (" . count($diff) . " cambios, Estatus: {$nextStatus})";
 
                 $this->orderLogModel->record([
                     'idOrder' => $idOrder,
                     'uuidOrder' => $uuid,
-                    'action' => 'UPDATE',
+                    'action' => $nextStatus === 'AUT' ? 'AUTH_REQUIRED' : 'UPDATE',
                     'description' => $msgLog,
                     'changes' => $diff,
                 ]);
@@ -2473,9 +1890,12 @@ class SalesOrdersSAPController extends BaseController {
 
             return $this->response->setJSON([
                         'error' => false,
-                        'message' => "Orden de Venta #{$codigo} guardada correctamente.",
+                        'message' => $authMessage !== '' ? $authMessage : "Orden de Venta #{$codigo} guardada correctamente.",
                         'idOrder' => $idOrder,
                         'uuid' => $uuid,
+                        'status' => $nextStatus,
+                        'authRequired' => ($nextStatus === 'AUT'),
+                        'violations' => $authEval['violations'],
                         'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
@@ -2497,6 +1917,7 @@ class SalesOrdersSAPController extends BaseController {
             'slpCodeSAP' => 'Empleado Ventas',
             'ownerCodeSAP' => 'Propietario',
             'cardCode' => 'Cliente',
+            'cardName' => 'Nombre Cliente (CardName)',
             'numAtCard' => 'No. Referencia',
             'fecha' => 'Fecha Contab.',
             'fechaEntrega' => 'Fecha Entrega',
@@ -2602,9 +2023,8 @@ class SalesOrdersSAPController extends BaseController {
 
     // =========================================================================
     // 7. ENVIAR ORDEN DE VENTA A SAP SERVICE LAYER (POST /Orders)
-    //    CON VALIDACIÓN ANTI-ROBO DE OFERTA BASE (OQUT)
+    //    CON VALIDACIÓN DE U_DesMax, U_ListName Y ANTI-ROBO DE OFERTA (OQUT)
     // =========================================================================
-
 
     public function sendToSAP() {
         try {
@@ -2732,6 +2152,65 @@ class SalesOrdersSAPController extends BaseController {
                     }
                 }
 
+                // 0.8) Validar límite de descuento contra OWHS.U_DesMax antes de enviar a Service Layer
+                $authEval = $this->evaluateDiscountAuthorization(
+                        $idEmpresa,
+                        $whsCode,
+                        (float) ($order['descuentoPrcnt'] ?? 0),
+                        $productos,
+                        $conn
+                );
+
+                if ($authEval['required']) {
+                    $isAlreadyApproved = (
+                            ($order['status'] ?? '') === 'APR' && (int) ($order['authorized_by'] ?? 0) > 0 && $authEval['maxApplied'] <= ((float) ($order['auth_max_applied'] ?? 0) + 0.0001)
+                    );
+
+                    if (!$isAlreadyApproved) {
+                        if ($this->canAuthorizeDiscount()) {
+                            $approverName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+                            $this->salesOrdersModel->update($idOrder, [
+                                'status' => 'APR',
+                                'auth_required' => 1,
+                                'auth_whs_code' => $authEval['whsCode'],
+                                'auth_max_allowed' => $authEval['maxAllowed'],
+                                'auth_max_applied' => $authEval['maxApplied'],
+                                'authorized_by' => (int) user()->id,
+                                'authorized_by_name' => $approverName,
+                                'authorized_at' => date('Y-m-d H:i:s'),
+                                'auth_notes' => 'Auto-autorizado al enviar a SAP por ' . $approverName,
+                                'updated_by' => (int) user()->id,
+                            ]);
+
+                            $this->orderLogModel->record([
+                                'idOrder' => $idOrder,
+                                'uuidOrder' => $order['UUID'] ?? null,
+                                'action' => 'AUTHORIZE',
+                                'description' => "Descuento autorizado al enviar a SAP por {$approverName} (" . implode('; ', $authEval['violations']) . ')',
+                            ]);
+                        } else {
+                            $this->salesOrdersModel->update($idOrder, [
+                                'status' => 'AUT',
+                                'auth_required' => 1,
+                                'auth_whs_code' => $authEval['whsCode'],
+                                'auth_max_allowed' => $authEval['maxAllowed'],
+                                'auth_max_applied' => $authEval['maxApplied'],
+                                'authorized_by' => null,
+                                'authorized_by_name' => null,
+                                'authorized_at' => null,
+                                'auth_notes' => 'Bloqueo de envío: ' . implode(' | ', $authEval['violations']),
+                                'updated_by' => (int) user()->id,
+                            ]);
+
+                            throw new Exception(
+                                            'Envío bloqueado: esta Orden requiere autorización de descuento antes de enviarse a SAP ('
+                                            . implode('; ', $authEval['violations'])
+                                            . '). Solicita autorización a un usuario con permiso salesOrdersSAP-authorize.'
+                                    );
+                        }
+                    }
+                }
+
                 $rsTax = @odbc_exec($conn, "SELECT \"Code\" FROM \"OSTC\" WHERE \"Code\" = '{$defaultTax}' LIMIT 1");
                 if (!$rsTax || !odbc_fetch_array($rsTax)) {
                     $rsTaxRate = @odbc_exec($conn, "SELECT \"Code\" FROM \"OSTC\" WHERE \"Rate\" = {$porcIva} AND \"ValidForAR\" = 'Y' ORDER BY \"Code\" ASC LIMIT 1");
@@ -2782,9 +2261,9 @@ class SalesOrdersSAPController extends BaseController {
                     $activeTargets = $this->findActiveTargetDocsForBase($conn, 23, $qEntry, $lineNums);
                     if (!empty($activeTargets)) {
                         throw new Exception(
-                            "¡Operación bloqueada! La Oferta base #{$qRow['DocNum']} ya fue ligada en SAP a: "
-                            . implode(', ', $activeTargets) . '.'
-                        );
+                                        "¡Operación bloqueada! La Oferta base #{$qRow['DocNum']} ya fue ligada en SAP a: "
+                                        . implode(', ', $activeTargets) . '.'
+                                );
                     }
 
                     if (!empty($requestedLines)) {
@@ -2882,6 +2361,10 @@ class SalesOrdersSAPController extends BaseController {
                 'DocumentLines' => $docLines,
             ];
 
+            // Enviar CardName editable (ORDR.CardName) igual que en cliente nativo SAP
+            if (!empty($order['cardName'])) {
+                $payload['CardName'] = mb_substr(trim((string) $order['cardName']), 0, 100);
+            }
             if ($seriesSAP > 0) {
                 $payload['Series'] = $seriesSAP;
             }
@@ -2954,20 +2437,168 @@ class SalesOrdersSAPController extends BaseController {
             ]);
 
             return $this->response->setJSON([
-                'error' => false,
-                'message' => "Orden de Venta creada en SAP exitosamente (DocNum: {$docNum}).",
-                'docEntry' => $docEntry,
-                'docNum' => $docNum,
-                'token' => csrf_hash(),
+                        'error' => false,
+                        'message' => "Orden de Venta creada en SAP exitosamente (DocNum: {$docNum}).",
+                        'docEntry' => $docEntry,
+                        'docNum' => $docNum,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error' => true,
-                'message' => $e->getMessage(),
-                'token' => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
+
+    // =========================================================================
+    // 7B. AUTORIZAR O RECHAZAR DESCUENTO SUPERIOR A OWHS.U_DesMax
+    // =========================================================================
+
+    public function authorizeOrder() {
+        try {
+            if (!$this->canAuthorizeDiscount()) {
+                throw new Exception('No tienes permiso (salesOrdersSAP-authorize) para autorizar descuentos en Órdenes de Venta.');
+            }
+
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $notes = trim((string) ($this->request->getPost('notes') ?? ''));
+            $order = $this->salesOrdersModel->find($idOrder);
+
+            if (!$order) {
+                throw new Exception('Orden de Venta no encontrada.');
+            }
+            if ((int) ($order['sapSynced'] ?? 0) === 1) {
+                throw new Exception("Esta orden ya fue enviada a SAP (DocNum: {$order['sapDocNum']}).");
+            }
+
+            $productos = json_decode((string) ($order['productos'] ?? '[]'), true) ?: [];
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $whsCode = trim((string) ($order['whsCode'] ?? ''));
+
+            $authEval = $this->evaluateDiscountAuthorization(
+                    $idEmpresa,
+                    $whsCode,
+                    (float) ($order['descuentoPrcnt'] ?? 0),
+                    $productos
+            );
+
+            $approverId = (int) user()->id;
+            $approverName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+            $detailNotes = $notes !== '' ? $notes : ('Autorizado por ' . $approverName . (!empty($authEval['violations']) ? (' (' . implode('; ', $authEval['violations']) . ')') : ''));
+
+            $this->salesOrdersModel->update($idOrder, [
+                'status' => 'APR',
+                'auth_required' => $authEval['required'] ? 1 : (int) ($order['auth_required'] ?? 1),
+                'auth_whs_code' => $authEval['whsCode'] ?? ($order['auth_whs_code'] ?? $whsCode),
+                'auth_max_allowed' => $authEval['maxAllowed'] ?? ($order['auth_max_allowed'] ?? null),
+                'auth_max_applied' => $authEval['maxApplied'],
+                'authorized_by' => $approverId,
+                'authorized_by_name' => $approverName,
+                'authorized_at' => date('Y-m-d H:i:s'),
+                'auth_notes' => $detailNotes,
+                'updated_by' => $approverId,
+            ]);
+
+            $this->orderLogModel->record([
+                'idOrder' => $idOrder,
+                'uuidOrder' => $order['UUID'] ?? null,
+                'action' => 'AUTHORIZE',
+                'description' => "Orden #{$order['codigo']} autorizada por {$approverName}. {$detailNotes}",
+                'changes' => [
+                    'Estatus' => ['antes' => (string) ($order['status'] ?? ''), 'despues' => 'APR'],
+                    'Autorizó' => $approverName,
+                    'Aplicado %' => $authEval['maxApplied'],
+                    'Límite %' => $authEval['maxAllowed'],
+                    'Notas' => $detailNotes,
+                ],
+            ]);
+
+            $this->log->save([
+                'description' => "Orden de Venta #{$order['codigo']} autorizada (descuento) por " . user()->username,
+                'user' => user()->username,
+            ]);
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'message' => "Orden de Venta #{$order['codigo']} autorizada correctamente. Ya puede enviarse a SAP.",
+                        'status' => 'APR',
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function rejectOrder() {
+        try {
+            if (!$this->canAuthorizeDiscount()) {
+                throw new Exception('No tienes permiso (salesOrdersSAP-authorize) para rechazar solicitudes de descuento.');
+            }
+
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $notes = trim((string) ($this->request->getPost('notes') ?? ''));
+            $order = $this->salesOrdersModel->find($idOrder);
+
+            if (!$order) {
+                throw new Exception('Orden de Venta no encontrada.');
+            }
+            if ((int) ($order['sapSynced'] ?? 0) === 1) {
+                throw new Exception("Esta orden ya fue enviada a SAP (DocNum: {$order['sapDocNum']}).");
+            }
+            if ($notes === '') {
+                throw new Exception('Indica el motivo del rechazo para que el vendedor pueda corregir el descuento.');
+            }
+
+            $approverId = (int) user()->id;
+            $approverName = trim(user()->username . ' ' . (user()->firstname ?? '') . ' ' . (user()->lastname ?? ''));
+            $fullNote = "Rechazado por {$approverName}: {$notes}";
+
+            $this->salesOrdersModel->update($idOrder, [
+                'status' => 'REJ',
+                'authorized_by' => null,
+                'authorized_by_name' => null,
+                'authorized_at' => null,
+                'auth_notes' => $fullNote,
+                'updated_by' => $approverId,
+            ]);
+
+            $this->orderLogModel->record([
+                'idOrder' => $idOrder,
+                'uuidOrder' => $order['UUID'] ?? null,
+                'action' => 'REJECT_AUTH',
+                'description' => "Descuento de Orden #{$order['codigo']} rechazado por {$approverName}: {$notes}",
+                'changes' => [
+                    'Estatus' => ['antes' => (string) ($order['status'] ?? ''), 'despues' => 'REJ'],
+                    'Motivo' => $notes,
+                ],
+            ]);
+
+            $this->log->save([
+                'description' => "Descuento de Orden #{$order['codigo']} rechazado por " . user()->username,
+                'user' => user()->username,
+            ]);
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'message' => "Solicitud de descuento rechazada en la Orden #{$order['codigo']}.",
+                        'status' => 'REJ',
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
+            ]);
+        }
+    }
+
     // =========================================================================
     // 8. LOG DE MODIFICACIONES (MARIADB + ADOC DE SAP) Y MAPA DE RELACIONES
     // =========================================================================
@@ -3050,10 +2681,6 @@ class SalesOrdersSAPController extends BaseController {
         }
     }
 
-    /**
-     * Construye el Mapa de Relaciones completo de la Orden de Venta:
-     * OQUT -> ORDR -> @VALESINFO / OWTR / ODLN / ORDN / OINV / ORIN / ORCT.
-     */
     public function getRelationshipMapAjax() {
         try {
             $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
@@ -3092,7 +2719,7 @@ class SalesOrdersSAPController extends BaseController {
                     'docNum' => 'BOR-' . $order['codigo'],
                     'fecha' => (string) $order['fecha'],
                     'total' => (float) $order['total'],
-                    'status' => 'Local',
+                    'status' => (string) ($order['status'] ?? 'Local'),
                     'color' => '#6c757d',
                     'current' => true,
                 ];
@@ -3472,7 +3099,6 @@ class SalesOrdersSAPController extends BaseController {
 
                 $series = $this->getOrderSeriesSAP($idEmpresa, $bplIdSAP, (string) $targetType);
 
-                // Para Entrega (15), traer vales impresos disponibles (misma query del addon)
                 $valesDisponibles = [];
                 if ($targetType === 15) {
                     $rsVal = @odbc_exec($conn, "
@@ -3620,6 +3246,9 @@ class SalesOrdersSAPController extends BaseController {
                 'DocumentLines' => $docLines,
             ];
 
+            if (!empty($order['cardName'])) {
+                $payload['CardName'] = mb_substr(trim((string) $order['cardName']), 0, 100);
+            }
             if ($seriesSAP > 0) {
                 $payload['Series'] = $seriesSAP;
             }
@@ -3925,6 +3554,763 @@ class SalesOrdersSAPController extends BaseController {
         }
     }
 
+    public function createValesAjax() {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $itemCode = trim((string) ($this->request->getPost('itemCode') ?? ''));
+            $almacen = trim((string) ($this->request->getPost('almacen') ?? ''));
+            $nuevosVales = json_decode((string) ($this->request->getPost('nuevosVales') ?? '[]'), true);
+
+            if ($itemCode === '' || $almacen === '') {
+                throw new Exception('Artículo y almacén son obligatorios para generar vales.');
+            }
+            if (empty($nuevosVales) || !is_array($nuevosVales)) {
+                throw new Exception('No hay vales nuevos por crear.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('La Orden de Venta debe estar sincronizada en SAP.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $docEntry = (int) $order['sapDocEntry'];
+            $docNum = (string) $order['sapDocNum'];
+            $itemEsc = str_replace("'", "''", $itemCode);
+            $almEsc = str_replace("'", "''", $almacen);
+
+            $cantNuevaTotal = 0.0;
+            foreach ($nuevosVales as $nv) {
+                $c = (float) ($nv['cant'] ?? 0);
+                if ($c <= 0) {
+                    throw new Exception('Todos los vales deben tener cantidad mayor a cero.');
+                }
+                $cantNuevaTotal += $c;
+            }
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $rsLim = odbc_exec($conn, "
+                    SELECT
+                        (SELECT COALESCE(SUM(\"Quantity\"), 0) FROM \"RDR1\" WHERE \"DocEntry\" = {$docEntry} AND \"ItemCode\" = '{$itemEsc}') AS \"MaxPermitido\",
+                        (SELECT COALESCE(SUM(\"U_CANT\"), 0) FROM \"@VALESINFO\" WHERE \"U_DOCNUM\" = '{$docNum}' AND \"U_ITEMCODE\" = '{$itemEsc}' AND IFNULL(\"U_CANCEL\", 'N') <> 'Y') AS \"AcumuladoActual\"
+                    FROM DUMMY
+                ");
+                $lim = $rsLim ? odbc_fetch_array($rsLim) : null;
+                if ($rsLim) {
+                    odbc_free_result($rsLim);
+                }
+
+                $maxPermitido = (float) ($lim['MaxPermitido'] ?? 0);
+                $acumuladoActual = (float) ($lim['AcumuladoActual'] ?? 0);
+
+                if ($maxPermitido <= 0) {
+                    throw new Exception("El artículo {$itemCode} no se encontró en la Orden #{$docNum}.");
+                }
+                if (($acumuladoActual + $cantNuevaTotal) > ($maxPermitido + 0.0001)) {
+                    throw new Exception(
+                                    '¡Validación denegada! El acumulado (' . round($acumuladoActual + $cantNuevaTotal, 2)
+                                    . ') excede el límite permitido [' . round($maxPermitido, 2) . '].'
+                            );
+                }
+
+                $rsFol = odbc_exec($conn, "SELECT IFNULL(TO_INT(\"U_folioVale\"), 0) AS \"ActualVale\" FROM \"OWHS\" WHERE \"WhsCode\" = '{$almEsc}' LIMIT 1");
+                $rowFol = $rsFol ? odbc_fetch_array($rsFol) : null;
+                if ($rsFol) {
+                    odbc_free_result($rsFol);
+                }
+                if (!$rowFol) {
+                    throw new Exception("No se encontró el almacén '{$almacen}' en SAP.");
+                }
+
+                $numVale = (int) ($rowFol['ActualVale'] ?? 0);
+                $folioInicial = $numVale;
+
+                $folioValeType = 'N';
+                $rsType = @odbc_exec($conn, "SELECT \"TypeID\" FROM \"CUFD\" WHERE \"TableID\" = 'OWHS' AND \"AliasID\" = 'folioVale' LIMIT 1");
+                if ($rsType && ($rt = odbc_fetch_array($rsType))) {
+                    $folioValeType = strtoupper(trim((string) ($rt['TypeID'] ?? 'N')));
+                    odbc_free_result($rsType);
+                }
+
+                $isAutoInc = false;
+                $rsOutb = @odbc_exec($conn, "SELECT \"ObjectType\" FROM \"OUTB\" WHERE \"TableName\" = 'VALESINFO' LIMIT 1");
+                if ($rsOutb && ($rOutb = odbc_fetch_array($rsOutb))) {
+                    $isAutoInc = trim((string) ($rOutb['ObjectType'] ?? '')) === '5';
+                    odbc_free_result($rsOutb);
+                }
+
+                $nextCode = 0;
+                if (!$isAutoInc) {
+                    $rsCode = @odbc_exec($conn, "SELECT IFNULL(MAX(CASE WHEN \"Code\" LIKE_REGEXPR '^[0-9]+$' THEN TO_INT(\"Code\") ELSE 0 END), 0) AS \"MaxCode\" FROM \"@VALESINFO\"");
+                    $nextCode = ($rsCode && ($rc = odbc_fetch_array($rsCode))) ? (int) $rc['MaxCode'] : 0;
+                    if ($rsCode) {
+                        odbc_free_result($rsCode);
+                    }
+                }
+
+                $fechaHoy = date('Y-m-d');
+                $registrosSL = [];
+
+                foreach ($nuevosVales as $nv) {
+                    $cant = (float) $nv['cant'];
+
+                    $numVale++;
+                    while (true) {
+                        $rsDup = odbc_exec($conn, "SELECT COUNT(*) AS \"Existe\" FROM \"@VALESINFO\" WHERE \"U_VALE\" = '{$numVale}' AND \"U_WHSCODE\" = '{$almEsc}'");
+                        $rDup = $rsDup ? odbc_fetch_array($rsDup) : ['Existe' => 0];
+                        if ($rsDup) {
+                            odbc_free_result($rsDup);
+                        }
+                        if ((int) ($rDup['Existe'] ?? 0) > 0) {
+                            $numVale++;
+                        } else {
+                            break;
+                        }
+                    }
+
+                    $reg = [
+                        'U_OBJTYPE' => '17',
+                        'U_DOCNUM' => $docNum,
+                        'U_ITEMCODE' => $itemCode,
+                        'U_VALE' => (string) $numVale,
+                        'U_CANT' => $cant,
+                        'U_IMP' => 'N',
+                        'U_CANCEL' => 'N',
+                        'U_DOCENTRYUSO' => 0,
+                        'U_WHSCODE' => $almacen,
+                        'U_DOCDATE' => $fechaHoy,
+                        'U_DOCENTRY' => $docEntry,
+                    ];
+
+                    if (!$isAutoInc) {
+                        $nextCode++;
+                        while (true) {
+                            $rsCDup = odbc_exec($conn, "SELECT COUNT(*) AS \"Existe\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$nextCode}'");
+                            $rCDup = $rsCDup ? odbc_fetch_array($rsCDup) : ['Existe' => 0];
+                            if ($rsCDup) {
+                                odbc_free_result($rsCDup);
+                            }
+                            if ((int) ($rCDup['Existe'] ?? 0) > 0) {
+                                $nextCode++;
+                            } else {
+                                break;
+                            }
+                        }
+                        $reg['Code'] = (string) $nextCode;
+                        $reg['Name'] = (string) $nextCode;
+                    }
+
+                    $registrosSL[] = $reg;
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            $session = $this->openServiceLayerSession($idEmpresa);
+            $creados = [];
+            try {
+                foreach ($registrosSL as $reg) {
+                    $this->callServiceLayerWithSession($session, 'POST', 'U_VALESINFO', $reg);
+                    $creados[] = $reg['U_VALE'];
+                }
+
+                if ($numVale > $folioInicial) {
+                    $valFolio = ($folioValeType === 'N') ? $numVale : (string) $numVale;
+                    $whsKey = rawurlencode($almacen);
+                    $this->callServiceLayerWithSession($session, 'PATCH', "Warehouses('{$whsKey}')", [
+                        'U_folioVale' => $valFolio,
+                    ]);
+                }
+            } finally {
+                $this->closeServiceLayerSession($session);
+            }
+
+            $this->orderLogModel->record([
+                'idOrder' => $idOrder,
+                'uuidOrder' => $order['UUID'] ?? null,
+                'sapDocEntry' => $docEntry,
+                'sapDocNum' => (int) $docNum,
+                'action' => 'VALES_CREATE',
+                'description' => 'Se generaron ' . count($creados) . " vales para {$itemCode} (Almacén {$almacen}, Folios: " . implode(', ', $creados) . ')',
+                'changes' => [
+                    'itemCode' => $itemCode,
+                    'almacen' => $almacen,
+                    'folios' => $creados,
+                    'cantTotal' => $cantNuevaTotal,
+                    'nuevoConsec' => $numVale,
+                ],
+            ]);
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'message' => '¡Vales guardados en @VALESINFO y consecutivo actualizado en OWHS!',
+                        'folios' => $creados,
+                        'nuevoFolio' => $numVale,
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function cancelValesAjax() {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $codes = json_decode((string) ($this->request->getPost('codes') ?? '[]'), true);
+
+            if (empty($codes) || !is_array($codes)) {
+                throw new Exception('Seleccione al menos un vale para cancelar.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
+                throw new Exception('Orden de Venta no sincronizada en SAP.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $validCodes = [];
+            $warnings = [];
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                foreach ($codes as $code) {
+                    $cClean = str_replace("'", "''", trim((string) $code));
+                    if ($cClean === '') {
+                        continue;
+                    }
+
+                    $rs = odbc_exec($conn, "SELECT \"Code\", \"U_VALE\", IFNULL(\"U_CANCEL\", 'N') AS \"Canc\", IFNULL(\"U_DOCENTRYUSO\", 0) AS \"Uso\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$cClean}' LIMIT 1");
+                    $row = $rs ? odbc_fetch_array($rs) : null;
+                    if ($rs) {
+                        odbc_free_result($rs);
+                    }
+
+                    if (!$row) {
+                        $warnings[] = "Vale Code {$code} no encontrado.";
+                        continue;
+                    }
+                    if (strtoupper(trim((string) $row['Canc'])) === 'Y') {
+                        $warnings[] = "El vale #{$row['U_VALE']} ya está cancelado.";
+                        continue;
+                    }
+                    if ((int) ($row['Uso'] ?? 0) > 0) {
+                        $warnings[] = "El vale #{$row['U_VALE']} ya fue usado en doc {$row['Uso']}.";
+                        continue;
+                    }
+
+                    $validCodes[] = ['code' => trim((string) $row['Code']), 'vale' => trim((string) $row['U_VALE'])];
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            if (empty($validCodes)) {
+                throw new Exception(!empty($warnings) ? implode(' ', $warnings) : 'No hay vales elegibles para cancelar.');
+            }
+
+            $session = $this->openServiceLayerSession($idEmpresa);
+            try {
+                foreach ($validCodes as $vc) {
+                    $this->patchValeInfoSL($session, $vc['code'], [
+                        'U_CANCEL' => 'Y',
+                    ]);
+                }
+            } finally {
+                $this->closeServiceLayerSession($session);
+            }
+
+            $foliosCanc = array_column($validCodes, 'vale');
+            $this->orderLogModel->record([
+                'idOrder' => $idOrder,
+                'uuidOrder' => $order['UUID'] ?? null,
+                'sapDocEntry' => (int) $order['sapDocEntry'],
+                'sapDocNum' => (int) $order['sapDocNum'],
+                'action' => 'VALES_CANCEL',
+                'description' => 'Se cancelaron los vales: ' . implode(', ', $foliosCanc),
+                'changes' => ['cancelados' => $foliosCanc, 'avisos' => $warnings],
+            ]);
+
+            $msg = 'Se cancelaron ' . count($foliosCanc) . ' vale(s) correctamente.';
+            if (!empty($warnings)) {
+                $msg .= ' Avisos: ' . implode(' ', $warnings);
+            }
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'message' => $msg,
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function reprintValesAjax() {
+        try {
+            $idOrder = (int) ($this->request->getPost('idOrder') ?? 0);
+            $codes = json_decode((string) ($this->request->getPost('codes') ?? '[]'), true);
+
+            if (empty($codes) || !is_array($codes)) {
+                throw new Exception('Seleccione al menos un vale para habilitar reimpresión.');
+            }
+
+            $order = $this->salesOrdersModel->find($idOrder);
+            if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1) {
+                throw new Exception('Orden de Venta no sincronizada en SAP.');
+            }
+
+            $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+            $validCodes = [];
+            $warnings = [];
+
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                foreach ($codes as $code) {
+                    $cClean = str_replace("'", "''", trim((string) $code));
+                    if ($cClean === '') {
+                        continue;
+                    }
+
+                    $rs = odbc_exec($conn, "SELECT \"Code\", \"U_VALE\", IFNULL(\"U_IMP\", 'N') AS \"Imp\", IFNULL(\"U_CANCEL\", 'N') AS \"Canc\", IFNULL(\"U_DOCENTRYUSO\", 0) AS \"Uso\" FROM \"@VALESINFO\" WHERE \"Code\" = '{$cClean}' LIMIT 1");
+                    $row = $rs ? odbc_fetch_array($rs) : null;
+                    if ($rs) {
+                        odbc_free_result($rs);
+                    }
+
+                    if (!$row) {
+                        continue;
+                    }
+                    if (strtoupper(trim((string) $row['Canc'])) === 'Y') {
+                        $warnings[] = "El vale #{$row['U_VALE']} está cancelado.";
+                        continue;
+                    }
+                    if (strtoupper(trim((string) $row['Imp'])) !== 'Y') {
+                        $warnings[] = "El vale #{$row['U_VALE']} no está marcado como impreso.";
+                        continue;
+                    }
+                    if ((int) ($row['Uso'] ?? 0) > 0) {
+                        $warnings[] = "El vale #{$row['U_VALE']} ya fue usado en doc {$row['Uso']}.";
+                        continue;
+                    }
+
+                    $validCodes[] = ['code' => trim((string) $row['Code']), 'vale' => trim((string) $row['U_VALE'])];
+                }
+            } finally {
+                odbc_close($conn);
+            }
+
+            if (empty($validCodes)) {
+                throw new Exception(!empty($warnings) ? implode(' ', $warnings) : 'No hay vales elegibles para reimprimir.');
+            }
+
+            $session = $this->openServiceLayerSession($idEmpresa);
+            try {
+                foreach ($validCodes as $vc) {
+                    $this->patchValeInfoSL($session, $vc['code'], [
+                        'U_IMP' => 'N',
+                    ]);
+                }
+            } finally {
+                $this->closeServiceLayerSession($session);
+            }
+
+            $foliosReimp = array_column($validCodes, 'vale');
+            $this->orderLogModel->record([
+                'idOrder' => $idOrder,
+                'uuidOrder' => $order['UUID'] ?? null,
+                'sapDocEntry' => (int) $order['sapDocEntry'],
+                'sapDocNum' => (int) $order['sapDocNum'],
+                'action' => 'VALES_REPRINT',
+                'description' => 'Se restableció U_IMP=N para reimpresión en vales: ' . implode(', ', $foliosReimp),
+            ]);
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'message' => 'Se habilitó la reimpresión para ' . count($foliosReimp) . ' vale(s).',
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
+            ]);
+        }
+    }
+
+    public function printVales(int $idOrder) {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $order = $this->salesOrdersModel->find($idOrder);
+        if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+            return $this->response
+                            ->setStatusCode(404)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Orden de Venta no encontrada o no sincronizada en SAP.');
+        }
+
+        $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+        $docEntry = (int) $order['sapDocEntry'];
+        $docNum = (string) $order['sapDocNum'];
+        $codesParam = trim((string) ($this->request->getGet('codes') ?? ''));
+        $itemCode = trim((string) ($this->request->getGet('itemCode') ?? ''));
+        $markPrinted = ((string) ($this->request->getGet('markPrinted') ?? '1')) !== '0';
+
+        $codesFilter = [];
+        if ($codesParam !== '') {
+            foreach (explode(',', $codesParam) as $c) {
+                $c = trim($c);
+                if ($c !== '') {
+                    $codesFilter[] = $c;
+                }
+            }
+        }
+
+        $templateCard = $this->cargarPlantillaVale('vale_card_template.html');
+        if ($templateCard === '') {
+            return $this->response
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('No se encontró la plantilla writable/templates/vales/vale_card_template.html o contiene código no permitido.');
+        }
+
+        $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
+
+        $vales = [];
+        try {
+            $conn = $this->connectODBC($idEmpresa);
+            try {
+                $whereExtra = '';
+                if (!empty($codesFilter)) {
+                    $inCodes = implode(',', array_map(fn($c) => "'" . str_replace("'", "''", $c) . "'", $codesFilter));
+                    $whereExtra .= " AND t0.\"Code\" IN ({$inCodes}) ";
+                } else {
+                    $whereExtra .= " AND IFNULL(t0.\"U_IMP\", 'N') <> 'Y' ";
+                }
+
+                if ($itemCode !== '') {
+                    $itemEsc = str_replace("'", "''", $itemCode);
+                    $whereExtra .= " AND t0.\"U_ITEMCODE\" = '{$itemEsc}' ";
+                }
+
+                $sql = "
+                    SELECT
+                        t0.\"Code\",
+                        IFNULL(t0.\"U_VALE\", '') AS \"NumVale\",
+                        COALESCE(NULLIF(t1.\"U_WhsCode\", ''), IFNULL(t0.\"U_WHSCODE\", '')) AS \"Almacen\",
+                        t1.\"DocNum\",
+                        TO_VARCHAR(t1.\"DocDate\", 'DD/MM/YYYY') AS \"DocDate\",
+                        IFNULL(t1.\"CardCode\", '') AS \"Cliente\",
+                        IFNULL(t1.\"CardName\", '') AS \"CardName\",
+                        IFNULL(t3.\"ItemCode\", '') AS \"ItemCode\",
+                        IFNULL(t3.\"ItemName\", '') AS \"ItemName\",
+                        IFNULL(t3.\"InvntryUom\", '') AS \"UomCode\",
+                        TO_DECIMAL(IFNULL(t0.\"U_CANT\", 0), 19, 6) AS \"Cant\",
+                        IFNULL(t2.\"FedTaxID\", '') AS \"Telefono\",
+                        IFNULL(t0.\"U_IMP\", 'N') AS \"Impreso\",
+                        '' AS \"Consignatario\",
+                        '30 DIAS' AS \"Vence\",
+                        'RECOGE EN PLANTA' AS \"Destino\",
+                        'NOTA: EN CASO DE EXTRAVIO LA EMPRESA NO SE HACE RESPONSABLE PARA SU REPOSICION' AS \"Nota\"
+                    FROM \"@VALESINFO\" t0
+                    INNER JOIN \"ORDR\" t1
+                        ON t1.\"DocEntry\" = t0.\"U_DOCENTRY\"
+                       AND t1.\"ObjType\" = t0.\"U_OBJTYPE\"
+                    LEFT JOIN \"OWHS\" t2
+                        ON t2.\"WhsCode\" = COALESCE(NULLIF(t1.\"U_WhsCode\", ''), t0.\"U_WHSCODE\")
+                    INNER JOIN \"OITM\" t3
+                        ON t3.\"ItemCode\" = t0.\"U_ITEMCODE\"
+                    WHERE t1.\"DocEntry\" = {$docEntry}
+                      AND t1.\"ObjType\" = '17'
+                      AND IFNULL(t0.\"U_CANCEL\", 'N') <> 'Y'
+                      {$whereExtra}
+                    ORDER BY t0.\"Code\" ASC
+                ";
+
+                $rs = odbc_exec($conn, $sql);
+                if ($rs) {
+                    while ($r = odbc_fetch_array($rs)) {
+                        $vales[] = [
+                            'Code' => trim($this->toUtf8($r['Code'] ?? '')),
+                            'Almacen' => trim($this->toUtf8($r['Almacen'] ?? '')),
+                            'NumVale' => trim($this->toUtf8($r['NumVale'] ?? '')),
+                            'DocNum' => trim($this->toUtf8($r['DocNum'] ?? $docNum)),
+                            'Cliente' => trim($this->toUtf8($r['Cliente'] ?? '')),
+                            'CardName' => trim($this->toUtf8($r['CardName'] ?? '')),
+                            'Consignatario' => trim($this->toUtf8($r['Consignatario'] ?? '')),
+                            'ItemName' => trim($this->toUtf8($r['ItemName'] ?? '')),
+                            'Cant' => (float) ($r['Cant'] ?? 0),
+                            'UomCode' => trim($this->toUtf8($r['UomCode'] ?? '')),
+                            'DocDate' => trim((string) ($r['DocDate'] ?? date('d/m/Y'))),
+                            'Destino' => trim($this->toUtf8($r['Destino'] ?? 'RECOGE EN PLANTA')),
+                            'Vence' => trim($this->toUtf8($r['Vence'] ?? '30 DIAS')),
+                            'Nota' => trim($this->toUtf8($r['Nota'] ?? '')),
+                            'Telefono' => trim($this->toUtf8($r['Telefono'] ?? '')),
+                            'Impreso' => strtoupper(trim((string) ($r['Impreso'] ?? 'N'))),
+                        ];
+                    }
+                    odbc_free_result($rs);
+                }
+            } finally {
+                odbc_close($conn);
+            }
+        } catch (Throwable $e) {
+            return $this->response
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Error consultando vales en SAP: ' . $e->getMessage());
+        }
+
+        if (empty($vales)) {
+            return $this->response
+                            ->setStatusCode(404)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('No hay vales pendientes por imprimir para esta Orden de Venta.');
+        }
+
+        $yaImpresos = array_values(array_filter($vales, fn($v) => $v['Impreso'] === 'Y'));
+        if ($markPrinted && !empty($yaImpresos) && !has_permission('sapvouchers') && !in_groups('super-admin')) {
+            $foliosImp = implode(', ', array_column($yaImpresos, 'NumVale'));
+            return $this->response
+                            ->setStatusCode(403)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody("Los vales ({$foliosImp}) ya fueron impresos anteriormente. Habilita reimpresión primero.");
+        }
+
+        $rutasLogo = [
+            'writable/templates/vales/logoReportes.png',
+            'writable/templates/quotes/logoReportes.png',
+            'public/img/logoReportes.png',
+            'public/images/logoReportes.png',
+        ];
+        if (!empty($datosEmpresa['logo'])) {
+            array_unshift($rutasLogo, 'public/images/logo/' . $datosEmpresa['logo']);
+        }
+        $logoPath = $this->prepararImagenTCPDF($rutasLogo, 'pdf_vale_logo_' . $idEmpresa);
+        $logoHtml = $logoPath ? '<img src="' . $logoPath . '" style="width:90px;">' : '';
+
+        $cardsHtml = [];
+        foreach ($vales as $v) {
+            $reemplazos = [
+                '{{LOGO_HEADER_HTML}}' => $logoHtml,
+                '{{TELEFONO}}' => esc($v['Telefono']),
+                '{{ALMACEN}}' => esc($v['Almacen']),
+                '{{NUM_VALE}}' => esc($v['NumVale']),
+                '{{DOCNUM}}' => esc($v['DocNum']),
+                '{{CARDCODE}}' => esc($v['Cliente']),
+                '{{CARDNAME}}' => esc($v['CardName']),
+                '{{CONSIGNATARIO}}' => esc($v['Consignatario']),
+                '{{ITEMNAME}}' => esc($v['ItemName']),
+                '{{CANTIDAD}}' => number_format($v['Cant'], 2, '.', ''),
+                '{{UOM}}' => esc($v['UomCode']),
+                '{{FECHA}}' => esc($v['DocDate']),
+                '{{DESTINO}}' => esc($v['Destino']),
+                '{{VIGENCIA}}' => esc($v['Vence']),
+                '{{NOTA}}' => esc($v['Nota']),
+            ];
+
+            $cardsHtml[] = strtr($templateCard, $reemplazos);
+        }
+
+        if ($markPrinted) {
+            $pendientesMarcar = array_values(array_filter($vales, fn($v) => $v['Impreso'] !== 'Y'));
+            if (!empty($pendientesMarcar)) {
+                try {
+                    $session = $this->openServiceLayerSession($idEmpresa);
+                    $fechaIso = date('Y-m-d');
+                    $fechaCompacta = date('Ymd');
+
+                    try {
+                        foreach ($pendientesMarcar as $vp) {
+                            try {
+                                $this->patchValeInfoSL($session, $vp['Code'], [
+                                    'U_IMP' => 'Y',
+                                    'U_DOCDATEIMP' => $fechaIso,
+                                ]);
+                            } catch (Throwable $eDate) {
+                                $this->patchValeInfoSL($session, $vp['Code'], [
+                                    'U_IMP' => 'Y',
+                                    'U_DOCDATEIMP' => $fechaCompacta,
+                                ]);
+                            }
+                        }
+                    } finally {
+                        $this->closeServiceLayerSession($session);
+                    }
+
+                    $this->orderLogModel->record([
+                        'idOrder' => $idOrder,
+                        'uuidOrder' => $order['UUID'] ?? null,
+                        'sapDocEntry' => $docEntry,
+                        'sapDocNum' => (int) $docNum,
+                        'action' => 'VALES_PRINT',
+                        'description' => 'Se imprimieron ' . count($pendientesMarcar) . ' vale(s): ' . implode(', ', array_column($pendientesMarcar, 'NumVale')),
+                    ]);
+                } catch (Throwable $e) {
+                    log_message('error', 'Error marcando U_IMP=Y en vales: ' . $e->getMessage());
+                    return $this->response
+                                    ->setStatusCode(500)
+                                    ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                                    ->setBody('No se pudieron marcar los vales como impresos en SAP: ' . $e->getMessage());
+                }
+            }
+        }
+
+        $pdf = new \TCPDF('P', 'mm', 'LETTER', true, 'UTF-8', false);
+        $pdf->setPrintHeader(false);
+        $pdf->setPrintFooter(false);
+        $pdf->SetMargins(6, 7, 6);
+        $pdf->SetAutoPageBreak(false, 7);
+
+        $paginas = array_chunk($cardsHtml, 6);
+        foreach ($paginas as $cardsPagina) {
+            $pdf->AddPage();
+            $pares = array_chunk($cardsPagina, 2);
+
+            foreach ($pares as $par) {
+                $izq = $par[0];
+                $der = $par[1] ?? null;
+
+                $celdaDer = ($der !== null) ? '<td style="width:49%; border:1px solid #000000; padding:5px; vertical-align:top;">' . $der . '</td>' : '<td style="width:49%; border:none; padding:5px;">&nbsp;</td>';
+
+                $filaHtml = '
+                    <table cellpadding="0" cellspacing="0" border="0" style="width:100%;">
+                        <tr>
+                            <td style="width:49%; border:1px solid #000000; padding:5px; vertical-align:top;">' . $izq . '</td>
+                            <td style="width:2%; border:none;">&nbsp;</td>
+                            ' . $celdaDer . '
+                        </tr>
+                    </table>
+                    <div style="height:5mm; font-size:2pt;">&nbsp;</div>
+                ';
+
+                $pdf->writeHTML($filaHtml, true, false, false, false, '');
+            }
+        }
+
+        if (ob_get_length()) {
+            ob_end_clean();
+        }
+
+        $fileName = "VALES_OV_{$docNum}.pdf";
+        $pdfBinary = $pdf->Output($fileName, 'S');
+        $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
+
+        return $this->response
+                        ->setStatusCode(200)
+                        ->setHeader('Content-Type', 'application/pdf')
+                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
+                        ->setHeader('Content-Length', (string) strlen($pdfBinary))
+                        ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                        ->setHeader('Pragma', 'no-cache')
+                        ->setHeader('Expires', '0')
+                        ->setBody($pdfBinary);
+    }
+
+    private function cargarPlantillaVale(string $fileName): string {
+        $clean = basename($fileName);
+        if (!preg_match('/^[a-zA-Z0-9_\-\.]+\.html$/', $clean)) {
+            return '';
+        }
+
+        $path = WRITEPATH . 'templates/vales/' . $clean;
+        if (!is_file($path)) {
+            return '';
+        }
+
+        $content = (string) file_get_contents($path);
+        if (preg_match('/<\?(php|=)?|<script\b/i', $content)) {
+            return '';
+        }
+
+        return $content;
+    }
+
+    private function prepararImagenTCPDF(array $rutasRelativas, string $cachePrefix): string {
+        $archivoOrigen = '';
+        foreach ($rutasRelativas as $rel) {
+            $candidatoRoot = ROOTPATH . ltrim($rel, '/\\');
+            $candidatoFc = FCPATH . ltrim(preg_replace('#^public/#', '', $rel), '/\\');
+
+            if (is_file($candidatoRoot)) {
+                $archivoOrigen = $candidatoRoot;
+                break;
+            }
+            if (is_file($candidatoFc)) {
+                $archivoOrigen = $candidatoFc;
+                break;
+            }
+        }
+
+        if ($archivoOrigen === '') {
+            return '';
+        }
+
+        $publicCacheDir = rtrim(FCPATH, '/\\') . '/images/logo/';
+        if (!is_dir($publicCacheDir)) {
+            @mkdir($publicCacheDir, 0775, true);
+        }
+
+        $destinoJpg = $publicCacheDir . $cachePrefix . '.jpg';
+
+        if (!is_file($destinoJpg) || filemtime($archivoOrigen) > filemtime($destinoJpg)) {
+            if (function_exists('imagecreatefromstring')) {
+                $raw = @file_get_contents($archivoOrigen);
+                $srcImg = $raw ? @imagecreatefromstring($raw) : false;
+                if ($srcImg !== false) {
+                    $w = imagesx($srcImg);
+                    $h = imagesy($srcImg);
+                    $canvas = imagecreatetruecolor($w, $h);
+                    $white = imagecolorallocate($canvas, 255, 255, 255);
+                    imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
+                    imagecopy($canvas, $srcImg, 0, 0, 0, 0, $w, $h);
+                    @imagejpeg($canvas, $destinoJpg, 95);
+                    imagedestroy($srcImg);
+                    imagedestroy($canvas);
+                }
+            }
+
+            if (!is_file($destinoJpg)) {
+                $ext = pathinfo($archivoOrigen, PATHINFO_EXTENSION) ?: 'png';
+                $destinoCopia = $publicCacheDir . $cachePrefix . '.' . $ext;
+                @copy($archivoOrigen, $destinoCopia);
+                return is_file($destinoCopia) ? $destinoCopia : $archivoOrigen;
+            }
+        }
+
+        return $destinoJpg;
+    }
+
+    private function patchValeInfoSL(array $session, string $code, array $payload): void {
+        $codeTrim = trim($code);
+        $isIntKey = (bool) preg_match('/^\d+$/', $codeTrim);
+
+        $primaryEndpoint = $isIntKey ? "U_VALESINFO({$codeTrim})" : "U_VALESINFO('" . rawurlencode($codeTrim) . "')";
+        $fallbackEndpoint = $isIntKey ? "U_VALESINFO('" . rawurlencode($codeTrim) . "')" : null;
+
+        try {
+            $this->callServiceLayerWithSession($session, 'PATCH', $primaryEndpoint, $payload);
+        } catch (Throwable $e) {
+            if ($fallbackEndpoint !== null && stripos($e->getMessage(), 'query syntax') !== false) {
+                $this->callServiceLayerWithSession($session, 'PATCH', $fallbackEndpoint, $payload);
+                return;
+            }
+            throw $e;
+        }
+    }
+
     // =========================================================================
     // 11. CONEXIONES ODBC Y SERVICE LAYER (SESIÓN REUTILIZABLE + PATCH/204)
     // =========================================================================
@@ -4113,28 +4499,5 @@ class SalesOrdersSAPController extends BaseController {
             return (string) $value;
         }
         return mb_convert_encoding((string) $value, 'UTF-8', 'ISO-8859-1');
-    }
-
-    private function getPriceListNameByNum(array $empresa, int $listNum): string {
-        if ($listNum <= 0) {
-            return '';
-        }
-
-        $conn = $this->connectSAPODBC($empresa); // usa tu mismo helper ODBC existente
-        if (!$conn) {
-            return '';
-        }
-
-        $schema = $this->sanitizeSchema($empresa['companyDB'] ?? '');
-        $sql = "SELECT \"ListName\" FROM \"{$schema}\".\"OPLN\" WHERE \"ListNum\" = {$listNum}";
-        $rs = @odbc_exec($conn, $sql);
-        $name = '';
-
-        if ($rs && odbc_fetch_row($rs)) {
-            $name = trim((string) odbc_result($rs, 'ListName'));
-        }
-
-        @odbc_close($conn);
-        return $name;
     }
 }

@@ -55,7 +55,11 @@
     }
 </style>
 
-<?php $isReadOnly = ((int) ($sapSynced ?? 0) === 1); ?>
+<?php
+$isReadOnly           = ((int) ($sapSynced ?? 0) === 1);
+$orderStatus          = strtoupper((string) ($status ?? 'BOR'));
+$canAuthorizeDiscount = !empty($canAuthorizeDiscount);
+?>
 <input type="hidden" class="txt_csrfname" name="<?= csrf_token() ?>" value="<?= csrf_hash() ?>">
 
 <div class="row">
@@ -68,6 +72,12 @@
                     </h3>
                     <?php if ($isReadOnly) : ?>
                         <span class="badge badge-success ml-2"><i class="fas fa-check-circle"></i> Sincronizada SAP #<?= esc($sapDocNum) ?></span>
+                    <?php elseif ($orderStatus === 'AUT') : ?>
+                        <span class="badge badge-danger ml-2"><i class="fas fa-user-shield"></i> Pendiente de Autorización (AUT)</span>
+                    <?php elseif ($orderStatus === 'APR') : ?>
+                        <span class="badge badge-info ml-2"><i class="fas fa-check-double"></i> Descuento Autorizado (APR)</span>
+                    <?php elseif ($orderStatus === 'REJ') : ?>
+                        <span class="badge badge-dark ml-2"><i class="fas fa-times-circle"></i> Descuento Rechazado (REJ)</span>
                     <?php else : ?>
                         <span class="badge badge-warning ml-2"><i class="fas fa-edit"></i> Borrador Local</span>
                     <?php endif; ?>
@@ -92,7 +102,6 @@
                     <input type="hidden" id="seriesName" name="seriesName" value="<?= esc($seriesName) ?>">
                     <input type="hidden" id="namePriceList" name="namePriceList" value="<?= esc($namePriceList) ?>">
                     <input type="hidden" id="groupNumName" name="groupNumName" value="<?= esc($groupNumName) ?>">
-                    <input type="hidden" id="cardName" name="cardName" value="<?= esc($cardName) ?>">
                     <input type="hidden" id="baseType" name="baseType" value="<?= esc($baseType) ?>">
                     <input type="hidden" id="baseEntry" name="baseEntry" value="<?= esc($baseEntry) ?>">
                     <input type="hidden" id="baseDocNum" name="baseDocNum" value="<?= esc($baseDocNum) ?>">
@@ -111,6 +120,51 @@
                             </button>
                         <?php endif; ?>
                     </div>
+
+                    <!-- Banner de estatus de autorización guardado -->
+                    <?php if (!$isReadOnly && $orderStatus === 'AUT') : ?>
+                        <div class="alert alert-warning py-2 px-3 mb-2 d-flex flex-wrap justify-content-between align-items-center">
+                            <div class="small">
+                                <i class="fas fa-user-shield mr-1"></i>
+                                <strong>Pendiente de Autorización de Descuento:</strong>
+                                <?= esc($auth_notes ?? 'El descuento supera el límite U_DesMax del almacén.') ?>
+                            </div>
+                            <?php if ($canAuthorizeDiscount && (int) ($idOrder ?? 0) > 0) : ?>
+                                <div class="mt-2 mt-md-0">
+                                    <button type="button" id="btnAutorizarOrdenForm" class="btn btn-success btn-xs mr-1">
+                                        <i class="fas fa-check mr-1"></i> Autorizar Descuento
+                                    </button>
+                                    <button type="button" id="btnRechazarOrdenForm" class="btn btn-danger btn-xs">
+                                        <i class="fas fa-times mr-1"></i> Rechazar
+                                    </button>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    <?php elseif (!$isReadOnly && $orderStatus === 'APR') : ?>
+                        <div class="alert alert-success py-2 px-3 mb-2 small">
+                            <i class="fas fa-check-double mr-1"></i>
+                            <strong>Descuento Autorizado</strong>
+                            <?php if (!empty($authorized_by_name)) : ?>
+                                por <strong><?= esc($authorized_by_name) ?></strong>
+                            <?php endif; ?>
+                            <?php if (!empty($authorized_at)) : ?>
+                                el <?= esc($authorized_at) ?>
+                            <?php endif; ?>
+                            <?php if (!empty($auth_notes)) : ?>
+                                — <?= esc($auth_notes) ?>
+                            <?php endif; ?>
+                            <br><span class="text-muted">Si un usuario sin permiso modifica el borrador manteniendo o subiendo el descuento sobre el límite, volverá a requerir autorización.</span>
+                        </div>
+                    <?php elseif (!$isReadOnly && $orderStatus === 'REJ') : ?>
+                        <div class="alert alert-danger py-2 px-3 mb-2 small">
+                            <i class="fas fa-ban mr-1"></i>
+                            <strong>Solicitud de Descuento Rechazada:</strong>
+                            <?= esc($auth_notes ?? 'Ajusta el descuento dentro del límite permitido para continuar.') ?>
+                        </div>
+                    <?php endif; ?>
+
+                    <!-- Alerta dinámica en vivo cuando el descuento capturado rebasa OWHS.U_DesMax -->
+                    <div id="alertDescuentoMax" class="alert alert-warning py-2 px-3 mb-2 small d-none"></div>
 
                     <!-- =========================================================
                          CABECERA ESTILO SAP (IZQUIERDA: CLIENTE/PAGO | DERECHA: FECHAS/FISCAL)
@@ -150,8 +204,8 @@
                             </div>
 
                             <div class="form-row">
-                                <div class="form-group col-md-8">
-                                    <label class="mb-0 small font-weight-bold">Cliente SAP (`OCRD`)</label>
+                                <div class="form-group col-md-6">
+                                    <label class="mb-0 small font-weight-bold">Cliente SAP (`CardCode`)</label>
                                     <select class="form-control form-control-sm select2" id="cardCode" name="cardCode" required style="width:100%;" <?= $isReadOnly ? 'disabled' : '' ?>>
                                         <?php if (!empty($cardCode)) : ?>
                                             <option value="<?= esc($cardCode) ?>" selected><?= esc($cardCode) ?> - <?= esc($cardName) ?></option>
@@ -160,27 +214,32 @@
                                         <?php endif; ?>
                                     </select>
                                 </div>
-                                <div class="form-group col-md-4">
-                                    <label class="mb-0 small font-weight-bold">Persona de Contacto</label>
-                                    <select class="form-control form-control-sm select2" id="cntctCode" name="cntctCode" style="width:100%;" <?= $isReadOnly ? 'disabled' : '' ?>>
-                                        <option value="">-- Sin contacto --</option>
-                                    </select>
+                                <div class="form-group col-md-6">
+                                    <label class="mb-0 small font-weight-bold">Nombre (`CardName` en ORDR)</label>
+                                    <input type="text" class="form-control form-control-sm" id="cardName" name="cardName" maxlength="100"
+                                           value="<?= esc($cardName) ?>" placeholder="Nombre editable del cliente en la orden..." required <?= $isReadOnly ? 'readonly' : '' ?>>
                                 </div>
                             </div>
 
                             <div class="form-row">
-                                <div class="form-group col-md-4 col-sm-6">
-                                    <label class="mb-0 small">No. Referencia Cliente</label>
+                                <div class="form-group col-md-3 col-sm-6">
+                                    <label class="mb-0 small font-weight-bold">Contacto</label>
+                                    <select class="form-control form-control-sm select2" id="cntctCode" name="cntctCode" style="width:100%;" <?= $isReadOnly ? 'disabled' : '' ?>>
+                                        <option value="">-- Sin contacto --</option>
+                                    </select>
+                                </div>
+                                <div class="form-group col-md-3 col-sm-6">
+                                    <label class="mb-0 small">No. Ref. Cliente</label>
                                     <input type="text" class="form-control form-control-sm" id="numAtCard" name="numAtCard" value="<?= esc($numAtCard) ?>" placeholder="OC / Referencia" <?= $isReadOnly ? 'readonly' : '' ?>>
                                 </div>
-                                <div class="form-group col-md-4 col-sm-6">
-                                    <label class="mb-0 small font-weight-bold">Condiciones de Pago (`OCTG`)</label>
+                                <div class="form-group col-md-3 col-sm-6">
+                                    <label class="mb-0 small font-weight-bold">Condiciones (`OCTG`)</label>
                                     <select class="form-control form-control-sm select2" id="groupNum" name="groupNum" style="width:100%;" <?= $isReadOnly ? 'disabled' : '' ?>>
                                         <option value="">Cargando...</option>
                                     </select>
                                 </div>
-                                <div class="form-group col-md-4 col-sm-12">
-                                    <label class="mb-0 small font-weight-bold">Forma de Pago (`OPYM`)</label>
+                                <div class="form-group col-md-3 col-sm-6">
+                                    <label class="mb-0 small font-weight-bold">Forma Pago (`OPYM`)</label>
                                     <select class="form-control form-control-sm select2" id="paymentMethod" name="paymentMethod" style="width:100%;" <?= $isReadOnly ? 'disabled' : '' ?>>
                                         <option value="">Cargando...</option>
                                     </select>
@@ -189,7 +248,10 @@
 
                             <div class="form-row">
                                 <div class="form-group col-md-4 col-sm-6">
-                                    <label class="mb-0 small font-weight-bold">Almacén Cabecera (`U_WhsCode`)</label>
+                                    <label class="mb-0 small font-weight-bold">
+                                        Almacén (`U_WhsCode`)
+                                        <span id="lblWhsDesMax" class="badge badge-light border ml-1"></span>
+                                    </label>
                                     <select class="form-control form-control-sm select2" id="whsCode" name="whsCode" style="width:100%;" <?= $isReadOnly ? 'disabled' : '' ?>>
                                         <option value="">Cargando almacenes...</option>
                                     </select>
@@ -500,6 +562,7 @@
         </div>
     </div>
 </div>
+
 <!-- =========================================================================
      MODAL A: CATÁLOGO DE ARTÍCULOS SAP (CON STOCK Y BANDERA DE VALE)
      ========================================================================= -->
@@ -584,6 +647,11 @@
     var isInitializing = true;
     var isUpdatingLineFromTotal = false;
 
+    var canAuthorizeDiscount = <?= $canAuthorizeDiscount ? 'true' : 'false' ?>;
+    var savedOrderStatus     = "<?= esc($orderStatus) ?>";
+    var savedAuthMaxApplied  = <?= (isset($auth_max_applied) && $auth_max_applied !== null && $auth_max_applied !== '') ? (float) $auth_max_applied : 'null' ?>;
+    var lastDiscountEval     = { required: false, approved: false, violations: [], maxApplied: 0 };
+
     var savedState = {
         idOrder: <?= (int) ($idOrder ?? 0) ?>,
         idSucursal: "<?= esc($idSucursal ?? 0) ?>",
@@ -629,10 +697,10 @@
 
     function escHtml(str) {
         return String(str ?? '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
     }
 
     function buildOptionsHtml(list, selectedVal, emptyLabel) {
@@ -643,8 +711,7 @@
         (list || []).forEach(function (item) {
             var id = String(item.id ?? '');
             var isSel = (id === sel && sel !== '');
-            if (isSel)
-                found = true;
+            if (isSel) found = true;
             var extraAttr = (item.rate !== undefined) ? ` data-rate="${item.rate}"` : '';
             html += `<option value="${escHtml(id)}"${extraAttr}${isSel ? ' selected' : ''}>${escHtml(item.text || id)}</option>`;
         });
@@ -658,16 +725,151 @@
     function getDefaultTaxCodeByRate(rate) {
         var r = parseFloat(rate);
         var match = (catalogsSAP.impuestos || []).find(t => Math.abs(parseFloat(t.rate) - r) < 0.01);
-        if (match)
-            return match.id;
+        if (match) return match.id;
         return r === 8 ? 'IVA8' : (r === 0 ? 'IVA0' : 'IVA16');
     }
 
     function getTaxRateByCode(code) {
         var match = (catalogsSAP.impuestos || []).find(t => String(t.id) === String(code));
-        if (match)
-            return parseFloat(match.rate) || 0;
+        if (match) return parseFloat(match.rate) || 0;
         return parseFloat($('#porcIva').val()) || 0;
+    }
+
+    function getWhsDesMax(whsCode) {
+        var code = String(whsCode || '').trim();
+        if (!code) return null;
+        var match = (catalogsSAP.almacenes || []).find(function (a) {
+            return String(a.id) === code;
+        });
+        if (!match || match.desMax === null || match.desMax === undefined || match.desMax === '') {
+            return null;
+        }
+        var num = parseFloat(match.desMax);
+        return isNaN(num) ? null : num;
+    }
+
+    function updateWhsDesMaxBadge() {
+        var whs = $('#whsCode').val();
+        var lim = getWhsDesMax(whs);
+        var $badge = $('#lblWhsDesMax');
+        if (!whs) {
+            $badge.text('').removeClass('badge-info badge-light');
+        } else if (lim !== null) {
+            $badge.text('Desc. máx: ' + lim.toFixed(2) + '%')
+                  .removeClass('badge-light').addClass('badge-info');
+        } else {
+            $badge.text('Sin límite desc.')
+                  .removeClass('badge-info').addClass('badge-light');
+        }
+    }
+
+    function evaluarLimiteDescuentoUI() {
+        updateWhsDesMaxBadge();
+        if (isReadOnly) return;
+
+        var headerWhs  = ($('#whsCode').val() || '').trim();
+        var headerDisc = Math.max(0, Math.min(100, parseFloat($('#descuentoPrcnt').val()) || 0));
+        var violations = [];
+        var maxApplied = headerDisc;
+        var headerViolated = false;
+
+        $('#descuentoPrcnt').removeClass('is-invalid');
+        $('#tbodyLineasOrden tr.linea-orden .linea-desc').removeClass('is-invalid');
+
+        $('#tbodyLineasOrden tr.linea-orden').each(function (idx) {
+            var $tr      = $(this);
+            var lineWhs  = ($tr.find('.linea-whs').val() || '').trim() || headerWhs;
+            var lineDisc = Math.max(0, Math.min(100, parseFloat($tr.find('.linea-desc').val()) || 0));
+            var clave    = $tr.find('.linea-clave').val() || ('Renglón ' + (idx + 1));
+
+            // Descuento efectivo compuesto: línea + cabecera
+            var effDisc = (1 - (1 - (lineDisc / 100)) * (1 - (headerDisc / 100))) * 100;
+            effDisc = Math.round(effDisc * 10000) / 10000;
+
+            if (effDisc > maxApplied) {
+                maxApplied = effDisc;
+            }
+
+            var lim = getWhsDesMax(lineWhs);
+            if (lim !== null && effDisc > (lim + 0.0001)) {
+                violations.push(
+                    `${escHtml(clave)} (Alm. <strong>${escHtml(lineWhs)}</strong>): <strong>${effDisc.toFixed(2)}%</strong> &gt; límite ${lim.toFixed(2)}%`
+                );
+                $tr.find('.linea-desc').addClass('is-invalid');
+                if (headerDisc > 0) {
+                    headerViolated = true;
+                }
+            }
+        });
+
+        // Respaldo si solo hay descuento en cabecera
+        if (!violations.length && headerWhs) {
+            var limHdr = getWhsDesMax(headerWhs);
+            if (limHdr !== null && headerDisc > (limHdr + 0.0001)) {
+                violations.push(
+                    `Descuento cabecera (Alm. <strong>${escHtml(headerWhs)}</strong>): <strong>${headerDisc.toFixed(2)}%</strong> &gt; límite ${limHdr.toFixed(2)}%`
+                );
+                headerViolated = true;
+            }
+        }
+
+        if (headerViolated) {
+            $('#descuentoPrcnt').addClass('is-invalid');
+        }
+
+        var required = violations.length > 0;
+        var alreadyApproved = (
+            required
+            && savedOrderStatus === 'APR'
+            && savedAuthMaxApplied !== null
+            && maxApplied <= (savedAuthMaxApplied + 0.0001)
+        );
+
+        lastDiscountEval = {
+            required:   required,
+            approved:   alreadyApproved,
+            violations: violations,
+            maxApplied: maxApplied
+        };
+
+        var $alert   = $('#alertDescuentoMax');
+        var $btnSave = $('#btnGuardarOrder');
+        var $btnSend = $('#btnGuardarYEnviarSAP');
+
+        if (!required) {
+            $alert.addClass('d-none').html('');
+            $btnSave.html('<i class="fas fa-save mr-1"></i> Guardar Borrador');
+            $btnSend.prop('disabled', false).attr('title', '');
+            return;
+        }
+
+        var listHtml = '<ul class="mb-0 pl-3">' + violations.map(v => '<li>' + v + '</li>').join('') + '</ul>';
+
+        if (canAuthorizeDiscount) {
+            $alert.removeClass('d-none alert-warning alert-danger').addClass('alert-info').html(
+                '<i class="fas fa-user-check mr-1"></i> <strong>Descuento sobre límite <code>U_DesMax</code> detectado:</strong> ' +
+                'cuentas con permiso <code>salesOrdersSAP-authorize</code>, por lo que se aprobará automáticamente al guardar o enviar a SAP.' +
+                listHtml
+            );
+            $btnSave.html('<i class="fas fa-check-double mr-1"></i> Guardar y Autorizar');
+            $btnSend.prop('disabled', false).attr('title', '');
+        } else if (alreadyApproved) {
+            $alert.removeClass('d-none alert-warning alert-danger').addClass('alert-info').html(
+                '<i class="fas fa-check-circle mr-1"></i> <strong>Descuento dentro del porcentaje ya autorizado (' + savedAuthMaxApplied.toFixed(2) + '%):</strong> ' +
+                'puedes enviarla directamente a SAP sin perder la autorización.' +
+                listHtml
+            );
+            $btnSave.html('<i class="fas fa-save mr-1"></i> Guardar Borrador');
+            $btnSend.prop('disabled', false).attr('title', '');
+        } else {
+            $alert.removeClass('d-none alert-info alert-danger').addClass('alert-warning').html(
+                '<i class="fas fa-exclamation-triangle mr-1"></i> <strong>Requiere Autorización de Descuento:</strong> ' +
+                'el porcentaje rebasa <code>OWHS.U_DesMax</code>. Guarda el borrador para enviarlo a estatus <strong>AUT (Pendiente de Autorización)</strong>.' +
+                listHtml
+            );
+            $btnSave.html('<i class="fas fa-user-shield mr-1"></i> Guardar y Solicitar Autorización');
+            $btnSend.prop('disabled', true).attr('title', 'Requiere autorización de descuento antes de enviarse a SAP');
+        }
     }
 
     $(document).ready(function () {
@@ -704,8 +906,7 @@
         // EVENTOS DE CABECERA
         // =====================================================================
         $('#idEmpresa').on('change', function () {
-            if (isInitializing)
-                return;
+            if (isInitializing) return;
             savedState.idSucursal = "0";
             savedState.seriesSAP = "";
             savedState.whsCode = "";
@@ -714,16 +915,12 @@
         });
 
         $('#idSucursal').on('change', function () {
-            if (isInitializing)
-                return;
+            if (isInitializing) return;
             var $opt = $(this).find('option:selected');
             var porcIva = $opt.attr('data-iva');
             var bplId = $opt.attr('data-bpl');
-            if (bplId)
-                $('#bplIdSAP').val(bplId);
-            if (porcIva !== undefined) {
-                $('#porcIva').val(porcIva);
-            }
+            if (bplId) $('#bplIdSAP').val(bplId);
+            if (porcIva !== undefined) $('#porcIva').val(porcIva);
 
             if (!isInitializing) {
                 $('#cardCode').val(null).trigger('change');
@@ -738,12 +935,14 @@
             $('#seriesName').val(sName);
         });
 
+        $('#whsCode').on('change', function () {
+            recalcularTotales();
+        });
+
         $('#cardCode').on('select2:select', function (e) {
             var d = e.params.data || {};
-            if (d.cardName)
-                $('#cardName').val(d.cardName);
-            if (d.rfc !== undefined)
-                $('#rfc').val(d.rfc);
+            if (d.cardName) $('#cardName').val(d.cardName);
+            if (d.rfc !== undefined) $('#rfc').val(d.rfc);
         });
 
         $('#idPriceList').on('change', function () {
@@ -755,11 +954,9 @@
         });
 
         $('#cardCode').on('change', function () {
-            if (isInitializing)
-                return;
+            if (isInitializing) return;
             var code = $(this).val();
-            if (!code)
-                return;
+            if (!code) return;
             cargarDatosClienteSAP(code, false);
         });
 
@@ -793,8 +990,7 @@
 
         // Edición inversa en Importe Total hacia abajo -> calcula % Desc
         $(document).on('change blur', '.linea-total', function () {
-            if (isReadOnly || isUpdatingLineFromTotal)
-                return;
+            if (isReadOnly || isUpdatingLineFromTotal) return;
 
             var $tr = $(this).closest('tr.linea-orden');
             var qty = parseFloat($tr.find('.linea-cant').val()) || 0;
@@ -830,7 +1026,11 @@
             recalcularTotales();
         });
 
-        $(document).on('change keyup', '.linea-desc-txt, .linea-whs, .linea-proy, .linea-dim1, .linea-dim2, .linea-dim3', function () {
+        $(document).on('change', '.linea-whs', function () {
+            recalcularTotales();
+        });
+
+        $(document).on('change keyup', '.linea-desc-txt, .linea-proy, .linea-dim1, .linea-dim2, .linea-dim3', function () {
             serializarPartidas();
         });
 
@@ -907,8 +1107,8 @@
 
                 res.data.forEach(function (q) {
                     var linkedWarn = parseInt(q.LinkedOrders || 0) > 0
-                            ? `<span class="badge badge-danger ml-1" title="Ya tiene ${q.LinkedOrders} pedido(s) ligado(s)">Ligada (${q.LinkedOrders})</span>`
-                            : `<span class="badge badge-success ml-1">Libre</span>`;
+                        ? `<span class="badge badge-danger ml-1" title="Ya tiene ${q.LinkedOrders} pedido(s) ligado(s)">Ligada (${q.LinkedOrders})</span>`
+                        : `<span class="badge badge-success ml-1">Libre</span>`;
 
                     tbody.append(`
                         <tr>
@@ -957,34 +1157,21 @@
                 $('#lblBaseEntry').text(h.baseEntry || docEntry);
                 $('#bannerBaseQuote').removeClass('d-none').addClass('d-flex');
 
-                if (h.numAtCard)
-                    $('#numAtCard').val(h.numAtCard);
-                if (h.groupNum)
-                    $('#groupNum').val(String(h.groupNum)).trigger('change');
-                if (h.paymentMethod)
-                    $('#paymentMethod').val(h.paymentMethod).trigger('change');
-                if (h.slpCode)
-                    $('#slpCodeSAP').val(String(h.slpCode)).trigger('change');
-                if (h.ownerCode)
-                    $('#ownerCodeSAP').val(String(h.ownerCode)).trigger('change');
-                if (h.proyecto)
-                    $('#proyecto').val(h.proyecto).trigger('change');
-                if (h.whsCode)
-                    $('#whsCode').val(h.whsCode).trigger('change');
-                if (h.tipoVenta)
-                    $('#tipoVenta').val(h.tipoVenta);
-                if (h.usoCFDI)
-                    $('#usoCFDI').val(h.usoCFDI).trigger('change');
-                if (h.regimenFiscal)
-                    $('#regimenFiscal').val(h.regimenFiscal).trigger('change');
-                if (h.metodoPago)
-                    $('#metodoPago').val(h.metodoPago);
-                if (h.timbrar)
-                    $('#timbrar').val(h.timbrar);
-                if (h.discPrcnt !== undefined)
-                    $('#descuentoPrcnt').val(h.discPrcnt);
-                if (h.comments)
-                    $('#observaciones').val(h.comments);
+                if (h.cardName) $('#cardName').val(h.cardName);
+                if (h.numAtCard) $('#numAtCard').val(h.numAtCard);
+                if (h.groupNum) $('#groupNum').val(String(h.groupNum)).trigger('change');
+                if (h.paymentMethod) $('#paymentMethod').val(h.paymentMethod).trigger('change');
+                if (h.slpCode) $('#slpCodeSAP').val(String(h.slpCode)).trigger('change');
+                if (h.ownerCode) $('#ownerCodeSAP').val(String(h.ownerCode)).trigger('change');
+                if (h.proyecto) $('#proyecto').val(h.proyecto).trigger('change');
+                if (h.whsCode) $('#whsCode').val(h.whsCode).trigger('change');
+                if (h.tipoVenta) $('#tipoVenta').val(h.tipoVenta);
+                if (h.usoCFDI) $('#usoCFDI').val(h.usoCFDI).trigger('change');
+                if (h.regimenFiscal) $('#regimenFiscal').val(h.regimenFiscal).trigger('change');
+                if (h.metodoPago) $('#metodoPago').val(h.metodoPago);
+                if (h.timbrar) $('#timbrar').val(h.timbrar);
+                if (h.discPrcnt !== undefined) $('#descuentoPrcnt').val(h.discPrcnt);
+                if (h.comments) $('#observaciones').val(h.comments);
 
                 $('#tbodyLineasOrden').empty();
                 (res.lines || []).forEach(function (l) {
@@ -1006,6 +1193,84 @@
         });
 
         // =====================================================================
+        // AUTORIZAR / RECHAZAR DESDE EL FORMULARIO
+        // =====================================================================
+        $('#btnAutorizarOrdenForm').on('click', function () {
+            var idOrder = parseInt($('#idOrder').val(), 10) || 0;
+            if (!idOrder) return;
+
+            Swal.fire({
+                title: '¿Autorizar descuento de esta Orden?',
+                input: 'text',
+                inputLabel: 'Comentario de autorización (opcional)',
+                inputPlaceholder: 'Ej. Autorizado por volumen',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#28a745',
+                confirmButtonText: 'Sí, autorizar',
+                cancelButtonText: 'Cancelar'
+            }).then(function (r) {
+                if (r.dismiss || (!r.isConfirmed && r.value === undefined)) return;
+                Swal.fire({title: 'Autorizando...', allowOutsideClick: false, didOpen: () => Swal.showLoading()});
+                $.post("<?= base_url('admin/salesOrdersSAP/authorizeOrder') ?>", csrfData({
+                    idOrder: idOrder,
+                    notes: r.value || ''
+                }), function (res) {
+                    updateCsrf(res);
+                    if (!res.error) {
+                        Swal.fire('¡Autorizada!', res.message, 'success').then(function () {
+                            window.location.reload();
+                        });
+                    } else {
+                        Swal.fire('Error', res.message, 'error');
+                    }
+                }, 'json').fail(function (xhr) {
+                    Swal.fire('Error', xhr.responseText || 'Error de comunicación.', 'error');
+                });
+            });
+        });
+
+        $('#btnRechazarOrdenForm').on('click', function () {
+            var idOrder = parseInt($('#idOrder').val(), 10) || 0;
+            if (!idOrder) return;
+
+            Swal.fire({
+                title: 'Rechazar solicitud de descuento',
+                input: 'textarea',
+                inputLabel: 'Motivo del rechazo (obligatorio)',
+                inputPlaceholder: 'Indica al vendedor qué descuento ajustar...',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                confirmButtonText: 'Rechazar',
+                cancelButtonText: 'Cancelar',
+                inputValidator: function (value) {
+                    if (!value || !value.trim()) {
+                        return 'Debes escribir el motivo del rechazo.';
+                    }
+                }
+            }).then(function (r) {
+                if (r.dismiss || (!r.isConfirmed && !r.value)) return;
+                Swal.fire({title: 'Registrando rechazo...', allowOutsideClick: false, didOpen: () => Swal.showLoading()});
+                $.post("<?= base_url('admin/salesOrdersSAP/rejectOrder') ?>", csrfData({
+                    idOrder: idOrder,
+                    notes: r.value || ''
+                }), function (res) {
+                    updateCsrf(res);
+                    if (!res.error) {
+                        Swal.fire('Rechazada', res.message, 'info').then(function () {
+                            window.location.reload();
+                        });
+                    } else {
+                        Swal.fire('Error', res.message, 'error');
+                    }
+                }, 'json').fail(function (xhr) {
+                    Swal.fire('Error', xhr.responseText || 'Error de comunicación.', 'error');
+                });
+            });
+        });
+
+        // =====================================================================
         // GUARDAR BORRADOR / GUARDAR Y ENVIAR A SAP
         // =====================================================================
         $('#formSalesOrderSAP').on('submit', function (e) {
@@ -1016,7 +1281,7 @@
         $('#btnGuardarYEnviarSAP').on('click', function () {
             Swal.fire({
                 title: '¿Guardar y enviar Orden de Venta a SAP?',
-                text: 'Primero se guardará en MariaDB y luego se enviará por Service Layer (validando oferta base si aplica).',
+                text: 'Primero se guardará en MariaDB y luego se enviará por Service Layer (validando oferta base y límite de descuento).',
                 icon: 'question',
                 showCancelButton: true,
                 confirmButtonText: 'Sí, guardar y enviar'
@@ -1027,7 +1292,8 @@
             });
         });
     });
-// =========================================================================
+
+    // =========================================================================
     // FUNCIONES DE INICIALIZACIÓN Y CATÁLOGOS
     // =========================================================================
 
@@ -1084,8 +1350,8 @@
                     var sel = (String(s.idSucursal) === String(idSucursal)) || (idSucursal == "0" && idx === 0);
                     $suc.append(new Option(s.text, s.idSucursal, sel, sel));
                     $suc.find(`option[value="${s.idSucursal}"]`)
-                            .attr('data-iva', s.porcIva)
-                            .attr('data-bpl', s.bplIdSAP);
+                        .attr('data-iva', s.porcIva)
+                        .attr('data-bpl', s.bplIdSAP);
                 });
             }
             $suc.trigger('change.select2');
@@ -1100,7 +1366,7 @@
             } else {
                 res.series.forEach(function (sr, idx) {
                     var sel = (primeraCarga && String(sr.id) === String(savedState.seriesSAP))
-                            || (!savedState.seriesSAP && idx === 0);
+                        || (!savedState.seriesSAP && idx === 0);
                     var opt = new Option(sr.text, sr.id, sel, sel);
                     $(opt).attr('data-seriesname', sr.seriesName);
                     $ser.append(opt);
@@ -1108,11 +1374,11 @@
             }
             $('#seriesName').val($('#seriesSAP option:selected').attr('data-seriesname') || '');
 
-            // 3. Almacenes
+            // 3. Almacenes (incluye desMax de OWHS.U_DesMax)
             catalogsSAP.almacenes = res.almacenes || [];
             var defaultWhs = (primeraCarga && savedState.whsCode)
-                    ? savedState.whsCode
-                    : (catalogsSAP.almacenes.length ? catalogsSAP.almacenes[0].id : '');
+                ? savedState.whsCode
+                : (catalogsSAP.almacenes.length ? catalogsSAP.almacenes[0].id : '');
             $('#whsCode').html(buildOptionsHtml(catalogsSAP.almacenes, defaultWhs, '-- Almacén --')).trigger('change.select2');
 
             // 4. Listas de precios
@@ -1122,7 +1388,7 @@
             } else {
                 res.listasPrecios.forEach(function (l, idx) {
                     var sel = (primeraCarga && String(l.id) === String(savedState.idPriceList))
-                            || ((!savedState.idPriceList || savedState.idPriceList == "0") && idx === 0);
+                        || ((!savedState.idPriceList || savedState.idPriceList == "0") && idx === 0);
                     $lp.append(new Option(l.text, l.id, sel, sel));
                 });
             }
@@ -1131,11 +1397,9 @@
 
             // 5. Empleado y Propietario por defecto si es orden nueva
             if (savedState.idOrder === 0) {
-                if (res.nextFolio)
-                    $('#codigo').val(res.nextFolio);
+                if (res.nextFolio) $('#codigo').val(res.nextFolio);
                 var ivaSuc = $('#idSucursal option:selected').attr('data-iva');
-                if (ivaSuc !== undefined)
-                    $('#porcIva').val(ivaSuc);
+                if (ivaSuc !== undefined) $('#porcIva').val(ivaSuc);
 
                 if (res.employeeInfo) {
                     if (res.employeeInfo.slpCode && !$('#slpCodeSAP').val()) {
@@ -1160,6 +1424,7 @@
                 }
             }
 
+            evaluarLimiteDescuentoUI();
             isInitializing = false;
         }, 'json').fail(function () {
             isInitializing = false;
@@ -1172,28 +1437,19 @@
             cardCode: cardCode
         }), function (res) {
             updateCsrf(res);
-            if (res.error)
-                return;
+            if (res.error) return;
 
             $('#cntctCode').html(buildOptionsHtml(res.contacts || [], savedState.cntctCode, '-- Sin contacto --')).trigger('change.select2');
 
-            if (soloContactos)
-                return;
+            if (soloContactos) return;
 
-            if (res.cardName)
-                $('#cardName').val(res.cardName);
-            if (res.rfc !== undefined)
-                $('#rfc').val(res.rfc);
-            if (res.moneda)
-                $('#moneda').val(res.moneda);
-            if (res.groupNum)
-                $('#groupNum').val(String(res.groupNum)).trigger('change');
-            if (res.paymentMethod)
-                $('#paymentMethod').val(res.paymentMethod).trigger('change');
-            if (res.regimenFiscal)
-                $('#regimenFiscal').val(res.regimenFiscal).trigger('change');
-            if (res.usoCFDI)
-                $('#usoCFDI').val(res.usoCFDI).trigger('change');
+            if (res.cardName) $('#cardName').val(res.cardName);
+            if (res.rfc !== undefined) $('#rfc').val(res.rfc);
+            if (res.moneda) $('#moneda').val(res.moneda);
+            if (res.groupNum) $('#groupNum').val(String(res.groupNum)).trigger('change');
+            if (res.paymentMethod) $('#paymentMethod').val(res.paymentMethod).trigger('change');
+            if (res.regimenFiscal) $('#regimenFiscal').val(res.regimenFiscal).trigger('change');
+            if (res.usoCFDI) $('#usoCFDI').val(res.usoCFDI).trigger('change');
             if (res.slpCode && res.slpCode > 0 && !$('#slpCodeSAP').val()) {
                 $('#slpCodeSAP').val(String(res.slpCode)).trigger('change');
             }
@@ -1235,16 +1491,12 @@
                 {
                     data: 'Stock',
                     className: 'text-right',
-                    render: function (d) {
-                        return parseFloat(d || 0).toFixed(2);
-                    }
+                    render: function (d) { return parseFloat(d || 0).toFixed(2); }
                 },
                 {
                     data: 'Price',
                     className: 'text-right font-weight-bold',
-                    render: function (d) {
-                        return '$' + parseFloat(d || 0).toFixed(2);
-                    }
+                    render: function (d) { return '$' + parseFloat(d || 0).toFixed(2); }
                 },
                 {
                     data: 'UsaVale',
@@ -1287,8 +1539,8 @@
         var baseBadge = it.baseEntry ? `<span class="badge badge-info" title="Base OQUT Line ${it.baseLine}">OQUT</span>` : '';
 
         var btnDel = isReadOnly
-                ? `<span class="text-muted small"><i class="fas fa-lock"></i></span>`
-                : `<button type="button" class="btn btn-danger btn-xs btnQuitarLinea" title="Quitar renglón"><i class="fas fa-times"></i></button>`;
+            ? `<span class="text-muted small"><i class="fas fa-lock"></i></span>`
+            : `<button type="button" class="btn btn-danger btn-xs btnQuitarLinea" title="Quitar renglón"><i class="fas fa-times"></i></button>`;
 
         var tr = `
             <tr class="linea-orden">
@@ -1334,8 +1586,8 @@
 
             var manualTotal = $totalInput.data('manualTotal');
             var importe = (manualTotal !== undefined && manualTotal !== null)
-                    ? parseFloat(manualTotal)
-                    : (qty * price * (1 - (disc / 100)));
+                ? parseFloat(manualTotal)
+                : (qty * price * (1 - (disc / 100)));
 
             if (!isUpdatingLineFromTotal) {
                 $totalInput.val(importe.toFixed(2));
@@ -1356,6 +1608,7 @@
         $('#total').val(total.toFixed(2));
 
         serializarPartidas();
+        evaluarLimiteDescuentoUI();
     }
 
     function serializarPartidas() {
@@ -1400,6 +1653,41 @@
             Swal.fire('Atención', 'Seleccione un Cliente SAP.', 'warning');
             return;
         }
+        if (!$('#cardName').val().trim()) {
+            Swal.fire('Atención', 'Capture el Nombre del Cliente (CardName).', 'warning');
+            $('#cardName').focus();
+            return;
+        }
+
+        if (enviarASAP && lastDiscountEval.required && !canAuthorizeDiscount && !lastDiscountEval.approved) {
+            Swal.fire(
+                'Autorización requerida',
+                'El descuento rebasa el límite U_DesMax del almacén. Guarda primero el borrador para solicitar autorización.',
+                'warning'
+            );
+            return;
+        }
+
+        // Si ya está APR y el vendedor solo quiere enviarla a SAP sin re-guardar encima (lo cual la regresaría a AUT)
+        if (enviarASAP && !canAuthorizeDiscount && savedOrderStatus === 'APR' && lastDiscountEval.approved && parseInt($('#idOrder').val(), 10) > 0) {
+            $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', true);
+            Swal.fire({title: 'Enviando orden autorizada a SAP...', allowOutsideClick: false, didOpen: () => Swal.showLoading()});
+            $.post("<?= base_url('admin/salesOrdersSAP/sendToSAP') ?>", csrfData({idOrder: $('#idOrder').val()}), function (resSap) {
+                updateCsrf(resSap);
+                $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', false);
+                if (!resSap.error) {
+                    Swal.fire('¡Orden creada en SAP!', resSap.message, 'success').then(function () {
+                        window.location.href = "<?= base_url('admin/salesOrdersSAP') ?>";
+                    });
+                } else {
+                    Swal.fire('Validación / Error SAP', resSap.message, 'warning');
+                }
+            }, 'json').fail(function (xhr) {
+                $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', false);
+                Swal.fire('Error en SAP', xhr.responseText || 'Error de comunicación con Service Layer.', 'error');
+            });
+            return;
+        }
 
         $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', true);
         Swal.fire({
@@ -1426,9 +1714,18 @@
                     return;
                 }
 
-                // Guardar ID para evitar duplicados si el envío a SAP falla y reintenta
                 $('#idOrder').val(res.idOrder);
                 savedState.idOrder = parseInt(res.idOrder, 10) || 0;
+                savedOrderStatus = res.status || savedOrderStatus;
+
+                // Si quedó pendiente de autorización (AUT), detener aquí y avisar
+                if (res.authRequired) {
+                    $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', false);
+                    Swal.fire('Pendiente de Autorización', res.message, 'warning').then(function () {
+                        window.location.href = "<?= base_url('admin/salesOrdersSAP') ?>";
+                    });
+                    return;
+                }
 
                 if (!enviarASAP) {
                     Swal.fire('¡Guardado!', res.message, 'success').then(function () {
@@ -1446,10 +1743,10 @@
                         });
                     } else {
                         Swal.fire(
-                                'Borrador guardado, pero SAP bloqueó el envío',
-                                resSap.message,
-                                'warning'
-                                );
+                            'Borrador guardado, pero SAP bloqueó el envío',
+                            resSap.message,
+                            'warning'
+                        );
                     }
                 }, 'json').fail(function (xhr) {
                     $('#btnGuardarOrder, #btnGuardarYEnviarSAP').prop('disabled', false);

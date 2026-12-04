@@ -1136,7 +1136,7 @@ $routes->group('admin', function ($routes) {
                 $routes->post('getRelationshipMapAjax', 'InvoicesSAPController::getRelationshipMapAjax');
 
                 $routes->get('printInvoice/(:num)', 'InvoicesSAPController::printInvoice/$1');
-                
+
                 $routes->post('getBranchesAjax', 'InvoicesSAPController::getBranchesAjax');
             });
 
@@ -1171,7 +1171,14 @@ $routes->group('admin', function ($routes) {
                 // Historial y Mapa de Relaciones
                 $routes->post('getPaymentLogsAjax', 'IncomingPaymentsSAPController::getPaymentLogsAjax');
                 $routes->post('getRelationshipMapAjax', 'IncomingPaymentsSAPController::getRelationshipMapAjax');
-                
+
                 $routes->post('getBranchesAjax', 'IncomingPaymentsSAPController::getBranchesAjax');
             });
+
+    $routes->post('salesOrdersSAP/authorizeOrder', 'SalesOrdersSAPController::authorizeOrder', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+    ]);
+    $routes->post('salesOrdersSAP/rejectOrder', 'SalesOrdersSAPController::rejectOrder', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+    ]);
 });
