@@ -1144,8 +1144,8 @@
                     reconstruirMapaRelaciones();
                 });
             } else {
-                var n          = it.data;
-                var currentCls = n.isCurrent ? 'is-current' : '';
+                var n           = it.data;
+                var currentCls  = n.isCurrent ? 'is-current' : '';
                 var statusBadge = n.cancelado
                     ? '<span class="badge badge-dark">CANCELADO</span>'
                     : `<span class="badge badge-${(n.estatus || '').indexOf('CERRAD') !== -1 || n.estatus === 'APLICADO' ? 'success' : 'warning'}">${escHtml(n.estatus)}</span>`;
@@ -1518,8 +1518,8 @@
                         <td>${escHtml(l.shortName)}</td>
                         <td>${escHtml(l.bplName)}</td>
                         <td>${escHtml(l.memo)}</td>
-                        <td class="text-right">${l.debit > 0 ? fmtNum(l.debit) : ''}</td>
-                        <td class="text-right">${l.credit > 0 ? fmtNum(l.credit) : ''}</td>
+                        <td class="text-right">${Math.abs(l.debit) > 0.005 ? fmtNum(l.debit) : ''}</td>
+                        <td class="text-right">${Math.abs(l.credit) > 0.005 ? fmtNum(l.credit) : ''}</td>
                     </tr>
                 `;
             });
