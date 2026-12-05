@@ -213,7 +213,7 @@ class SalesOrdersSAPController extends BaseController {
         ];
     }
 
-    // =========================================================================
+// =========================================================================
     // 1. LISTADO PRINCIPAL DE ÓRDENES DE VENTA (MARIADB + FLUJO VIVO EN SAP)
     // =========================================================================
 
@@ -256,6 +256,7 @@ class SalesOrdersSAPController extends BaseController {
                 'total',
                 'fecha',
                 'fechaEntrega',
+                'status',
                 'status',
                 'sapSynced',
             ];
@@ -320,7 +321,7 @@ class SalesOrdersSAPController extends BaseController {
 
     /**
      * Consulta en lote por ODBC el estado real en SAP de las Órdenes sincronizadas:
-     * estatus de ORDR, entregas (ODLN), facturas (OINV) y cantidad de vales (@VALESINFO).
+     * estatus de ORDR, cancelación en SAP, entregas (ODLN), facturas (OINV) y cantidad de vales (@VALESINFO).
      */
     private function enrichOrdersWithSAPFlow(array $rows): array {
         if (empty($rows)) {
@@ -330,7 +331,7 @@ class SalesOrdersSAPController extends BaseController {
         $byCompany = [];
         foreach ($rows as $idx => $r) {
             $rows[$idx]['sapDocStatus'] = '';
-            $rows[$idx]['sapCanceled'] = 'N';
+            $rows[$idx]['sapCanceled'] = (strtoupper((string) ($r['status'] ?? '')) === 'CAN') ? 'Y' : 'N';
             $rows[$idx]['sapDeliveryNum'] = '';
             $rows[$idx]['sapInvoiceNum'] = '';
             $rows[$idx]['valesCount'] = 0;
@@ -385,7 +386,8 @@ class SalesOrdersSAPController extends BaseController {
                     while ($sapRow = odbc_fetch_array($rs)) {
                         $oEntry = (int) ($sapRow['OrderEntry'] ?? 0);
                         $oStatus = trim((string) ($sapRow['OrderStatus'] ?? 'O'));
-                        $oCancel = trim((string) ($sapRow['OrderCanceled'] ?? 'N'));
+                        $oCancelRaw = strtoupper(trim((string) ($sapRow['OrderCanceled'] ?? 'N')));
+                        $oCancel = in_array($oCancelRaw, ['Y', 'C'], true) ? 'Y' : 'N';
                         $delNums = trim((string) ($sapRow['DeliveryNums'] ?? ''));
                         $invNums = trim((string) ($sapRow['InvoiceNums'] ?? ''));
                         $valCount = (int) ($sapRow['ValesCount'] ?? 0);
@@ -1194,13 +1196,20 @@ class SalesOrdersSAPController extends BaseController {
                     T0.\"CardName\",
                     T0.\"LicTradNum\",
                     T0.\"GroupNum\",
-                    T0.\"PymCode\",
+                    COALESCE(
+                        NULLIF(TRIM(T0.\"PymCode\"), ''),
+                        (SELECT MIN(C2.\"PymCode\") FROM \"CRD2\" C2 WHERE C2.\"CardCode\" = T0.\"CardCode\")
+                    ) AS \"PymCode\",
                     T0.\"ListNum\",
                     T0.\"SlpCode\",
                     T0.\"Currency\",
-                    T1.\"ListName\"
+                    T1.\"ListName\",
+                    COALESCE(T2.\"ExtraDays\", 0) AS \"ExtraDays\",
+                    COALESCE(T2.\"ExtraMonth\", 0) AS \"ExtraMonth\",
+                    COALESCE(T2.\"InstNum\", 0) AS \"InstNum\"
                 FROM \"OCRD\" T0
                 LEFT JOIN \"OPLN\" T1 ON T0.\"ListNum\" = T1.\"ListNum\"
+                LEFT JOIN \"OCTG\" T2 ON T0.\"GroupNum\" = T2.\"GroupNum\"
                 WHERE T0.\"CardCode\" = '{$codeClean}'
                 LIMIT 1
             ";
@@ -1210,6 +1219,7 @@ class SalesOrdersSAPController extends BaseController {
                 'rfc' => '',
                 'groupNum' => '',
                 'paymentMethod' => '',
+                'metodoPago' => 'PUE',
                 'listNum' => '',
                 'listName' => '',
                 'slpCode' => '',
@@ -1218,6 +1228,10 @@ class SalesOrdersSAPController extends BaseController {
                 'usoCFDI' => '',
                 'contacts' => [],
             ];
+
+            $extraDays = 0;
+            $extraMonth = 0;
+            $instNum = 0;
 
             $rs = @odbc_exec($conn, $sql);
             if ($rs && ($row = odbc_fetch_array($rs))) {
@@ -1233,14 +1247,52 @@ class SalesOrdersSAPController extends BaseController {
                 $data['listName'] = trim($this->toUtf8($row['ListName'] ?? ''));
                 $data['slpCode'] = (int) ($row['SlpCode'] ?? 0);
                 $data['moneda'] = $curr;
+                $extraDays = (int) ($row['ExtraDays'] ?? 0);
+                $extraMonth = (int) ($row['ExtraMonth'] ?? 0);
+                $instNum = (int) ($row['InstNum'] ?? 0);
                 odbc_free_result($rs);
             }
 
-            $rsFiscal = @odbc_exec($conn, "SELECT \"U_RegimenFiscal\", \"U_UsoCFDI\" FROM \"OCRD\" WHERE \"CardCode\" = '{$codeClean}' LIMIT 1");
-            if ($rsFiscal && ($rf = odbc_fetch_array($rsFiscal))) {
-                $data['regimenFiscal'] = trim($this->toUtf8($rf['U_RegimenFiscal'] ?? ''));
-                $data['usoCFDI'] = trim($this->toUtf8($rf['U_UsoCFDI'] ?? ''));
-                odbc_free_result($rsFiscal);
+            // Régimen Fiscal desde Socio de Negocios (U_RegimenFiscal con respaldo en U_B1SYS_FiscRegime)
+            $rsReg = @odbc_exec($conn, "
+                SELECT
+                    COALESCE(
+                        NULLIF(TRIM(\"U_RegimenFiscal\"), ''),
+                        NULLIF(TRIM(\"U_B1SYS_FiscRegime\"), '')
+                    ) AS \"RegimenFiscal\"
+                FROM \"OCRD\"
+                WHERE \"CardCode\" = '{$codeClean}'
+                LIMIT 1
+            ");
+            if ($rsReg && ($rf = odbc_fetch_array($rsReg))) {
+                $rawReg = trim($this->toUtf8($rf['RegimenFiscal'] ?? ''));
+                if (preg_match('/^(\d{3})\b/', $rawReg, $mReg)) {
+                    $data['regimenFiscal'] = $mReg[1];
+                } else {
+                    $data['regimenFiscal'] = $rawReg;
+                }
+                odbc_free_result($rsReg);
+            }
+
+            // Uso CFDI opcional desde B1SYS (en consulta separada para no interferir si el campo no existe)
+            $rsUso = @odbc_exec($conn, "SELECT TRIM(\"U_B1SYS_MainUsage\") AS \"UsoCFDI\" FROM \"OCRD\" WHERE \"CardCode\" = '{$codeClean}' LIMIT 1");
+            if ($rsUso && ($ru = odbc_fetch_array($rsUso))) {
+                $rawUso = trim($this->toUtf8($ru['UsoCFDI'] ?? ''));
+                if ($rawUso !== '') {
+                    $data['usoCFDI'] = $rawUso;
+                }
+                odbc_free_result($rsUso);
+            }
+
+            // Método de Pago por default conforme a Forma de Pago (OCRD.PymCode) y Condición de Pago (OCTG)
+            if ($data['paymentMethod'] === '99') {
+                $data['metodoPago'] = 'PPD';
+            } elseif ($data['paymentMethod'] !== '') {
+                $data['metodoPago'] = 'PUE';
+            } elseif ($extraDays > 0 || $extraMonth > 0 || $instNum > 1) {
+                $data['metodoPago'] = 'PPD';
+            } else {
+                $data['metodoPago'] = 'PUE';
             }
 
             $rsCnt = @odbc_exec($conn, "SELECT \"CntctCode\", \"Name\", \"Position\" FROM \"OCPR\" WHERE \"CardCode\" = '{$codeClean}' AND \"Active\" = 'Y' ORDER BY \"Name\" ASC");
@@ -1262,6 +1314,425 @@ class SalesOrdersSAPController extends BaseController {
         } catch (Throwable $e) {
             return $this->response->setJSON(['token' => csrf_hash(), 'error' => $e->getMessage()]);
         }
+    }
+
+    // =========================================================================
+    // 10B. IMPRESIÓN PDF ORDEN DE VENTA (TCPDF + PLANTILLA EN WRITABLE)
+    // =========================================================================
+
+    public function printOrder(int $idOrder) {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $uid = (int) user()->id;
+        $empresas = $this->empresa->mdlEmpresasPorUsuario($uid);
+        $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
+        $allowedBranches = $this->getAllowedBranchIdsForUser($uid, $empresasID);
+        $canViewAll = has_permission('salesOrdersSAP-view-all') || $this->canAuthorizeDiscount();
+
+        $builder = $this->salesOrdersModel->builder();
+        $this->applyCompanyFilter($builder, 'sales_orders_sap', $empresasID);
+        $builder->whereIn('idSucursal', $allowedBranches);
+        $builder->where('deleted_at', null);
+        if (!$canViewAll) {
+            $builder->where('idVendedor', $uid);
+        }
+        $order = $builder->where('id', $idOrder)->get()->getRowArray();
+
+        if (!$order || (int) ($order['sapSynced'] ?? 0) !== 1 || (int) ($order['sapDocEntry'] ?? 0) <= 0) {
+            return $this->response
+                            ->setStatusCode(404)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Orden de Venta no encontrada o aún no sincronizada en SAP.');
+        }
+
+        $templateHtml = $this->cargarPlantillaOrden('orden_venta.html');
+        if ($templateHtml === '') {
+            return $this->response
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('No se encontró writable/templates/sales_orders_sap/orden_venta.html.');
+        }
+
+        $idEmpresa = (int) ($order['idEmpresa'] ?? 1);
+        $docEntry = (int) $order['sapDocEntry'];
+
+        try {
+            $printData = $this->fetchOrderPrintData($idEmpresa, $docEntry);
+        } catch (Throwable $e) {
+            return $this->response
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Error consultando Orden de Venta en SAP: ' . $e->getMessage());
+        }
+
+        $hdr = $printData['header'];
+        $lines = $printData['lines'];
+        $emisor = $printData['emisor'];
+
+        // Logo corporativo compatible con TCPDF
+        $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
+        $rutasLogo = [
+            'writable/templates/sales_orders_sap/logoReportes.png',
+            'writable/templates/invoices_sap/logoReportes.png',
+            'writable/templates/vales/logoReportes.png',
+            'writable/templates/quotes/logoReportes.png',
+            'public/img/logoReportes.png',
+            'public/images/logoReportes.png',
+        ];
+        if (!empty($datosEmpresa['logo'])) {
+            array_unshift($rutasLogo, 'public/images/logo/' . $datosEmpresa['logo']);
+        }
+        $logoPath = $this->prepararImagenTCPDF($rutasLogo, 'pdf_ord_logo_' . $idEmpresa);
+        $logoHtml = $logoPath ? '<img src="' . $logoPath . '" style="width:120px;">' : '';
+
+        // Determinar moneda y montos (local vs extranjera)
+        $isForeign = ($hdr['curSource'] === 'C' && strtoupper($hdr['docCur']) !== strtoupper($emisor['mainCurrency']));
+        $monedaIso = $hdr['isoCurr'] ?: ($hdr['docCur'] ?: 'MXN');
+        $docTotal = $isForeign ? $hdr['docTotalFC'] : $hdr['docTotal'];
+        $discSum = $isForeign ? $hdr['discSumFC'] : $hdr['discSum'];
+
+        // Construir filas de partidas y acumular subtotal / IVA
+        $filasPartidas = '';
+        $subTotalSum = 0.0;
+        $ivaSum = 0.0;
+
+        foreach ($lines as $ln) {
+            $importeLinea = $isForeign ? $ln['totalFrgn'] : $ln['lineTotal'];
+            $ivaLinea = $isForeign ? $ln['vatSumFrgn'] : $ln['vatSum'];
+            $subTotalSum += $importeLinea;
+            $ivaSum += $ivaLinea;
+
+            $descExtra = $ln['text'] !== '' ? '<br><span style="font-size:6.8pt; color:#444444;">' . nl2br(esc($ln['text'])) . '</span>' : '';
+
+            $filasPartidas .= '<tr>'
+                    . '<td style="text-align:right;">' . number_format($ln['quantity'], 2) . '</td>'
+                    . '<td style="text-align:center;">' . esc($ln['uomCode'] ?: 'PZA') . '</td>'
+                    . '<td>' . esc($ln['dscription']) . $descExtra . '</td>'
+                    . '<td style="text-align:right;">$' . number_format($ivaLinea, 2) . '</td>'
+                    . '<td style="text-align:right;">$' . number_format($ln['price'], 2) . '</td>'
+                    . '<td style="text-align:right;">$' . number_format($importeLinea, 2) . '</td>'
+                    . '</tr>';
+        }
+
+        // Totales (misma disposición de caja derecha que el formato Crystal Reports)
+        $filasTotales = '<tr>'
+                . '<td class="tot-label">SUBTOTAL</td>'
+                . '<td class="tot-val tot-top">$' . number_format($subTotalSum, 2) . '</td>'
+                . '</tr>';
+
+        if ($discSum > 0) {
+            $filasTotales .= '<tr>'
+                    . '<td class="tot-label">DESCUENTO</td>'
+                    . '<td class="tot-val">-$' . number_format($discSum, 2) . '</td>'
+                    . '</tr>';
+        }
+
+        $filasTotales .= '<tr>'
+                . '<td class="tot-label">IVA</td>'
+                . '<td class="tot-val">$' . number_format($ivaSum, 2) . '</td>'
+                . '</tr>'
+                . '<tr>'
+                . '<td class="tot-grand-lbl">TOTAL</td>'
+                . '<td class="tot-grand-val">$' . number_format($docTotal, 2) . '</td>'
+                . '</tr>';
+
+        $badgeCancelada = $hdr['canceled'] === 'Y' ? '<div class="canceled-badge">CANCELADA EN SAP</div>' : '';
+
+        $bloqueObs = trim($hdr['comments']) !== '' ? '<div class="obs-box"><strong>OBSERVACIONES:</strong><br>' . nl2br(esc($hdr['comments'])) . '</div>' : '&nbsp;';
+
+        $serieFolio = ($hdr['seriesName'] !== '' ? ($hdr['seriesName'] . '-') : '') . $hdr['docNum'];
+
+        $emisorCiudadLinea = implode(', ', array_filter([
+            $emisor['city'] !== '' ? $emisor['city'] : null,
+            $emisor['zipCode'] !== '' ? ('C.P: ' . $emisor['zipCode']) : null,
+            $emisor['state'] !== '' ? $emisor['state'] : null,
+            $emisor['country'] !== '' ? $emisor['country'] : null,
+        ]));
+
+        $lugarExpedicion = implode(', ', array_filter([
+            $hdr['bplCity'] !== '' ? $hdr['bplCity'] : null,
+            $hdr['bplZipCode'] !== '' ? ('C.P: ' . $hdr['bplZipCode']) : null,
+        ]));
+
+        $reemplazos = [
+            '{{SERIE_FOLIO}}' => esc($serieFolio),
+            '{{LOGO_IMG}}' => $logoHtml,
+            '{{EMISOR_NOMBRE}}' => esc($emisor['nombre']),
+            '{{EMISOR_RFC}}' => esc($emisor['rfc']),
+            '{{EMISOR_CALLE}}' => esc(trim($emisor['street'] . ' ' . $emisor['streetNo'])),
+            '{{EMISOR_CIUDAD_LINEA}}' => esc($emisorCiudadLinea),
+            '{{LUGAR_EXPEDICION}}' => esc($lugarExpedicion),
+            '{{BADGE_CANCELADA}}' => $badgeCancelada,
+            '{{DOC_NUM}}' => esc((string) $hdr['docNum']),
+            '{{SERIES_NAME}}' => esc($hdr['seriesName']),
+            '{{DOC_DATE}}' => esc($hdr['docDate']),
+            '{{DOC_DUE_DATE}}' => esc($hdr['docDueDate']),
+            '{{RECEPTOR_CODIGO}}' => esc($hdr['cardCode']),
+            '{{RECEPTOR_NOMBRE}}' => esc($hdr['cardName']),
+            '{{RECEPTOR_RFC}}' => esc($hdr['rfcReceptor']),
+            '{{RECEPTOR_CALLE}}' => esc(trim($hdr['streetB'] . ' ' . $hdr['streetNoB'])),
+            '{{RECEPTOR_COLONIA}}' => esc($hdr['blockB']),
+            '{{RECEPTOR_CIUDAD}}' => esc($hdr['cityB']),
+            '{{RECEPTOR_CP}}' => esc($hdr['zipCodeB']),
+            '{{ENTREGA_CALLE}}' => esc(trim($hdr['streetS'] . ' ' . $hdr['streetNoS'])),
+            '{{ENTREGA_COLONIA}}' => esc($hdr['blockS']),
+            '{{ENTREGA_CIUDAD}}' => esc($hdr['cityS']),
+            '{{ENTREGA_CP}}' => esc($hdr['zipCodeS']),
+            '{{FILAS_PARTIDAS}}' => $filasPartidas,
+            '{{BLOQUE_OBSERVACIONES}}' => $bloqueObs,
+            '{{FILAS_TOTALES}}' => $filasTotales,
+            '{{MONEDA_ISO}}' => esc($monedaIso),
+        ];
+
+        $htmlFinal = strtr($templateHtml, $reemplazos);
+
+        $pdf = new class('P', 'mm', 'LETTER', true, 'UTF-8', false) extends \TCPDF {
+
+            public function Footer() {
+                $this->SetY(-12);
+                $this->SetDrawColor(34, 34, 34);
+                $this->SetLineWidth(0.3);
+                $this->Line(9, $this->GetY(), $this->getPageWidth() - 9, $this->GetY());
+                $this->SetY(-11);
+                $this->SetFont('helvetica', '', 7.5);
+                $this->Cell(0, 6, 'Página ' . $this->getAliasNumPage() . ' de ' . $this->getAliasNbPages(), 0, 0, 'R');
+            }
+        };
+
+        $pdf->setPrintHeader(false);
+        $pdf->setPrintFooter(true);
+        $pdf->SetMargins(9, 9, 9);
+        $pdf->SetFooterMargin(10);
+        $pdf->SetAutoPageBreak(true, 16);
+        $pdf->SetFont('helvetica', '', 8);
+        $pdf->AddPage();
+        $pdf->writeHTML($htmlFinal, true, false, true, false, '');
+
+        if (ob_get_length()) {
+            ob_end_clean();
+        }
+
+        $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '_', 'OV_' . $serieFolio) . '.pdf';
+        $pdfBinary = $pdf->Output($fileName, 'S');
+        $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
+
+        return $this->response
+                        ->setStatusCode(200)
+                        ->setHeader('Content-Type', 'application/pdf')
+                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
+                        ->setHeader('Content-Length', (string) strlen($pdfBinary))
+                        ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                        ->setBody($pdfBinary);
+    }
+
+    private function fetchOrderPrintData(int $idEmpresa, int $docEntry): array {
+        $conn = $this->connectODBC($idEmpresa);
+
+        try {
+            // 1. Datos de la empresa emisora (OADM + ADM1)
+            $emisor = [
+                'nombre' => '',
+                'rfc' => '',
+                'mainCurrency' => 'MXP',
+                'phone' => '',
+                'street' => '',
+                'streetNo' => '',
+                'city' => '',
+                'zipCode' => '',
+                'state' => '',
+                'country' => '',
+            ];
+
+            $rsEm = @odbc_exec($conn, '
+                SELECT
+                    T0."CompnyName",
+                    T0."TaxIdNum",
+                    T0."MainCurncy",
+                    T0."Phone1",
+                    T1."Street",
+                    T1."StreetNo",
+                    T1."City",
+                    T1."ZipCode",
+                    T1."State",
+                    T1."Country"
+                FROM "OADM" T0
+                LEFT JOIN "ADM1" T1 ON 1 = 1
+                LIMIT 1
+            ');
+            if ($rsEm && ($re = odbc_fetch_array($rsEm))) {
+                $emisor = [
+                    'nombre' => trim($this->toUtf8($re['CompnyName'] ?? '')),
+                    'rfc' => trim($this->toUtf8($re['TaxIdNum'] ?? '')),
+                    'mainCurrency' => trim($this->toUtf8($re['MainCurncy'] ?? 'MXP')) ?: 'MXP',
+                    'phone' => trim($this->toUtf8($re['Phone1'] ?? '')),
+                    'street' => trim($this->toUtf8($re['Street'] ?? '')),
+                    'streetNo' => trim($this->toUtf8($re['StreetNo'] ?? '')),
+                    'city' => trim($this->toUtf8($re['City'] ?? '')),
+                    'zipCode' => trim($this->toUtf8($re['ZipCode'] ?? '')),
+                    'state' => trim($this->toUtf8($re['State'] ?? '')),
+                    'country' => trim($this->toUtf8($re['Country'] ?? '')),
+                ];
+                odbc_free_result($rsEm);
+            }
+
+            // 2. Cabecera de Orden de Venta (ORDR + NNM1 + OBPL + RDR12 + OCRD + OCRN)
+            $sqlHdr = "
+                SELECT
+                    O.\"DocEntry\",
+                    O.\"DocNum\",
+                    IFNULL(N.\"SeriesName\", '') AS \"SeriesName\",
+                    TO_VARCHAR(O.\"DocDate\", 'DD/MM/YYYY') AS \"DocDate\",
+                    TO_VARCHAR(O.\"DocDueDate\", 'DD/MM/YYYY') AS \"DocDueDate\",
+                    O.\"CardCode\",
+                    O.\"CardName\",
+                    COALESCE(NULLIF(TRIM(O.\"LicTradNum\"), ''), IFNULL(C.\"LicTradNum\", '')) AS \"LicTradNum\",
+                    O.\"DocCur\",
+                    O.\"CurSource\",
+                    COALESCE(NULLIF(TRIM(CR.\"ISOCurrCod\"), ''), O.\"DocCur\", 'MXN') AS \"ISOCurr\",
+                    IFNULL(O.\"DocTotal\", 0) AS \"DocTotal\",
+                    IFNULL(O.\"DocTotalFC\", 0) AS \"DocTotalFC\",
+                    IFNULL(O.\"DiscSum\", 0) AS \"DiscSum\",
+                    IFNULL(O.\"DiscSumFC\", 0) AS \"DiscSumFC\",
+                    IFNULL(O.\"Comments\", '') AS \"Comments\",
+                    IFNULL(O.\"CANCELED\", 'N') AS \"CANCELED\",
+                    IFNULL(B.\"City\", '') AS \"BPLCity\",
+                    IFNULL(B.\"ZipCode\", '') AS \"BPLZipCode\",
+                    IFNULL(R12.\"StreetB\", '') AS \"StreetB\",
+                    IFNULL(R12.\"StreetNoB\", '') AS \"StreetNoB\",
+                    IFNULL(R12.\"BlockB\", '') AS \"BlockB\",
+                    IFNULL(R12.\"CityB\", '') AS \"CityB\",
+                    IFNULL(R12.\"ZipCodeB\", '') AS \"ZipCodeB\",
+                    IFNULL(R12.\"StreetS\", '') AS \"StreetS\",
+                    IFNULL(R12.\"StreetNoS\", '') AS \"StreetNoS\",
+                    IFNULL(R12.\"BlockS\", '') AS \"BlockS\",
+                    IFNULL(R12.\"CityS\", '') AS \"CityS\",
+                    IFNULL(R12.\"ZipCodeS\", '') AS \"ZipCodeS\"
+                FROM \"ORDR\" O
+                LEFT JOIN \"NNM1\" N ON N.\"Series\" = O.\"Series\"
+                LEFT JOIN \"OBPL\" B ON B.\"BPLId\" = O.\"BPLId\"
+                LEFT JOIN \"OCRD\" C ON C.\"CardCode\" = O.\"CardCode\"
+                LEFT JOIN \"RDR12\" R12 ON R12.\"DocEntry\" = O.\"DocEntry\"
+                LEFT JOIN \"OCRN\" CR ON CR.\"CurrCode\" = O.\"DocCur\"
+                WHERE O.\"DocEntry\" = {$docEntry}
+                LIMIT 1
+            ";
+
+            $rsHdr = odbc_exec($conn, $sqlHdr);
+            $rowHdr = $rsHdr ? odbc_fetch_array($rsHdr) : null;
+            if ($rsHdr) {
+                odbc_free_result($rsHdr);
+            }
+
+            if (!$rowHdr) {
+                throw new Exception("No se encontró la Orden de Venta DocEntry {$docEntry} en SAP.");
+            }
+
+            $cancRaw = strtoupper(trim((string) ($rowHdr['CANCELED'] ?? 'N')));
+            $header = [
+                'docEntry' => (int) ($rowHdr['DocEntry'] ?? $docEntry),
+                'docNum' => (int) ($rowHdr['DocNum'] ?? 0),
+                'seriesName' => trim($this->toUtf8($rowHdr['SeriesName'] ?? '')),
+                'docDate' => trim((string) ($rowHdr['DocDate'] ?? '')),
+                'docDueDate' => trim((string) ($rowHdr['DocDueDate'] ?? '')),
+                'cardCode' => trim($this->toUtf8($rowHdr['CardCode'] ?? '')),
+                'cardName' => trim($this->toUtf8($rowHdr['CardName'] ?? '')),
+                'rfcReceptor' => trim($this->toUtf8($rowHdr['LicTradNum'] ?? '')),
+                'docCur' => trim($this->toUtf8($rowHdr['DocCur'] ?? 'MXP')),
+                'curSource' => trim((string) ($rowHdr['CurSource'] ?? 'L')),
+                'isoCurr' => trim($this->toUtf8($rowHdr['ISOCurr'] ?? 'MXN')),
+                'docTotal' => (float) ($rowHdr['DocTotal'] ?? 0),
+                'docTotalFC' => (float) ($rowHdr['DocTotalFC'] ?? 0),
+                'discSum' => (float) ($rowHdr['DiscSum'] ?? 0),
+                'discSumFC' => (float) ($rowHdr['DiscSumFC'] ?? 0),
+                'comments' => trim($this->toUtf8($rowHdr['Comments'] ?? '')),
+                'canceled' => in_array($cancRaw, ['Y', 'C'], true) ? 'Y' : 'N',
+                'bplCity' => trim($this->toUtf8($rowHdr['BPLCity'] ?? '')),
+                'bplZipCode' => trim($this->toUtf8($rowHdr['BPLZipCode'] ?? '')),
+                'streetB' => trim($this->toUtf8($rowHdr['StreetB'] ?? '')),
+                'streetNoB' => trim($this->toUtf8($rowHdr['StreetNoB'] ?? '')),
+                'blockB' => trim($this->toUtf8($rowHdr['BlockB'] ?? '')),
+                'cityB' => trim($this->toUtf8($rowHdr['CityB'] ?? '')),
+                'zipCodeB' => trim($this->toUtf8($rowHdr['ZipCodeB'] ?? '')),
+                'streetS' => trim($this->toUtf8($rowHdr['StreetS'] ?? '')),
+                'streetNoS' => trim($this->toUtf8($rowHdr['StreetNoS'] ?? '')),
+                'blockS' => trim($this->toUtf8($rowHdr['BlockS'] ?? '')),
+                'cityS' => trim($this->toUtf8($rowHdr['CityS'] ?? '')),
+                'zipCodeS' => trim($this->toUtf8($rowHdr['ZipCodeS'] ?? '')),
+            ];
+
+            // 3. Partidas (RDR1 + OITM)
+            $sqlLines = "
+                SELECT
+                    L.\"LineNum\",
+                    IFNULL(L.\"ItemCode\", '') AS \"ItemCode\",
+                    IFNULL(L.\"Dscription\", '') AS \"Dscription\",
+                    IFNULL(L.\"Quantity\", 0) AS \"Quantity\",
+                    COALESCE(NULLIF(TRIM(L.\"UomCode\"), ''), NULLIF(TRIM(L.\"unitMsr\"), ''), IFNULL(IT.\"SalUnitMsr\", ''), 'PZA') AS \"UomCode\",
+                    IFNULL(L.\"Price\", 0) AS \"Price\",
+                    IFNULL(L.\"LineTotal\", 0) AS \"LineTotal\",
+                    IFNULL(L.\"TotalFrgn\", 0) AS \"TotalFrgn\",
+                    IFNULL(L.\"VatSum\", 0) AS \"VatSum\",
+                    IFNULL(L.\"VatSumFrgn\", 0) AS \"VatSumFrgn\",
+                    IFNULL(L.\"VatPrcnt\", 0) AS \"VatPrcnt\",
+                    IFNULL(L.\"Text\", '') AS \"LineText\"
+                FROM \"RDR1\" L
+                LEFT JOIN \"OITM\" IT ON IT.\"ItemCode\" = L.\"ItemCode\"
+                WHERE L.\"DocEntry\" = {$docEntry}
+                ORDER BY L.\"VisOrder\" ASC, L.\"LineNum\" ASC
+            ";
+
+            $lines = [];
+            $rsLn = odbc_exec($conn, $sqlLines);
+            if ($rsLn) {
+                while ($r = odbc_fetch_array($rsLn)) {
+                    $lines[] = [
+                        'lineNum' => (int) ($r['LineNum'] ?? 0),
+                        'itemCode' => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                        'dscription' => trim($this->toUtf8($r['Dscription'] ?? '')),
+                        'quantity' => (float) ($r['Quantity'] ?? 0),
+                        'uomCode' => trim($this->toUtf8($r['UomCode'] ?? 'PZA')),
+                        'price' => (float) ($r['Price'] ?? 0),
+                        'lineTotal' => (float) ($r['LineTotal'] ?? 0),
+                        'totalFrgn' => (float) ($r['TotalFrgn'] ?? 0),
+                        'vatSum' => (float) ($r['VatSum'] ?? 0),
+                        'vatSumFrgn' => (float) ($r['VatSumFrgn'] ?? 0),
+                        'vatPrcnt' => (float) ($r['VatPrcnt'] ?? 0),
+                        'text' => trim($this->toUtf8($r['LineText'] ?? '')),
+                    ];
+                }
+                odbc_free_result($rsLn);
+            }
+
+            return [
+                'emisor' => $emisor,
+                'header' => $header,
+                'lines' => $lines,
+            ];
+        } finally {
+            odbc_close($conn);
+        }
+    }
+
+    private function cargarPlantillaOrden(string $fileName): string {
+        $clean = basename($fileName);
+        if (!preg_match('/^[a-zA-Z0-9_\-\.]+\.html$/', $clean)) {
+            return '';
+        }
+
+        $path = WRITEPATH . 'templates/sales_orders_sap/' . $clean;
+        if (!is_file($path)) {
+            return '';
+        }
+
+        $content = (string) file_get_contents($path);
+        if (preg_match('/<\?(php|=)?|<script\b/i', $content)) {
+            return '';
+        }
+
+        return $content;
     }
 
     public function getProductsSAPAjax() {

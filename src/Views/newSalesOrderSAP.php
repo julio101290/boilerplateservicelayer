@@ -71,7 +71,11 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
                         <i class="fas fa-file-invoice mr-1"></i> <?= esc($title) ?>
                     </h3>
                     <?php if ($isReadOnly) : ?>
-                        <span class="badge badge-success ml-2"><i class="fas fa-check-circle"></i> Sincronizada SAP #<?= esc($sapDocNum) ?></span>
+                        <?php if ($orderStatus === 'CAN') : ?>
+                            <span class="badge badge-danger ml-2"><i class="fas fa-ban"></i> Cancelada en SAP #<?= esc($sapDocNum) ?></span>
+                        <?php else : ?>
+                            <span class="badge badge-success ml-2"><i class="fas fa-check-circle"></i> Sincronizada SAP #<?= esc($sapDocNum) ?></span>
+                        <?php endif; ?>
                     <?php elseif ($orderStatus === 'AUT') : ?>
                         <span class="badge badge-danger ml-2"><i class="fas fa-user-shield"></i> Pendiente de Autorización (AUT)</span>
                     <?php elseif ($orderStatus === 'APR') : ?>
@@ -87,6 +91,10 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
                         <button type="button" id="btnOpenCopyFromQuote" class="btn btn-info btn-xs mr-1">
                             <i class="fas fa-file-import mr-1"></i> Copiar de Oferta (OQUT)
                         </button>
+                    <?php elseif ((int) ($idOrder ?? 0) > 0) : ?>
+                        <a href="<?= base_url('admin/salesOrdersSAP/printOrder/' . (int) $idOrder) ?>" target="_blank" class="btn btn-danger btn-xs mr-1">
+                            <i class="fas fa-file-pdf mr-1"></i> Imprimir PDF
+                        </a>
                     <?php endif; ?>
                     <a href="<?= base_url('admin/salesOrdersSAP') ?>" class="btn btn-secondary btn-xs">
                         <i class="fas fa-arrow-left mr-1"></i> Volver al Listado
@@ -403,7 +411,7 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
                         <!-- TAB 2: DATOS DE TIMBRADO / CFDI -->
                         <div class="tab-pane fade" id="tabTimbrado" role="tabpanel">
                             <p class="small text-muted mb-2">
-                                Estos campos se guardan en los UDFs de la Orden de Venta (`ORDR`) y se heredarán automáticamente al copiar a Factura de Deudores (`OINV`) para timbrado.
+                                Estos campos se precargan desde el Socio de Negocios (`OCRD`), se guardan en los UDFs de la Orden de Venta (`ORDR`) y se heredarán automáticamente al copiar a Factura de Deudores (`OINV`) para timbrado.
                             </p>
 
                             <div class="form-row">
@@ -549,9 +557,20 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
                                 <i class="fas fa-cloud-upload-alt mr-1"></i> Guardar y Enviar a SAP
                             </button>
                         <?php else : ?>
-                            <span class="badge badge-success p-2 mr-2">
-                                <i class="fas fa-lock mr-1"></i> Orden registrada en SAP (DocNum: <?= esc($sapDocNum) ?>)
-                            </span>
+                            <?php if ($orderStatus === 'CAN') : ?>
+                                <span class="badge badge-danger p-2 mr-2">
+                                    <i class="fas fa-ban mr-1"></i> Orden cancelada en SAP (DocNum: <?= esc($sapDocNum) ?>)
+                                </span>
+                            <?php else : ?>
+                                <span class="badge badge-success p-2 mr-2">
+                                    <i class="fas fa-lock mr-1"></i> Orden registrada en SAP (DocNum: <?= esc($sapDocNum) ?>)
+                                </span>
+                            <?php endif; ?>
+                            <?php if ((int) ($idOrder ?? 0) > 0) : ?>
+                                <a href="<?= base_url('admin/salesOrdersSAP/printOrder/' . (int) $idOrder) ?>" target="_blank" class="btn btn-danger btn-sm mr-1">
+                                    <i class="fas fa-file-pdf mr-1"></i> Imprimir PDF
+                                </a>
+                            <?php endif; ?>
                             <a href="<?= base_url('admin/salesOrdersSAP') ?>" class="btn btn-navy bg-navy btn-sm">
                                 <i class="fas fa-tasks mr-1"></i> Ir a Vales / Copiar A / Mapa
                             </a>
@@ -720,6 +739,24 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
             html += `<option value="${escHtml(sel)}" selected>${escHtml(sel)}</option>`;
         }
         return html;
+    }
+
+    function setSelectValueSafe($select, val) {
+        var strVal = String(val ?? '').trim();
+        if (strVal === '') return;
+
+        var exists = false;
+        $select.find('option').each(function () {
+            if (String($(this).val()) === strVal) {
+                exists = true;
+                return false;
+            }
+        });
+
+        if (!exists) {
+            $select.append(new Option(strVal, strVal, true, true));
+        }
+        $select.val(strVal).trigger('change');
     }
 
     function getDefaultTaxCodeByRate(rate) {
@@ -957,6 +994,7 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
             if (isInitializing) return;
             var code = $(this).val();
             if (!code) return;
+            savedState.cntctCode = '';
             cargarDatosClienteSAP(code, false);
         });
 
@@ -1159,16 +1197,16 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
 
                 if (h.cardName) $('#cardName').val(h.cardName);
                 if (h.numAtCard) $('#numAtCard').val(h.numAtCard);
-                if (h.groupNum) $('#groupNum').val(String(h.groupNum)).trigger('change');
-                if (h.paymentMethod) $('#paymentMethod').val(h.paymentMethod).trigger('change');
-                if (h.slpCode) $('#slpCodeSAP').val(String(h.slpCode)).trigger('change');
-                if (h.ownerCode) $('#ownerCodeSAP').val(String(h.ownerCode)).trigger('change');
-                if (h.proyecto) $('#proyecto').val(h.proyecto).trigger('change');
-                if (h.whsCode) $('#whsCode').val(h.whsCode).trigger('change');
+                if (h.groupNum !== '' && h.groupNum !== null && h.groupNum !== undefined) setSelectValueSafe($('#groupNum'), h.groupNum);
+                if (h.paymentMethod) setSelectValueSafe($('#paymentMethod'), h.paymentMethod);
+                if (h.slpCode) setSelectValueSafe($('#slpCodeSAP'), h.slpCode);
+                if (h.ownerCode) setSelectValueSafe($('#ownerCodeSAP'), h.ownerCode);
+                if (h.proyecto) setSelectValueSafe($('#proyecto'), h.proyecto);
+                if (h.whsCode) setSelectValueSafe($('#whsCode'), h.whsCode);
                 if (h.tipoVenta) $('#tipoVenta').val(h.tipoVenta);
-                if (h.usoCFDI) $('#usoCFDI').val(h.usoCFDI).trigger('change');
-                if (h.regimenFiscal) $('#regimenFiscal').val(h.regimenFiscal).trigger('change');
-                if (h.metodoPago) $('#metodoPago').val(h.metodoPago);
+                if (h.usoCFDI) setSelectValueSafe($('#usoCFDI'), h.usoCFDI);
+                if (h.regimenFiscal) setSelectValueSafe($('#regimenFiscal'), h.regimenFiscal);
+                if (h.metodoPago) setSelectValueSafe($('#metodoPago'), h.metodoPago);
                 if (h.timbrar) $('#timbrar').val(h.timbrar);
                 if (h.discPrcnt !== undefined) $('#descuentoPrcnt').val(h.discPrcnt);
                 if (h.comments) $('#observaciones').val(h.comments);
@@ -1446,12 +1484,25 @@ $canAuthorizeDiscount = !empty($canAuthorizeDiscount);
             if (res.cardName) $('#cardName').val(res.cardName);
             if (res.rfc !== undefined) $('#rfc').val(res.rfc);
             if (res.moneda) $('#moneda').val(res.moneda);
-            if (res.groupNum) $('#groupNum').val(String(res.groupNum)).trigger('change');
-            if (res.paymentMethod) $('#paymentMethod').val(res.paymentMethod).trigger('change');
-            if (res.regimenFiscal) $('#regimenFiscal').val(res.regimenFiscal).trigger('change');
-            if (res.usoCFDI) $('#usoCFDI').val(res.usoCFDI).trigger('change');
+
+            // Condición de Pago, Forma de Pago, Régimen Fiscal, Método de Pago y Uso CFDI por default desde OCRD
+            if (res.groupNum !== '' && res.groupNum !== null && res.groupNum !== undefined) {
+                setSelectValueSafe($('#groupNum'), res.groupNum);
+            }
+            if (res.paymentMethod) {
+                setSelectValueSafe($('#paymentMethod'), res.paymentMethod);
+            }
+            if (res.regimenFiscal) {
+                setSelectValueSafe($('#regimenFiscal'), res.regimenFiscal);
+            }
+            if (res.metodoPago) {
+                setSelectValueSafe($('#metodoPago'), res.metodoPago);
+            }
+            if (res.usoCFDI) {
+                setSelectValueSafe($('#usoCFDI'), res.usoCFDI);
+            }
             if (res.slpCode && res.slpCode > 0 && !$('#slpCodeSAP').val()) {
-                $('#slpCodeSAP').val(String(res.slpCode)).trigger('change');
+                setSelectValueSafe($('#slpCodeSAP'), res.slpCode);
             }
             if (res.listNum && $(`#idPriceList option[value="${res.listNum}"]`).length > 0) {
                 $('#idPriceList').val(String(res.listNum)).trigger('change');

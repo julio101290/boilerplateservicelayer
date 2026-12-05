@@ -1091,6 +1091,7 @@ $routes->group('admin', function ($routes) {
                 $routes->post('reprintValesAjax', 'SalesOrdersSAPController::reprintValesAjax');
 
                 $routes->get('printVales/(:num)', 'SalesOrdersSAPController::printVales/$1');
+                $routes->get('printOrder/(:num)', 'SalesOrdersSAPController::printOrder/$1');
             });
 
     // =========================================================================

@@ -155,8 +155,9 @@
                                 <th>Contab.</th>
                                 <th>Entrega</th>
                                 <th>Estatus / Flujo</th>
+                                <th>Cancelada SAP</th>
                                 <th>SAP / Vales</th>
-                                <th style="width: 265px;">Acciones</th>
+                                <th style="width: 295px;">Acciones</th>
                             </tr>
                         </thead>
                         <tbody></tbody>
@@ -606,6 +607,12 @@
                     d.status = $('#filterStatus').val();
                 }
             },
+            createdRow: function (row, data) {
+                var st = String(data.status || '').toUpperCase();
+                if (String(data.sapCanceled || 'N').toUpperCase() === 'Y' || st === 'CAN') {
+                    $(row).addClass('table-danger');
+                }
+            },
             columns: [
                 {data: 'id', className: 'text-center'},
                 {data: 'codigo', className: 'text-center font-weight-bold'},
@@ -687,6 +694,23 @@
                     }
                 },
                 {
+                    data: 'sapCanceled',
+                    className: 'text-center',
+                    render: function (val, type, row) {
+                        var synced = parseInt(row.sapSynced || 0) === 1;
+                        var st = String(row.status || '').toUpperCase();
+                        var isCanceled = (String(val || 'N').toUpperCase() === 'Y' || st === 'CAN');
+
+                        if (!synced && !isCanceled) {
+                            return '<span class="text-muted">-</span>';
+                        }
+                        if (isCanceled) {
+                            return '<span class="badge badge-danger"><i class="fas fa-ban mr-1"></i>Cancelada</span>';
+                        }
+                        return '<span class="badge badge-light border text-success"><i class="fas fa-check mr-1"></i>Activa</span>';
+                    }
+                },
+                {
                     data: 'sapSynced',
                     className: 'text-center',
                     render: function (data, type, row) {
@@ -709,7 +733,8 @@
                         var folio = row.sapDocNum ? ('SAP #' + row.sapDocNum) : ('#' + row.codigo);
                         var synced = parseInt(row.sapSynced) === 1;
                         var st = String(row.status || 'BOR').toUpperCase();
-                        var isOpen = synced && (row.sapDocStatus === 'O' || st === 'ABI' || st === 'ENT') && row.sapCanceled !== 'Y';
+                        var isCanceled = (String(row.sapCanceled || 'N').toUpperCase() === 'Y' || st === 'CAN');
+                        var isOpen = synced && (row.sapDocStatus === 'O' || st === 'ABI' || st === 'ENT') && !isCanceled;
 
                         var btns = `<div class="btn-group">`;
 
@@ -759,6 +784,9 @@
                         } else {
                             btns += `<a href="<?= base_url('admin/salesOrdersSAP/edit') ?>/${uuid}" class="btn btn-outline-secondary btn-xs" title="Consultar Orden">
                                         <i class="fas fa-file-alt"></i>
+                                     </a>`;
+                            btns += `<a href="<?= base_url('admin/salesOrdersSAP/printOrder') ?>/${id}" target="_blank" class="btn btn-danger btn-xs" title="Imprimir Orden de Venta PDF">
+                                        <i class="fas fa-file-pdf"></i>
                                      </a>`;
                             btns += `<button type="button" class="btn btn-xs btnOpenVales" style="background:#6f42c1;color:#fff;" data-id="${id}" data-folio="${escHtml(folio)}" title="Generar / Administrar Vales">
                                         <i class="fas fa-ticket-alt"></i>
