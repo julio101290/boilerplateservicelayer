@@ -1408,40 +1408,40 @@ class SalesOrdersSAPController extends BaseController {
             $descExtra = $ln['text'] !== '' ? '<br><span style="font-size:6.8pt; color:#444444;">' . nl2br(esc($ln['text'])) . '</span>' : '';
 
             $filasPartidas .= '<tr>'
-                    . '<td style="text-align:right;">' . number_format($ln['quantity'], 2) . '</td>'
-                    . '<td style="text-align:center;">' . esc($ln['uomCode'] ?: 'PZA') . '</td>'
-                    . '<td>' . esc($ln['dscription']) . $descExtra . '</td>'
-                    . '<td style="text-align:right;">$' . number_format($ivaLinea, 2) . '</td>'
-                    . '<td style="text-align:right;">$' . number_format($ln['price'], 2) . '</td>'
-                    . '<td style="text-align:right;">$' . number_format($importeLinea, 2) . '</td>'
+                    . '<td width="10%" align="right" style="font-size:7.6pt; border:0.5px solid #444444;">' . number_format($ln['quantity'], 2) . '</td>'
+                    . '<td width="10%" align="center" style="font-size:7.6pt; border:0.5px solid #444444;">' . esc($ln['uomCode'] ?: 'PZA') . '</td>'
+                    . '<td width="44%" align="left" style="font-size:7.6pt; border:0.5px solid #444444;">' . esc($ln['dscription']) . $descExtra . '</td>'
+                    . '<td width="11%" align="right" style="font-size:7.6pt; border:0.5px solid #444444;">$' . number_format($ivaLinea, 2) . '</td>'
+                    . '<td width="12%" align="right" style="font-size:7.6pt; border:0.5px solid #444444;">$' . number_format($ln['price'], 2) . '</td>'
+                    . '<td width="13%" align="right" style="font-size:7.6pt; border:0.5px solid #444444;">$' . number_format($importeLinea, 2) . '</td>'
                     . '</tr>';
         }
 
-        // Totales (misma disposición de caja derecha que el formato Crystal Reports)
+        // Totales con bordes y padding nativos de TCPDF
         $filasTotales = '<tr>'
-                . '<td class="tot-label">SUBTOTAL</td>'
-                . '<td class="tot-val tot-top">$' . number_format($subTotalSum, 2) . '</td>'
+                . '<td width="42%" align="right" style="font-size:8pt;">SUBTOTAL</td>'
+                . '<td width="58%" align="right" style="font-size:8pt; border-top:0.8px solid #222222; border-left:0.8px solid #222222; border-right:0.8px solid #222222;">$' . number_format($subTotalSum, 2) . '</td>'
                 . '</tr>';
 
         if ($discSum > 0) {
             $filasTotales .= '<tr>'
-                    . '<td class="tot-label">DESCUENTO</td>'
-                    . '<td class="tot-val">-$' . number_format($discSum, 2) . '</td>'
+                    . '<td width="42%" align="right" style="font-size:8pt;">DESCUENTO</td>'
+                    . '<td width="58%" align="right" style="font-size:8pt; border-left:0.8px solid #222222; border-right:0.8px solid #222222;">-$' . number_format($discSum, 2) . '</td>'
                     . '</tr>';
         }
 
         $filasTotales .= '<tr>'
-                . '<td class="tot-label">IVA</td>'
-                . '<td class="tot-val">$' . number_format($ivaSum, 2) . '</td>'
+                . '<td width="42%" align="right" style="font-size:8pt;">IVA</td>'
+                . '<td width="58%" align="right" style="font-size:8pt; border-left:0.8px solid #222222; border-right:0.8px solid #222222;">$' . number_format($ivaSum, 2) . '</td>'
                 . '</tr>'
                 . '<tr>'
-                . '<td class="tot-grand-lbl">TOTAL</td>'
-                . '<td class="tot-grand-val">$' . number_format($docTotal, 2) . '</td>'
+                . '<td width="42%" align="right" style="font-size:8.6pt; font-weight:bold;">TOTAL</td>'
+                . '<td width="58%" align="right" style="font-size:8.6pt; font-weight:bold; border-left:0.8px solid #222222; border-right:0.8px solid #222222; border-bottom:0.8px solid #222222; background-color:#f2f2f2;">$' . number_format($docTotal, 2) . '</td>'
                 . '</tr>';
 
-        $badgeCancelada = $hdr['canceled'] === 'Y' ? '<div class="canceled-badge">CANCELADA EN SAP</div>' : '';
+        $badgeCancelada = $hdr['canceled'] === 'Y' ? '<table width="100%" cellpadding="2" cellspacing="0" border="0"><tr><td align="center" style="border:1px solid #c00000; color:#c00000; background-color:#fdecea; font-size:7.6pt; font-weight:bold;">CANCELADA EN SAP</td></tr></table>' : '';
 
-        $bloqueObs = trim($hdr['comments']) !== '' ? '<div class="obs-box"><strong>OBSERVACIONES:</strong><br>' . nl2br(esc($hdr['comments'])) . '</div>' : '&nbsp;';
+        $bloqueObs = trim($hdr['comments']) !== '' ? '<table width="100%" cellpadding="5" cellspacing="0" border="0" style="border:0.7px solid #888888;"><tr><td align="left" style="font-size:7.5pt; line-height:1.35;"><strong>OBSERVACIONES:</strong><br>' . nl2br(esc($hdr['comments'])) . '</td></tr></table>' : '&nbsp;';
 
         $serieFolio = ($hdr['seriesName'] !== '' ? ($hdr['seriesName'] . '-') : '') . $hdr['docNum'];
 
