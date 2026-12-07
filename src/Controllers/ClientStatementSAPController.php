@@ -295,6 +295,10 @@ class ClientStatementSAPController extends BaseController {
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
+        
+        // Elevar límite de memoria solo para la generación del PDF
+        $prevMemoryLimit = @ini_get('memory_limit');
+        @ini_set('memory_limit', '512M');
 
         try {
             $params = [
