@@ -2268,6 +2268,7 @@ class InvoicesSAPController extends BaseController {
             ]);
         }
     }
+
 // =========================================================================
     // 9. ENVÍO A SAP SERVICE LAYER (OINV / RESERVA / ODPI / ORIN + C.P. LOGÍSTICA)
     // =========================================================================
@@ -4071,13 +4072,25 @@ class InvoicesSAPController extends BaseController {
             $email->setMessage($bodyHtml);
             $email->attach($tmpPdfPath, 'attachment', $built['fileName']);
 
-            // Adjuntar XML si la ruta reportada por SAP es accesible en el servidor
+            // Adjuntar XML resolviendo ruta UNC de Windows -> montaje Linux (/mnt/sapfiles) con respaldo por UUID
             $xmlAttached = false;
-            $xmlPath = trim((string) ($invoice['archivoXML'] ?? ''));
-            if ($xmlPath !== '' && is_file($xmlPath) && is_readable($xmlPath)) {
+            $xmlRawPath = trim((string) (($hdr['archivoXML'] ?? '') ?: ($invoice['archivoXML'] ?? '')));
+            $xmlResolvedPath = $this->resolveXmlFilePath($idEmpresa, $xmlRawPath, (string) $uuidFiscal);
+
+            if ($xmlResolvedPath !== '') {
                 $xmlName = preg_replace('/\.pdf$/i', '.xml', $built['fileName']);
-                $email->attach($xmlPath, 'attachment', $xmlName);
+                $email->attach($xmlResolvedPath, 'attachment', $xmlName);
                 $xmlAttached = true;
+
+                // Sincronizar ruta en la tabla local si aún estaba vacía
+                if ($xmlRawPath !== '' && empty($invoice['archivoXML'])) {
+                    $this->invoicesModel->update($idInvoice, ['archivoXML' => $xmlRawPath]);
+                }
+            } else {
+                log_message(
+                        'warning',
+                        "InvoicesSAPController::sendInvoiceEmailAjax -> XML no accesible. Ruta SAP: '{$xmlRawPath}', UUID: '{$uuidFiscal}'"
+                );
             }
 
             if (!$email->send(false)) {
@@ -4088,6 +4101,8 @@ class InvoicesSAPController extends BaseController {
 
             // 3) Registrar en historial del documento y bitácora general
             $destStr = implode(', ', $destinatarios);
+            $adjuntoLabel = $xmlAttached ? 'PDF + XML' : 'PDF';
+
             $this->invoiceLogModel->record([
                 'idInvoice' => $idInvoice,
                 'uuidInvoice' => $invoice['UUID'] ?? null,
@@ -4095,11 +4110,11 @@ class InvoicesSAPController extends BaseController {
                 'sapDocEntry' => (int) $invoice['sapDocEntry'],
                 'sapDocNum' => (int) ($invoice['sapDocNum'] ?? 0),
                 'action' => 'SEND_EMAIL',
-                'description' => "Documento {$built['serieFolio']} enviado por correo a: {$destStr}" . ($xmlAttached ? ' (PDF + XML)' : ' (PDF)'),
+                'description' => "Documento {$built['serieFolio']} enviado por correo a: {$destStr} ({$adjuntoLabel})",
             ]);
 
             $this->registrarBitacora(
-                    "{$meta['label']} {$built['serieFolio']} enviada por correo a {$destStr}",
+                    "{$meta['label']} {$built['serieFolio']} enviada por correo a {$destStr} ({$adjuntoLabel})",
                     (string) user()->username,
                     'INVOICES_SAP',
                     $idInvoice
@@ -4107,7 +4122,7 @@ class InvoicesSAPController extends BaseController {
 
             return $this->response->setJSON([
                         'error' => false,
-                        'message' => 'Correo enviado correctamente a: ' . $destStr,
+                        'message' => "Correo enviado correctamente ({$adjuntoLabel}) a: {$destStr}",
                         'xmlAttached' => $xmlAttached,
                         'token' => csrf_hash(),
             ]);
@@ -4240,5 +4255,95 @@ class InvoicesSAPController extends BaseController {
                         'token' => csrf_hash(),
             ]);
         }
+    }
+
+    /**
+     * Resuelve la ruta local del XML usando /mnt/sapfiles como punto de montaje
+     * por defecto (sobreescribible por SapservicelayerModel o .env), sin IPs fijas.
+     */
+    protected function resolveXmlFilePath(int $idEmpresa, string $rawPath, string $folioFiscal = ''): string {
+        $rawPath = trim($rawPath);
+
+        // 1) Si ya es accesible directamente tal como viene de SAP
+        if ($rawPath !== '' && is_file($rawPath) && is_readable($rawPath)) {
+            return $rawPath;
+        }
+
+        // 2) Punto de montaje por defecto (/mnt/sapfiles), sobreescribible por DB o .env
+        $cfg = [];
+        try {
+            $cfg = $this->getSapConfig($idEmpresa);
+        } catch (Throwable $ignore) {
+            
+        }
+
+        $mountBase = trim((string) ($cfg['xmlMountPath'] ?? ''));
+        if ($mountBase === '') {
+            $mountBase = trim((string) env('SAP_XML_MOUNT_PATH', '/mnt/sapfiles'));
+        }
+        if ($mountBase === '') {
+            $mountBase = '/mnt/sapfiles';
+        }
+        $mountBase = rtrim(str_replace('\\', '/', $mountBase), '/');
+
+        $uncPrefix = trim((string) ($cfg['xmlUncPrefix'] ?? ''));
+        if ($uncPrefix === '') {
+            $uncPrefix = trim((string) env('SAP_XML_UNC_PREFIX', ''));
+        }
+        $uncPrefix = rtrim(str_replace('\\', '/', $uncPrefix), '/');
+
+        $normPath = str_replace('\\', '/', $rawPath);
+        $candidatos = [];
+
+        if ($normPath !== '') {
+            $rel = '';
+
+            if ($uncPrefix !== '' && stripos($normPath, $uncPrefix . '/') === 0) {
+                $rel = ltrim(substr($normPath, strlen($uncPrefix) + 1), '/');
+            } elseif (preg_match('#^//[^/]+/[^/]+/(.+)$#', $normPath, $m)) {
+                // Recorta dinámicamente cualquier \\servidor\recurso\ y conserva las subcarpetas (ej. Xmls/archivo.xml)
+                $rel = ltrim($m[1], '/');
+            } elseif (preg_match('#^[A-Za-z]:/(.+)$#', $normPath, $m)) {
+                $rel = ltrim($m[1], '/');
+            }
+
+            if ($rel !== '') {
+                $candidatos[] = $mountBase . '/' . $rel;
+            }
+
+            // Respaldo por si el montaje apunta directo a la carpeta de XML
+            $baseName = basename($normPath);
+            if ($baseName !== '' && str_ends_with(strtolower($baseName), '.xml')) {
+                $candidatos[] = $mountBase . '/' . $baseName;
+            }
+        }
+
+        // 3) Respaldo por Folio Fiscal (UUID) en la raíz o subcarpetas directas de /mnt/sapfiles
+        $uuidClean = trim($folioFiscal);
+        if ($uuidClean !== '') {
+            $variantes = array_unique([
+                $uuidClean . '.xml',
+                strtolower($uuidClean) . '.xml',
+                strtoupper($uuidClean) . '.xml',
+            ]);
+
+            foreach ($variantes as $fileXml) {
+                $candidatos[] = $mountBase . '/' . $fileXml;
+                $matches = @glob($mountBase . '/*/' . $fileXml);
+                if (is_array($matches)) {
+                    foreach ($matches as $hit) {
+                        $candidatos[] = $hit;
+                    }
+                }
+            }
+        }
+
+        foreach (array_unique($candidatos) as $cand) {
+            if (is_file($cand) && is_readable($cand)) {
+                return $cand;
+            }
+        }
+
+        return '';
     }
 }
