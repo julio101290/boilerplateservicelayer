@@ -797,7 +797,7 @@ class InvoicesSAPController extends BaseController {
         return $info;
     }
 
-// =========================================================================
+    // =========================================================================
     // 5. CONTEXTO DE USUARIO, CLIENTES (CRD8) Y DIRECCIONES DE LOGÍSTICA (CRD1)
     // =========================================================================
 
@@ -945,6 +945,7 @@ class InvoicesSAPController extends BaseController {
                 'cardCode' => $cardCode,
                 'cardName' => '',
                 'rfc' => '',
+                'email' => '',
                 'groupNum' => '',
                 'paymentMethod' => '',
                 'listNum' => 0,
@@ -967,6 +968,7 @@ class InvoicesSAPController extends BaseController {
                     SELECT
                         T0.\"CardName\",
                         T0.\"LicTradNum\",
+                        IFNULL(T0.\"E_Mail\", '') AS \"E_Mail\",
                         T0.\"GroupNum\",
                         T0.\"PymCode\",
                         T0.\"ListNum\",
@@ -989,6 +991,7 @@ class InvoicesSAPController extends BaseController {
 
                     $data['cardName'] = trim($this->toUtf8($row['CardName'] ?? ''));
                     $data['rfc'] = trim($this->toUtf8($row['LicTradNum'] ?? ''));
+                    $data['email'] = trim($this->toUtf8($row['E_Mail'] ?? ''));
                     $data['groupNum'] = isset($row['GroupNum']) ? (string) $row['GroupNum'] : '';
                     $data['paymentMethod'] = trim($this->toUtf8($row['PymCode'] ?? ''));
                     $data['listNum'] = (int) ($row['ListNum'] ?? 0);
@@ -1020,7 +1023,7 @@ class InvoicesSAPController extends BaseController {
 
                 // 3) Personas de contacto (OCPR)
                 $rsCnt = @odbc_exec($conn, "
-                    SELECT \"CntctCode\", \"Name\"
+                    SELECT \"CntctCode\", \"Name\", IFNULL(\"E_MailL\", '') AS \"E_MailL\"
                     FROM \"OCPR\"
                     WHERE \"CardCode\" = '{$codeEsc}'
                       AND IFNULL(\"Active\", 'Y') = 'Y'
@@ -1031,6 +1034,7 @@ class InvoicesSAPController extends BaseController {
                         $data['contacts'][] = [
                             'code' => (int) ($rc['CntctCode'] ?? 0),
                             'name' => trim($this->toUtf8($rc['Name'] ?? '')),
+                            'email' => trim($this->toUtf8($rc['E_MailL'] ?? '')),
                         ];
                     }
                     odbc_free_result($rsCnt);
@@ -1691,6 +1695,7 @@ class InvoicesSAPController extends BaseController {
                         L.\"Dscription\",
                         L.\"Quantity\",
                         IFNULL(L.\"OpenQty\", L.\"Quantity\") AS \"OpenQty\",
+                        IFNULL(L.\"PriceBefDi\", L.\"Price\") AS \"PriceBefDi\",
                         L.\"Price\",
                         IFNULL(L.\"DiscPrcnt\", 0) AS \"DiscPrcnt\",
                         L.\"WhsCode\",
@@ -1711,8 +1716,19 @@ class InvoicesSAPController extends BaseController {
                 if ($rsL) {
                     while ($rl = odbc_fetch_array($rsL)) {
                         $qty = $canLinkBaseLines ? (float) ($rl['OpenQty'] ?? 0) : (float) ($rl['Quantity'] ?? 0);
-                        $price = (float) ($rl['Price'] ?? 0);
                         $disc = (float) ($rl['DiscPrcnt'] ?? 0);
+                        $priceBefDi = (float) ($rl['PriceBefDi'] ?? 0);
+                        $priceAfterDi = (float) ($rl['Price'] ?? 0);
+
+                        // En SAP B1, L."Price" ya trae el descuento aplicado; usar PriceBefDi evita doble descuento
+                        if ($priceBefDi > 0) {
+                            $price = $priceBefDi;
+                        } elseif ($disc > 0 && $disc < 100 && $priceAfterDi > 0) {
+                            $price = $priceAfterDi / (1 - ($disc / 100));
+                        } else {
+                            $price = $priceAfterDi;
+                        }
+
                         $total = round($qty * $price * (1 - ($disc / 100)), 2);
 
                         $lines[] = [
@@ -1856,7 +1872,7 @@ class InvoicesSAPController extends BaseController {
         }
     }
 
-// =========================================================================
+    // =========================================================================
     // 8. GUARDADO LOCAL CON LOG DE MODIFICACIONES (DIFF), DETALLE Y ELIMINACIÓN
     // =========================================================================
 
@@ -2252,8 +2268,7 @@ class InvoicesSAPController extends BaseController {
             ]);
         }
     }
-
-    // =========================================================================
+// =========================================================================
     // 9. ENVÍO A SAP SERVICE LAYER (OINV / RESERVA / ODPI / ORIN + C.P. LOGÍSTICA)
     // =========================================================================
 
@@ -3163,10 +3178,10 @@ class InvoicesSAPController extends BaseController {
         ];
     }
 
-    /**
-     * Convierte una ruta local o data URI en cadena '@base64' compatible con TCPDF.
-     * Si GD está disponible, aplana canales alfa sobre fondo blanco para evitar fallos en PNG.
-     */
+    // =========================================================================
+    // 11. IMPRESIÓN PDF CFDI (TCPDF + PLANTILLA EN WRITABLE)
+    // =========================================================================
+
     private function imagenParaTcpdf(string $path): string {
         $path = trim($path);
         if ($path === '') {
@@ -3237,10 +3252,6 @@ class InvoicesSAPController extends BaseController {
         return '@' . base64_encode($bin);
     }
 
-    /**
-     * Genera la etiqueta <img> del QR oficial SAT CFDI 4.0 en memoria usando TCPDF2DBarcode.
-     * Incluye respaldo con generarQrSatTemp() por si existiera alguna restricción de extensión.
-     */
     private function generarQrSatHtml(
             string $uuid,
             string $rfcEmisor,
@@ -3275,7 +3286,6 @@ class InvoicesSAPController extends BaseController {
             log_message('error', 'Error generando QR con TCPDF2DBarcode: ' . $e->getMessage());
         }
 
-        // Respaldo con tu generador previo convertido a '@base64'
         if (method_exists($this, 'generarQrSatTemp')) {
             $qrPath = (string) $this->generarQrSatTemp($uuid, $rfcEmisor, $rfcReceptor, $total, $selloCFD, $cacheKey);
             $qrSrc = $this->imagenParaTcpdf($qrPath);
@@ -3287,58 +3297,25 @@ class InvoicesSAPController extends BaseController {
         return '';
     }
 
-    // =========================================================================
-    // 11. IMPRESIÓN PDF CFDI (TCPDF + PLANTILLA EN WRITABLE)
-    // =========================================================================
-
-    public function printInvoice(int $idInvoice) {
-        $auth = service('authentication');
-        if (!$auth->check()) {
-            return redirect()->route('admin');
-        }
-
-        $uid = (int) user()->id;
-        $empresas = $this->getAuthorizedEmpresas($uid);
-        $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
-
-        $invoice = $this->invoicesModel
-                ->whereIn('idEmpresa', $empresasID)
-                ->where('id', $idInvoice)
-                ->first();
-
-        if (!$invoice || (int) ($invoice['sapSynced'] ?? 0) !== 1 || (int) ($invoice['sapDocEntry'] ?? 0) <= 0) {
-            return $this->response
-                            ->setStatusCode(404)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('Documento no encontrado o aún no sincronizado en SAP.');
-        }
-
+    /**
+     * Genera el binario PDF CFDI en memoria para reutilizar en impresión y envío por correo.
+     */
+    protected function buildInvoicePdfBinary(array $invoice): array {
         $templateHtml = $this->cargarPlantillaFactura('factura_cfdi.html');
         if ($templateHtml === '') {
-            return $this->response
-                            ->setStatusCode(500)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('No se encontró writable/templates/invoices_sap/factura_cfdi.html.');
+            throw new Exception('No se encontró writable/templates/invoices_sap/factura_cfdi.html.');
         }
 
         $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
         $docEntry = (int) $invoice['sapDocEntry'];
         $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
 
-        try {
-            $printData = $this->fetchInvoicePrintData($idEmpresa, $docEntry, $meta);
-        } catch (Throwable $e) {
-            return $this->response
-                            ->setStatusCode(500)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('Error consultando datos fiscales en SAP: ' . $e->getMessage());
-        }
-
+        $printData = $this->fetchInvoicePrintData($idEmpresa, $docEntry, $meta);
         $hdr = $printData['header'];
         $lines = $printData['lines'];
         $emisor = $printData['emisor'];
 
-        // Logo corporativo compatible con TCPDF (resuelto con ROOTPATH y Base64 nativo '@')
+        // Logo corporativo compatible con TCPDF
         $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
         $rutasLogo = [
             ROOTPATH . 'writable/templates/invoices_sap/logoReportes.png',
@@ -3370,7 +3347,7 @@ class InvoicesSAPController extends BaseController {
         $docTotal = $isForeign ? $hdr['docTotalFC'] : $hdr['docTotal'];
         $wtSum = $hdr['wtSum'];
 
-        // Construir filas de partidas (con anchos alineados al <thead> de la plantilla)
+        // Construir filas de partidas
         $filasPartidas = '';
         $subTotalSum = 0.0;
         $ivaSum = 0.0;
@@ -3418,7 +3395,7 @@ class InvoicesSAPController extends BaseController {
                     . '</div>';
         }
 
-        // Código QR SAT CFDI 4.0 (nativo con TCPDF2DBarcode en memoria)
+        // Código QR SAT CFDI 4.0
         $qrHtml = '';
         if ($hdr['folioFiscal'] !== '') {
             $qrHtml = $this->generarQrSatHtml(
@@ -3500,21 +3477,67 @@ class InvoicesSAPController extends BaseController {
         $pdf->AddPage();
         $pdf->writeHTML($htmlFinal, true, false, true, false, '');
 
+        $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '_', $meta['docCategory'] . '_' . $serieFolio) . '.pdf';
+        $pdfBinary = $pdf->Output($fileName, 'S');
+
+        return [
+            'pdfBinary' => $pdfBinary,
+            'fileName' => $fileName,
+            'serieFolio' => $serieFolio,
+            'tituloDoc' => $tituloDoc,
+            'monedaIso' => $monedaIso,
+            'docTotal' => $docTotal,
+            'meta' => $meta,
+            'header' => $hdr,
+            'emisor' => $emisor,
+            'datosEmpresa' => $datosEmpresa ?: [],
+        ];
+    }
+
+    public function printInvoice(int $idInvoice) {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        $uid = (int) user()->id;
+        $empresas = $this->getAuthorizedEmpresas($uid);
+        $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
+
+        $invoice = $this->invoicesModel
+                ->whereIn('idEmpresa', $empresasID)
+                ->where('id', $idInvoice)
+                ->first();
+
+        if (!$invoice || (int) ($invoice['sapSynced'] ?? 0) !== 1 || (int) ($invoice['sapDocEntry'] ?? 0) <= 0) {
+            return $this->response
+                            ->setStatusCode(404)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Documento no encontrado o aún no sincronizado en SAP.');
+        }
+
+        try {
+            $built = $this->buildInvoicePdfBinary($invoice);
+        } catch (Throwable $e) {
+            return $this->response
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Error generando PDF CFDI: ' . $e->getMessage());
+        }
+
         if (ob_get_length()) {
             ob_end_clean();
         }
 
-        $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '_', $meta['docCategory'] . '_' . $serieFolio) . '.pdf';
-        $pdfBinary = $pdf->Output($fileName, 'S');
         $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
 
         return $this->response
                         ->setStatusCode(200)
                         ->setHeader('Content-Type', 'application/pdf')
-                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
-                        ->setHeader('Content-Length', (string) strlen($pdfBinary))
+                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $built['fileName'] . '"')
+                        ->setHeader('Content-Length', (string) strlen($built['pdfBinary']))
                         ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-                        ->setBody($pdfBinary);
+                        ->setBody($built['pdfBinary']);
     }
 
     protected function fetchInvoicePrintData(int $idEmpresa, int $docEntry, array $meta): array {
@@ -3722,7 +3745,7 @@ class InvoicesSAPController extends BaseController {
     protected function prepararImagenFacturaTCPDF(array $rutasRelativas, string $cacheKey): string {
         $source = '';
         foreach ($rutasRelativas as $rel) {
-            $candidate = ROOTPATH . ltrim($rel, '/');
+            $candidate = is_file($rel) ? $rel : (ROOTPATH . ltrim($rel, '/'));
             if (is_file($candidate)) {
                 $source = $candidate;
                 break;
@@ -3732,7 +3755,6 @@ class InvoicesSAPController extends BaseController {
             return '';
         }
 
-        // Aplanar canal alfa PNG para evitar fallos de TCPDF
         if (function_exists('imagecreatefrompng') && strtolower(pathinfo($source, PATHINFO_EXTENSION)) === 'png') {
             $cacheDir = WRITEPATH . 'cache/';
             if (!is_dir($cacheDir)) {
@@ -3811,6 +3833,295 @@ class InvoicesSAPController extends BaseController {
         }
 
         return number_format($monto, 2) . " {$nombreMoneda} {$sufijo}";
+    }
+
+    // =========================================================================
+    // 12. ENVÍO DE CFDI POR CORREO ELECTRÓNICO (OCRD/OCPR + EMPRESAS)
+    // =========================================================================
+
+    /**
+     * Extrae, normaliza y valida direcciones de correo desde cadenas o arreglos.
+     */
+    protected function extractValidEmails($input): array {
+        $items = is_array($input) ? $input : [(string) $input];
+        $valid = [];
+
+        foreach ($items as $item) {
+            $parts = preg_split('/[\s,;]+/', trim((string) $item)) ?: [];
+            foreach ($parts as $p) {
+                $mail = strtolower(trim($p));
+                if ($mail !== '' && filter_var($mail, FILTER_VALIDATE_EMAIL)) {
+                    $valid[$mail] = $mail;
+                }
+            }
+        }
+
+        return array_values($valid);
+    }
+
+    /**
+     * Inicializa el servicio Email tomando los datos de EmpresasModel (si existen
+     * campos SMTP en la tabla empresas) y completando con Config\Email / .env.
+     */
+    protected function configureCompanyEmail(array $datosEmpresa): array {
+        $emailConfig = config('Email');
+        $email = \Config\Services::email();
+
+        $host = trim((string) ($datosEmpresa['host'] ?? $datosEmpresa['smtpHost'] ?? $datosEmpresa['SMTPHost'] ?? $emailConfig->SMTPHost ?? ''));
+        $port = (int) ($datosEmpresa['port'] ?? $datosEmpresa['smtpPort'] ?? $datosEmpresa['SMTPPort'] ?? $emailConfig->SMTPPort ?? 587);
+        $user = trim((string) ($datosEmpresa['email'] ?? $datosEmpresa['smtpUser'] ?? $datosEmpresa['SMTPUser'] ?? $datosEmpresa['correoElectronico'] ?? $emailConfig->SMTPUser ?? ''));
+        $pass = (string) ($datosEmpresa['pass'] ?? $datosEmpresa['smtpPass'] ?? $datosEmpresa['SMTPPass'] ?? $datosEmpresa['contraCorreo'] ?? $emailConfig->SMTPPass ?? '');
+        $crypto = strtolower(trim((string) ($datosEmpresa['smptSecurity'] ?? $datosEmpresa['smtpSecurity'] ?? $datosEmpresa['SMTPCrypto'] ?? $emailConfig->SMTPCrypto ?? 'tls')));
+
+        if ($crypto === 'none' || $crypto === 'ninguna') {
+            $crypto = '';
+        }
+
+        $fromEmail = trim((string) ($datosEmpresa['correoElectronico'] ?? $datosEmpresa['email'] ?? $user ?: ($emailConfig->fromEmail ?? '')));
+        $fromName = trim((string) ($datosEmpresa['razonSocial'] ?? $datosEmpresa['nombre'] ?? $emailConfig->fromName ?? 'Facturación'));
+
+        $configInit = [
+            'protocol' => $host !== '' ? 'smtp' : ($emailConfig->protocol ?? 'mail'),
+            'mailType' => 'html',
+            'charset' => 'UTF-8',
+            'wordWrap' => true,
+            'newline' => "\r\n",
+            'CRLF' => "\r\n",
+        ];
+
+        if ($host !== '') {
+            $configInit['SMTPHost'] = $host;
+            $configInit['SMTPPort'] = $port > 0 ? $port : 587;
+            $configInit['SMTPUser'] = $user;
+            $configInit['SMTPPass'] = $pass;
+            $configInit['SMTPCrypto'] = $crypto;
+            $configInit['SMTPTimeout'] = (int) ($emailConfig->SMTPTimeout ?? 15);
+        }
+
+        $email->initialize($configInit);
+        $email->clear(true);
+
+        if ($fromEmail !== '' && filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+            $email->setFrom($fromEmail, $fromName);
+        }
+
+        return [
+            'service' => $email,
+            'fromEmail' => $fromEmail,
+            'fromName' => $fromName,
+        ];
+    }
+
+    /**
+     * Obtiene los correos del cliente desde SAP (OCRD.E_Mail + OCPR.E_MailL)
+     * para prellenar el modal de envío de correo.
+     */
+    public function getClientEmailsAjax() {
+        try {
+            $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
+            $uid = (int) user()->id;
+            $authEmps = $this->getAuthorizedEmpresas($uid);
+            $authEmpIds = count($authEmps) === 0 ? [0] : array_map('intval', array_column($authEmps, 'id'));
+
+            $invoice = $this->invoicesModel
+                    ->whereIn('idEmpresa', $authEmpIds)
+                    ->where('id', $idInvoice)
+                    ->first();
+
+            if (!$invoice) {
+                throw new Exception('Documento no encontrado o sin acceso.');
+            }
+            if ((int) ($invoice['sapSynced'] ?? 0) !== 1 || (int) ($invoice['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('Solo se pueden enviar por correo documentos sincronizados en SAP.');
+            }
+
+            $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
+            $cardCode = trim((string) ($invoice['cardCode'] ?? ''));
+            $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+
+            $rawEmails = [];
+            if ($cardCode !== '') {
+                $codeEsc = str_replace("'", "''", $cardCode);
+                $conn = $this->connectODBC($idEmpresa);
+                try {
+                    // Correo principal del Socio de Negocios (OCRD)
+                    $rsOcrd = @odbc_exec($conn, "SELECT IFNULL(\"E_Mail\", '') AS \"E_Mail\" FROM \"OCRD\" WHERE \"CardCode\" = '{$codeEsc}' LIMIT 1");
+                    if ($rsOcrd && ($r = odbc_fetch_array($rsOcrd))) {
+                        $rawEmails[] = $this->toUtf8($r['E_Mail'] ?? '');
+                        odbc_free_result($rsOcrd);
+                    }
+
+                    // Correos de personas de contacto activas (OCPR)
+                    $rsOcpr = @odbc_exec($conn, "SELECT IFNULL(\"E_MailL\", '') AS \"E_MailL\" FROM \"OCPR\" WHERE \"CardCode\" = '{$codeEsc}' AND IFNULL(\"Active\", 'Y') = 'Y' AND IFNULL(\"E_MailL\", '') <> ''");
+                    if ($rsOcpr) {
+                        while ($rc = odbc_fetch_array($rsOcpr)) {
+                            $rawEmails[] = $this->toUtf8($rc['E_MailL'] ?? '');
+                        }
+                        odbc_free_result($rsOcpr);
+                    }
+                } finally {
+                    odbc_close($conn);
+                }
+            }
+
+            $emails = $this->extractValidEmails($rawEmails);
+            $serieFolio = trim((string) (($invoice['seriesName'] ?? '') !== '' ? ($invoice['seriesName'] . '-') : '') . ($invoice['sapDocNum'] ?: $invoice['codigo']));
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'idInvoice' => (int) $invoice['id'],
+                        'uuid' => (string) ($invoice['folioFiscal'] ?: $invoice['UUID']),
+                        'folio' => $serieFolio,
+                        'docLabel' => $meta['label'],
+                        'cardCode' => $cardCode,
+                        'cardName' => (string) ($invoice['cardName'] ?? ''),
+                        'emails' => $emails,
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'emails' => [],
+                        'token' => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Genera el PDF CFDI (y adjunta el XML si existe en disco) y lo envía
+     * a los correos seleccionados usando los datos de la empresa emisora.
+     */
+    public function sendInvoiceEmailAjax() {
+        $tmpPdfPath = '';
+
+        try {
+            $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
+            $emailsInput = $this->request->getPost('emails');
+            $destinatarios = $this->extractValidEmails($emailsInput);
+
+            if (empty($destinatarios)) {
+                throw new Exception('Debes ingresar al menos un correo electrónico válido.');
+            }
+
+            $uid = (int) user()->id;
+            $authEmps = $this->getAuthorizedEmpresas($uid);
+            $authEmpIds = count($authEmps) === 0 ? [0] : array_map('intval', array_column($authEmps, 'id'));
+
+            $invoice = $this->invoicesModel
+                    ->whereIn('idEmpresa', $authEmpIds)
+                    ->where('id', $idInvoice)
+                    ->first();
+
+            if (!$invoice) {
+                throw new Exception('Documento no encontrado o sin acceso.');
+            }
+            if ((int) ($invoice['sapSynced'] ?? 0) !== 1 || (int) ($invoice['sapDocEntry'] ?? 0) <= 0) {
+                throw new Exception('Solo se pueden enviar por correo documentos sincronizados en SAP.');
+            }
+
+            $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
+            $datosEmpresa = $this->empresa->find($idEmpresa) ?: [];
+            if (empty($datosEmpresa)) {
+                throw new Exception('No se encontró la configuración de la empresa emisora.');
+            }
+
+            // 1) Generar PDF CFDI
+            $built = $this->buildInvoicePdfBinary($invoice);
+            $hdr = $built['header'];
+            $emisor = $built['emisor'];
+            $meta = $built['meta'];
+
+            $cacheDir = WRITEPATH . 'cache/';
+            if (!is_dir($cacheDir)) {
+                @mkdir($cacheDir, 0775, true);
+            }
+            $tmpPdfPath = $cacheDir . 'mail_' . uniqid('inv_', true) . '_' . $built['fileName'];
+            if (file_put_contents($tmpPdfPath, $built['pdfBinary']) === false) {
+                throw new Exception('No se pudo preparar el archivo PDF temporal para envío.');
+            }
+
+            // 2) Configurar servicio Email desde EmpresasModel / Config\Email
+            $mailCtx = $this->configureCompanyEmail($datosEmpresa);
+            $email = $mailCtx['service'];
+
+            if ($mailCtx['fromEmail'] === '' || !filter_var($mailCtx['fromEmail'], FILTER_VALIDATE_EMAIL)) {
+                throw new Exception('La empresa emisora no tiene un correo electrónico válido configurado (correoElectronico).');
+            }
+
+            $emisorNombre = $emisor['nombre'] ?: ($datosEmpresa['razonSocial'] ?: ($datosEmpresa['nombre'] ?? ''));
+            $asunto = sprintf('%s %s - %s', $built['tituloDoc'], $built['serieFolio'], $emisorNombre);
+            $uuidFiscal = $hdr['folioFiscal'] ?: ($invoice['folioFiscal'] ?? '');
+
+            $bodyHtml = '<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; color: #333333; line-height: 1.5;">'
+                    . '<p>Estimado cliente <strong>' . esc($hdr['cardName']) . '</strong>,</p>'
+                    . '<p>Adjunto encontrará la representación impresa de su documento <strong>' . esc($built['tituloDoc']) . ' ' . esc($built['serieFolio']) . '</strong>.</p>'
+                    . '<table style="border-collapse: collapse; margin: 12px 0; font-size: 13px;">'
+                    . '<tr><td style="padding: 4px 12px 4px 0; font-weight: bold;">Emisor:</td><td>' . esc($emisorNombre) . ' (' . esc($emisor['rfc']) . ')</td></tr>'
+                    . '<tr><td style="padding: 4px 12px 4px 0; font-weight: bold;">Folio:</td><td>' . esc($built['serieFolio']) . '</td></tr>'
+                    . '<tr><td style="padding: 4px 12px 4px 0; font-weight: bold;">Fecha:</td><td>' . esc($hdr['taxDate']) . '</td></tr>'
+                    . '<tr><td style="padding: 4px 12px 4px 0; font-weight: bold;">Total:</td><td>$' . number_format((float) $built['docTotal'], 2) . ' ' . esc($built['monedaIso']) . '</td></tr>'
+                    . ($uuidFiscal !== '' ? '<tr><td style="padding: 4px 12px 4px 0; font-weight: bold;">Folio Fiscal (UUID):</td><td><code>' . esc($uuidFiscal) . '</code></td></tr>' : '')
+                    . '</table>'
+                    . '<p style="font-size: 12px; color: #666666;">Este correo fue generado automáticamente. Por favor no responda si no es requerido.</p>'
+                    . '</div>';
+
+            $email->setTo($destinatarios);
+            $email->setSubject($asunto);
+            $email->setMessage($bodyHtml);
+            $email->attach($tmpPdfPath, 'attachment', $built['fileName']);
+
+            // Adjuntar XML si la ruta reportada por SAP es accesible en el servidor
+            $xmlAttached = false;
+            $xmlPath = trim((string) ($invoice['archivoXML'] ?? ''));
+            if ($xmlPath !== '' && is_file($xmlPath) && is_readable($xmlPath)) {
+                $xmlName = preg_replace('/\.pdf$/i', '.xml', $built['fileName']);
+                $email->attach($xmlPath, 'attachment', $xmlName);
+                $xmlAttached = true;
+            }
+
+            if (!$email->send(false)) {
+                $debugInfo = strip_tags((string) $email->printDebugger(['headers', 'subject']));
+                log_message('error', 'InvoicesSAPController::sendInvoiceEmailAjax -> ' . $debugInfo);
+                throw new Exception('No se pudo enviar el correo: ' . mb_substr(trim($debugInfo), 0, 300));
+            }
+
+            // 3) Registrar en historial del documento y bitácora general
+            $destStr = implode(', ', $destinatarios);
+            $this->invoiceLogModel->record([
+                'idInvoice' => $idInvoice,
+                'uuidInvoice' => $invoice['UUID'] ?? null,
+                'sapObjType' => $meta['sapObjType'],
+                'sapDocEntry' => (int) $invoice['sapDocEntry'],
+                'sapDocNum' => (int) ($invoice['sapDocNum'] ?? 0),
+                'action' => 'SEND_EMAIL',
+                'description' => "Documento {$built['serieFolio']} enviado por correo a: {$destStr}" . ($xmlAttached ? ' (PDF + XML)' : ' (PDF)'),
+            ]);
+
+            $this->registrarBitacora(
+                    "{$meta['label']} {$built['serieFolio']} enviada por correo a {$destStr}",
+                    (string) user()->username,
+                    'INVOICES_SAP',
+                    $idInvoice
+            );
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'message' => 'Correo enviado correctamente a: ' . $destStr,
+                        'xmlAttached' => $xmlAttached,
+                        'token' => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
+            ]);
+        } finally {
+            if ($tmpPdfPath !== '' && is_file($tmpPdfPath)) {
+                @unlink($tmpPdfPath);
+            }
+        }
     }
 
     public function getBranchesAjax() {

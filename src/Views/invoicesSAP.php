@@ -68,6 +68,38 @@
     .select2-container--default .select2-selection--single .select2-selection__arrow {
         height: 28px !important;
     }
+
+    /* Select2 multi-etiqueta dentro de input-group en el modal de Envío Correo */
+    #modalSendEmail .input-group > .select2-container--default {
+        flex: 1 1 auto !important;
+        width: 1% !important;
+    }
+    #modalSendEmail .select2-container--default .select2-selection--multiple {
+        min-height: 38px !important;
+        border-color: #ced4da !important;
+        border-top-left-radius: 0 !important;
+        border-bottom-left-radius: 0 !important;
+        padding: 2px 6px !important;
+    }
+    #modalSendEmail .select2-container--default.select2-container--focus .select2-selection--multiple {
+        border-color: #80bdff !important;
+        box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25) !important;
+    }
+    #modalSendEmail .select2-container--default .select2-selection--multiple .select2-selection__choice {
+        background-color: #007bff !important;
+        border-color: #0069d9 !important;
+        color: #ffffff !important;
+        font-size: 0.85rem;
+        padding: 2px 8px;
+        margin-top: 4px;
+    }
+    #modalSendEmail .select2-container--default .select2-selection--multiple .select2-selection__choice__remove {
+        color: #ffffff !important;
+        margin-right: 5px;
+    }
+    #modalSendEmail .select2-container--default .select2-selection--multiple .select2-selection__choice__remove:hover {
+        color: #ffd6d6 !important;
+    }
 </style>
 <?= $this->endSection() ?>
 
@@ -251,6 +283,69 @@
         </div>
     </div>
 </div>
+
+<!-- MODAL 4: ENVÍO DE CORREO ELECTRÓNICO -->
+<div class="modal fade" id="modalSendEmail" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-3">
+                <h5 class="modal-title font-weight-normal mb-0">Envio Correo</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="emailInvoiceId" value="0">
+                <div id="emailClientBanner" class="small text-muted mb-3"></div>
+
+                <div class="form-group row align-items-center">
+                    <label for="emailRecipients" class="col-sm-2 col-form-label font-weight-bold">Correos</label>
+                    <div class="col-sm-10">
+                        <div class="input-group">
+                            <div class="input-group-prepend">
+                                <span class="input-group-text"><i class="fas fa-pencil-alt"></i></span>
+                            </div>
+                            <select id="emailRecipients" name="emails[]" class="form-control" multiple="multiple"></select>
+                        </div>
+                        <small class="form-text text-muted">
+                            Se precargan los correos del cliente en SAP. Puedes escribir direcciones adicionales y presionar <strong>Enter</strong> o coma para agregarlas.
+                        </small>
+                    </div>
+                </div>
+
+                <div class="form-group row align-items-center">
+                    <label for="emailUuid" class="col-sm-2 col-form-label font-weight-bold">UUID</label>
+                    <div class="col-sm-10">
+                        <div class="input-group">
+                            <div class="input-group-prepend">
+                                <span class="input-group-text"><i class="fas fa-pencil-alt"></i></span>
+                            </div>
+                            <input type="text" id="emailUuid" class="form-control" readonly>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group row align-items-center mb-1">
+                    <label for="emailFolio" class="col-sm-2 col-form-label font-weight-bold">Folio Venta</label>
+                    <div class="col-sm-10">
+                        <div class="input-group">
+                            <div class="input-group-prepend">
+                                <span class="input-group-text"><i class="fas fa-mobile-alt"></i></span>
+                            </div>
+                            <input type="text" id="emailFolio" class="form-control" readonly>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Cerrar</button>
+                <button type="button" id="btnConfirmSendEmail" class="btn btn-primary">
+                    <i class="fas fa-paper-plane mr-1"></i> Enviar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 <?= $this->endSection() ?>
 
 <?= $this->section('js') ?>
@@ -320,6 +415,10 @@
                     .replace(/'/g, '&#39;');
         }
 
+        function isValidEmail(email) {
+            return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+        }
+
         function fmtMoney(n, curr) {
             var val = parseFloat(n || 0);
             return '$' + val.toLocaleString('es-MX', {minimumFractionDigits: 2, maximumFractionDigits: 2})
@@ -373,7 +472,7 @@
             }
         }
 
-        // Inicializar Select2 en filtros (Sucursal vía AJAX igual que Reembolsos)
+        // Inicializar Select2 en filtros y en el modal de Envío Correo
         if ($.fn.select2) {
             $('.select2-filter').select2({width: '100%'});
 
@@ -399,6 +498,25 @@
                         };
                     },
                     cache: false
+                }
+            });
+
+            $('#emailRecipients').select2({
+                width: '100%',
+                tags: true,
+                tokenSeparators: [',', ';', ' '],
+                placeholder: 'Agrega uno o más correos electrónicos...',
+                dropdownParent: $('#modalSendEmail'),
+                createTag: function (params) {
+                    var term = $.trim(params.term || '').toLowerCase();
+                    if (term === '') {
+                        return null;
+                    }
+                    return {
+                        id: term,
+                        text: term,
+                        newTag: true
+                    };
                 }
             });
         }
@@ -550,7 +668,6 @@
                         btns += '<button type="button" class="btn btn-outline-dark btnDetail" data-id="' + row.id + '" title="Detalle rápido">'
                                 + '<i class="fas fa-eye"></i></button>';
 
-
                         if (!synced) {
                             btns += '<a href="' + editUrl + '" class="btn btn-outline-primary" title="Editar borrador">'
                                     + '<i class="fas fa-edit"></i></a>';
@@ -558,7 +675,6 @@
                                     + '<i class="fas fa-cloud-upload-alt"></i></button>';
                             btns += '<button type="button" class="btn btn-outline-danger btnDeleteDraft" data-id="' + row.id + '" title="Eliminar borrador">'
                                     + '<i class="fas fa-trash"></i></button>';
-
                         } else {
                             btns += '<a href="' + editUrl + '" class="btn btn-outline-secondary" title="Ver documento completo">'
                                     + '<i class="fas fa-external-link-alt"></i></a>';
@@ -566,6 +682,8 @@
                                     + '<i class="fas fa-sync-alt"></i></button>';
                             btns += '<a href="' + printUrl + '" target="_blank" class="btn btn-outline-danger" title="Imprimir PDF CFDI">'
                                     + '<i class="fas fa-file-pdf"></i></a>';
+                            btns += '<button type="button" class="btn btn-outline-primary btnSendEmail" data-id="' + row.id + '" title="Enviar por correo">'
+                                    + '<i class="fas fa-envelope"></i></button>';
                         }
 
                         btns += '<button type="button" class="btn btn-outline-info btnRelMap" data-id="' + row.id + '" title="Mapa de Relaciones SAP">'
@@ -616,6 +734,103 @@
         // Ver error del PAC
         $(document).on('click', '.btnShowPacError', function () {
             Swal.fire('Error de Timbrado SAT / PAC', $(this).data('err'), 'error');
+        });
+
+        // Abrir modal de Envío Correo y precargar correos del cliente desde SAP
+        $(document).on('click', '.btnSendEmail', function () {
+            var id = $(this).data('id');
+            var $select = $('#emailRecipients');
+
+            $('#emailInvoiceId').val(id);
+            $('#emailUuid').val('Cargando...');
+            $('#emailFolio').val('Cargando...');
+            $('#emailClientBanner').html('<i class="fas fa-spinner fa-spin mr-1"></i> Consultando correos del cliente en SAP...');
+            $select.empty().trigger('change');
+            $('#btnConfirmSendEmail').prop('disabled', true);
+            $('#modalSendEmail').modal('show');
+
+            $.ajax({
+                url: "<?= base_url('admin/invoicesSAP/getClientEmailsAjax') ?>",
+                type: 'POST',
+                dataType: 'json',
+                data: csrfData({idInvoice: id}),
+                success: function (res) {
+                    updateCsrf(res);
+                    if (!res || res.error) {
+                        $('#modalSendEmail').modal('hide');
+                        Swal.fire('Error', (res && res.message) ? res.message : 'No se pudieron obtener los correos del cliente.', 'error');
+                        return;
+                    }
+
+                    $('#emailInvoiceId').val(res.idInvoice || id);
+                    $('#emailUuid').val(res.uuid || '');
+                    $('#emailFolio').val(res.folio || '');
+                    $('#emailClientBanner').html(
+                        '<i class="fas fa-user-tag mr-1 text-primary"></i> <strong>' + escHtml(res.docLabel || 'Documento') + '</strong> &mdash; '
+                        + escHtml(res.cardCode || '') + ' ' + escHtml(res.cardName || '')
+                    );
+
+                    $select.empty();
+                    var emails = Array.isArray(res.emails) ? res.emails : [];
+                    emails.forEach(function (mail) {
+                        var opt = new Option(mail, mail, true, true);
+                        $select.append(opt);
+                    });
+                    $select.trigger('change');
+                    $('#btnConfirmSendEmail').prop('disabled', false);
+                },
+                error: function (xhr) {
+                    $('#modalSendEmail').modal('hide');
+                    Swal.fire('Error', extractAjaxError(xhr, 'No se pudo consultar el catálogo de clientes en SAP.'), 'error');
+                }
+            });
+        });
+
+        // Confirmar envío de correo electrónico
+        $('#btnConfirmSendEmail').on('click', function () {
+            var idInvoice = parseInt($('#emailInvoiceId').val() || '0', 10);
+            var selectedEmails = $('#emailRecipients').val() || [];
+
+            if (idInvoice <= 0) {
+                Swal.fire('Atención', 'Documento inválido para envío.', 'warning');
+                return;
+            }
+            if (!Array.isArray(selectedEmails) || selectedEmails.length === 0) {
+                Swal.fire('Atención', 'Debes agregar al menos un correo electrónico destinatario.', 'warning');
+                return;
+            }
+
+            var invalidos = selectedEmails.filter(function (m) {
+                return !isValidEmail(m);
+            });
+            if (invalidos.length > 0) {
+                Swal.fire('Correo inválido', 'Revisa las siguientes direcciones: ' + invalidos.join(', '), 'warning');
+                return;
+            }
+
+            showSwalLoading('Generando PDF CFDI y enviando correo...');
+
+            $.ajax({
+                url: "<?= base_url('admin/invoicesSAP/sendInvoiceEmailAjax') ?>",
+                type: 'POST',
+                dataType: 'json',
+                data: csrfData({
+                    idInvoice: idInvoice,
+                    emails: selectedEmails
+                }),
+                success: function (res) {
+                    updateCsrf(res);
+                    if (!res || res.error) {
+                        Swal.fire('Error al enviar', (res && res.message) ? res.message : 'No se pudo enviar el correo.', 'error');
+                        return;
+                    }
+                    $('#modalSendEmail').modal('hide');
+                    Swal.fire('Correo enviado', res.message || 'El documento se envió correctamente.', 'success');
+                },
+                error: function (xhr) {
+                    Swal.fire('Error al enviar', extractAjaxError(xhr, 'No se pudo comunicar con el servidor de correo.'), 'error');
+                }
+            });
         });
 
         // Enviar borrador a SAP

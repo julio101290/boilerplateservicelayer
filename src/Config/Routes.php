@@ -1136,7 +1136,10 @@ $routes->group('admin', function ($routes) {
                 $routes->post('getInvoiceLogsAjax', 'InvoicesSAPController::getInvoiceLogsAjax');
                 $routes->post('getRelationshipMapAjax', 'InvoicesSAPController::getRelationshipMapAjax');
 
+                // Impresión PDF y Envío por Correo Electrónico
                 $routes->get('printInvoice/(:num)', 'InvoicesSAPController::printInvoice/$1');
+                $routes->post('getClientEmailsAjax', 'InvoicesSAPController::getClientEmailsAjax');
+                $routes->post('sendInvoiceEmailAjax', 'InvoicesSAPController::sendInvoiceEmailAjax');
 
                 $routes->post('getBranchesAjax', 'InvoicesSAPController::getBranchesAjax');
             });
