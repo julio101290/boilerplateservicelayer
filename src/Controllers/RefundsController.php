@@ -1865,23 +1865,37 @@ class RefundsController extends BaseController {
             $accountCreditDefault = $this->getConfigValueODBC($conn, $configNoteKey);
         }
 
+        // Conservar el # de documento en la tabla principal y el # de renglón dentro del modal de Notas
         $renglonesNotas = [];
         foreach ($notas as $nRow) {
-            $idxOriginal = ((int) ($nRow['U_Line'] ?? 1)) - 1;
+            $docLineNum = (int) ($nRow['U_Line'] ?? 1);
+            $idxOriginal = $docLineNum - 1;
             $subLines = $rawOriginalList[$idxOriginal]['noteLines'] ?? [];
-            if (!empty($subLines)) {
-                foreach ($subLines as $sub) {
+
+            if (!empty($subLines) && is_array($subLines)) {
+                foreach ($subLines as $subIdx => $sub) {
+                    $sub['_docLineNum'] = $docLineNum;
+                    $sub['_subLineNum'] = $subIdx + 1;
                     $renglonesNotas[] = $sub;
                 }
             } else {
+                $nRow['_docLineNum'] = $docLineNum;
+                $nRow['_subLineNum'] = 1;
                 $renglonesNotas[] = $nRow;
             }
         }
 
-        $totalNotas = 0.0;
         $refHeader = (!$isRefundType && !empty($refund['U_CodeMov'])) ? $refund['U_CodeMov'] : $refund['U_Folio'];
 
+        // =====================================================================
+        // PASADA 1: VALIDAR TODAS LAS LÍNEAS EN SECO (SIN SUBIR PDFs AÚN)
+        // =====================================================================
+        $notasValidadas = [];
+        $erroresValidacion = [];
+
         foreach ($renglonesNotas as $nota) {
+            $docLineNum = (int) ($nota['_docLineNum'] ?? 1);
+            $subLineNum = (int) ($nota['_subLineNum'] ?? 1);
             $importe = round((float) ($nota['U_Total'] ?? $nota['amount'] ?? 0), 2);
             $rawCuentaCargo = trim((string) ($nota['account'] ?? ''));
             $rawCuentaAbono = trim((string) (!empty($nota['affectable']) && $nota['affectable'] !== '0' ? $nota['affectable'] : $accountCreditDefault));
@@ -1891,12 +1905,72 @@ class RefundsController extends BaseController {
             $auxEmpleado = trim((string) ($nota['auxEmployee'] ?? $refund['U_Employee'] ?? ''));
             $codeMovNota = trim((string) ($nota['codeMovLine'] ?? $refHeader));
 
-            if (empty($rawCuentaCargo) || $rawCuentaCargo === '0' || empty($rawCuentaAbono) || $rawCuentaAbono === '0') {
-                throw new Exception("La nota con folio '{$folioNota}' requiere Cuenta de Cargo y Cuenta Acreedora (o configurar GLO_DEU_REEM / GLO_ACC_NOTES en @QSYS_CONFIG).");
+            $etiquetaLinea = "Línea documento #{$docLineNum}, Renglón nota #{$subLineNum} (Folio: '" . ($folioNota !== '' ? $folioNota : 'S/N') . "', Proveedor: '{$proveedor}')";
+
+            $dimsNota = [];
+            for ($d = 1; $d <= 5; $d++) {
+                $valDim = trim((string) ($nota["dim{$d}"] ?? ''));
+                $dimsNota[$d] = ($valDim === '0') ? '' : $valDim;
             }
 
-            $cuentaCargo = $this->resolveSapAccountCode($conn, $rawCuentaCargo, "Cuenta de Cargo (Nota {$folioNota})");
-            $cuentaAbono = $this->resolveSapAccountCode($conn, $rawCuentaAbono, "Cuenta Acreedora (Nota {$folioNota})");
+            if ($rawCuentaCargo === '' || $rawCuentaCargo === '0' || $rawCuentaAbono === '' || $rawCuentaAbono === '0') {
+                $erroresValidacion[] = "{$etiquetaLinea}: requiere Cuenta de Cargo y Cuenta Acreedora (o configurar GLO_DEU_REEM / GLO_ACC_NOTES en @QSYS_CONFIG).";
+                continue;
+            }
+
+            $cuentaCargo = '';
+            $cuentaAbono = '';
+
+            try {
+                $cuentaCargo = $this->resolveSapAccountCode($conn, $rawCuentaCargo, "Cuenta de Cargo ({$etiquetaLinea})");
+                $this->validarDimensionesCuentaSAP($conn, $cuentaCargo, $dimsNota, "{$etiquetaLinea} [Cuenta Cargo]");
+            } catch (Throwable $exCargo) {
+                $erroresValidacion[] = $exCargo->getMessage();
+            }
+
+            try {
+                $cuentaAbono = $this->resolveSapAccountCode($conn, $rawCuentaAbono, "Cuenta Acreedora ({$etiquetaLinea})");
+                $this->validarDimensionesCuentaSAP($conn, $cuentaAbono, $dimsNota, "{$etiquetaLinea} [Cuenta Abono]");
+            } catch (Throwable $exAbono) {
+                $erroresValidacion[] = $exAbono->getMessage();
+            }
+
+            $notasValidadas[] = [
+                'nota' => $nota,
+                'importe' => $importe,
+                'folioNota' => $folioNota,
+                'proveedor' => $proveedor,
+                'comentarios' => $comentarios,
+                'auxEmpleado' => $auxEmpleado,
+                'codeMovNota' => $codeMovNota,
+                'cuentaCargo' => $cuentaCargo,
+                'cuentaAbono' => $cuentaAbono,
+                'dims' => $dimsNota,
+            ];
+        }
+
+        if (!empty($erroresValidacion)) {
+            throw new Exception(
+                            "Faltan datos obligatorios en la Póliza de Notas:\n- " . implode("\n- ", $erroresValidacion)
+                    );
+        }
+
+        // =====================================================================
+        // PASADA 2: SUBIR ANEXOS PDF Y ARMAR LÍNEAS DE PÓLIZA (JournalEntries)
+        // =====================================================================
+        $totalNotas = 0.0;
+
+        foreach ($notasValidadas as $item) {
+            $nota = $item['nota'];
+            $importe = $item['importe'];
+            $folioNota = $item['folioNota'];
+            $proveedor = $item['proveedor'];
+            $comentarios = $item['comentarios'];
+            $auxEmpleado = $item['auxEmpleado'];
+            $codeMovNota = $item['codeMovNota'];
+            $cuentaCargo = $item['cuentaCargo'];
+            $cuentaAbono = $item['cuentaAbono'];
+            $dims = $item['dims'];
 
             $rutaRemotaNota = '';
             $pdfRelative = trim((string) ($nota['pdfFile'] ?? ''));
@@ -1924,20 +1998,20 @@ class RefundsController extends BaseController {
             if (!empty($nota['project']) && $nota['project'] !== '0') {
                 $debitLine['ProjectCode'] = $nota['project'];
             }
-            if (!empty($nota['dim1']) && $nota['dim1'] !== '0') {
-                $debitLine['CostingCode'] = $nota['dim1'];
+            if ($dims[1] !== '') {
+                $debitLine['CostingCode'] = $dims[1];
             }
-            if (!empty($nota['dim2']) && $nota['dim2'] !== '0') {
-                $debitLine['CostingCode2'] = $nota['dim2'];
+            if ($dims[2] !== '') {
+                $debitLine['CostingCode2'] = $dims[2];
             }
-            if (!empty($nota['dim3']) && $nota['dim3'] !== '0') {
-                $debitLine['CostingCode3'] = $nota['dim3'];
+            if ($dims[3] !== '') {
+                $debitLine['CostingCode3'] = $dims[3];
             }
-            if (!empty($nota['dim4']) && $nota['dim4'] !== '0') {
-                $debitLine['CostingCode4'] = $nota['dim4'];
+            if ($dims[4] !== '') {
+                $debitLine['CostingCode4'] = $dims[4];
             }
-            if (!empty($nota['dim5']) && $nota['dim5'] !== '0') {
-                $debitLine['CostingCode5'] = $nota['dim5'];
+            if ($dims[5] !== '') {
+                $debitLine['CostingCode5'] = $dims[5];
             }
 
             $creditLine = [
@@ -1954,17 +2028,20 @@ class RefundsController extends BaseController {
             if (!empty($rutaRemotaNota)) {
                 $creditLine['U_GLO_File'] = $rutaRemotaNota;
             }
-            if (!empty($nota['dim1']) && $nota['dim1'] !== '0') {
-                $creditLine['CostingCode'] = $nota['dim1'];
+            if ($dims[1] !== '') {
+                $creditLine['CostingCode'] = $dims[1];
             }
-            if (!empty($nota['dim2']) && $nota['dim2'] !== '0') {
-                $creditLine['CostingCode2'] = $nota['dim2'];
+            if ($dims[2] !== '') {
+                $creditLine['CostingCode2'] = $dims[2];
             }
-            if (!empty($nota['dim3']) && $nota['dim3'] !== '0') {
-                $creditLine['CostingCode3'] = $nota['dim3'];
+            if ($dims[3] !== '') {
+                $creditLine['CostingCode3'] = $dims[3];
             }
-            if (!empty($nota['dim4']) && $nota['dim4'] !== '0') {
-                $creditLine['CostingCode4'] = $nota['dim4'];
+            if ($dims[4] !== '') {
+                $creditLine['CostingCode4'] = $dims[4];
+            }
+            if ($dims[5] !== '') {
+                $creditLine['CostingCode5'] = $dims[5];
             }
 
             $journalLines[] = $debitLine;
@@ -2121,6 +2198,7 @@ class RefundsController extends BaseController {
 
         throw new Exception("No se encontró ningún almacén activo en SAP (OWHS) asignado a la sucursal BPLId {$bplIdSAP}.");
     }
+
     // =========================================================================
     // 7. BÓVEDA XML, SUBIDA DE PDF DE NOTAS Y LECTURA DE DETALLES
     // =========================================================================
@@ -3458,5 +3536,116 @@ class RefundsController extends BaseController {
             return mb_convert_encoding($mixed, 'UTF-8', 'UTF-8,ISO-8859-1,Windows-1252');
         }
         return $mixed;
+    }
+
+    /**
+     * Valida en Fase 1 que una cuenta contable de SAP (OACT) tenga capturadas
+     * todas las dimensiones (1..5) activas en ODIM y marcadas como relevantes (DimXRelvnt = 'Y').
+     */
+    private function validarDimensionesCuentaSAP($conn, string $acctCode, array $dims, string $contexto): void {
+        if ($acctCode === '') {
+            return;
+        }
+
+        $acctClean = str_replace("'", "''", trim($acctCode));
+        $sql = "
+            SELECT \"AcctCode\", \"FormatCode\", \"AcctName\",
+                   \"Dim1Relvnt\", \"Dim2Relvnt\", \"Dim3Relvnt\", \"Dim4Relvnt\", \"Dim5Relvnt\"
+            FROM OACT
+            WHERE \"AcctCode\" = '{$acctClean}' OR \"FormatCode\" = '{$acctClean}'
+            LIMIT 1
+        ";
+        $rs = @odbc_exec($conn, $sql);
+        if (!$rs) {
+            return;
+        }
+        $row = odbc_fetch_array($rs);
+        odbc_free_result($rs);
+
+        if (!$row) {
+            return;
+        }
+
+        // Consultar dimensiones activas en SAP (ODIM)
+        $activeDims = [1 => true, 2 => true, 3 => true, 4 => true, 5 => true];
+        $dimNames = [1 => 'Dimensión 1', 2 => 'Dimensión 2', 3 => 'Dimensión 3', 4 => 'Dimensión 4', 5 => 'Dimensión 5'];
+
+        $rsDim = @odbc_exec($conn, 'SELECT "DimCode", "DimDesc", "DimActive" FROM ODIM');
+        if ($rsDim) {
+            while ($dRow = odbc_fetch_array($rsDim)) {
+                $dCode = (int) ($dRow['DimCode'] ?? 0);
+                if ($dCode >= 1 && $dCode <= 5) {
+                    $activeDims[$dCode] = strtoupper(trim($this->toUtf8($dRow['DimActive'] ?? 'N'))) === 'Y';
+                    $desc = trim($this->toUtf8($dRow['DimDesc'] ?? ''));
+                    if ($desc !== '') {
+                        $dimNames[$dCode] = "Dimensión {$dCode} ({$desc})";
+                    }
+                }
+            }
+            odbc_free_result($rsDim);
+        }
+
+        $formatCode = trim($this->toUtf8($row['FormatCode'] ?? $row['AcctCode'] ?? $acctCode));
+        $acctName = trim($this->toUtf8($row['AcctName'] ?? ''));
+
+        $faltantes = [];
+        for ($d = 1; $d <= 5; $d++) {
+            $rel = strtoupper(trim($this->toUtf8($row["Dim{$d}Relvnt"] ?? 'N')));
+            $val = trim((string) ($dims[$d] ?? ''));
+            if ($rel === 'Y' && !empty($activeDims[$d]) && ($val === '' || $val === '0')) {
+                $faltantes[] = $dimNames[$d];
+            }
+        }
+
+        if (!empty($faltantes)) {
+            throw new Exception(
+                            "{$contexto}: La cuenta contable '{$formatCode} - {$acctName}' requiere norma de reparto obligatoria en SAP para: " . implode(', ', $faltantes) . '.'
+                    );
+        }
+    }
+
+    /**
+     * Obtiene la cuenta de gasto predeterminada de un artículo (OITM/OITB/OWHS/OITW)
+     * cuando la línea del XML no especifica AccountCode manual.
+     */
+    private function resolveDefaultExpenseAccountByItem($conn, string $itemCode, string $whsCode): string {
+        $itemClean = str_replace("'", "''", trim($itemCode));
+        $whsClean = str_replace("'", "''", trim($whsCode));
+
+        $rsItem = @odbc_exec($conn, "SELECT \"GLMethod\", \"ItmsGrpCod\" FROM OITM WHERE \"ItemCode\" = '{$itemClean}' LIMIT 1");
+        if (!$rsItem) {
+            return '';
+        }
+        $rowItem = odbc_fetch_array($rsItem);
+        odbc_free_result($rsItem);
+
+        if (!$rowItem) {
+            return '';
+        }
+
+        $glMethod = strtoupper(trim($this->toUtf8($rowItem['GLMethod'] ?? '')));
+        $grpCod = (int) ($rowItem['ItmsGrpCod'] ?? 0);
+        $sqlAcc = '';
+
+        if ($glMethod === 'W' && $whsClean !== '') {
+            $sqlAcc = "SELECT \"ExpensesAc\" AS \"Acct\" FROM OWHS WHERE \"WhsCode\" = '{$whsClean}' LIMIT 1";
+        } elseif ($glMethod === 'C' && $grpCod > 0) {
+            $sqlAcc = "SELECT \"ExpensesAc\" AS \"Acct\" FROM OITB WHERE \"ItmsGrpCod\" = {$grpCod} LIMIT 1";
+        } elseif ($glMethod === 'L' && $whsClean !== '') {
+            $sqlAcc = "SELECT \"ExpensesAc\" AS \"Acct\" FROM OITW WHERE \"ItemCode\" = '{$itemClean}' AND \"WhsCode\" = '{$whsClean}' LIMIT 1";
+        }
+
+        if ($sqlAcc === '') {
+            return '';
+        }
+
+        $rsAcc = @odbc_exec($conn, $sqlAcc);
+        if (!$rsAcc) {
+            return '';
+        }
+        $rowAcc = odbc_fetch_array($rsAcc);
+        odbc_free_result($rsAcc);
+
+        return trim($this->toUtf8($rowAcc['Acct'] ?? ''));
     }
 }
