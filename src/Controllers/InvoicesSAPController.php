@@ -15,8 +15,8 @@ use julio101290\boilerplateservicelayer\Models\Link_sap_branchofficeModel;
 use julio101290\boilerplateservicelayer\Models\InvoicesSAPModel;
 use julio101290\boilerplateservicelayer\Models\InvoicesSAPLogModel;
 
-class InvoicesSAPController extends BaseController
-{
+class InvoicesSAPController extends BaseController {
+
     use ResponseTrait;
 
     protected InvoicesSAPModel $invoicesModel;
@@ -29,92 +29,88 @@ class InvoicesSAPController extends BaseController
     protected Link_sap_branchofficeModel $linkSapBranchOffice;
     protected $db;
 
-    public function __construct()
-    {
+    public function __construct() {
         helper(['menu', 'utilerias', 'auth']);
 
-        $this->invoicesModel       = new InvoicesSAPModel();
-        $this->invoiceLogModel     = new InvoicesSAPLogModel();
-        $this->empresa             = new EmpresasModel();
-        $this->sucursales          = new BranchofficesModel();
-        $this->users               = new UserModel();
-        $this->log                 = new LogModel();
-        $this->serviceLayerModel   = new SapservicelayerModel();
+        $this->invoicesModel = new InvoicesSAPModel();
+        $this->invoiceLogModel = new InvoicesSAPLogModel();
+        $this->empresa = new EmpresasModel();
+        $this->sucursales = new BranchofficesModel();
+        $this->users = new UserModel();
+        $this->log = new LogModel();
+        $this->serviceLayerModel = new SapservicelayerModel();
         $this->linkSapBranchOffice = new Link_sap_branchofficeModel();
-        $this->db                  = \Config\Database::connect();
+        $this->db = \Config\Database::connect();
     }
 
     // =========================================================================
     // 1. MAPEO DE TIPOS DE DOCUMENTO Y EMPRESAS AUTORIZADAS
     // =========================================================================
 
-    protected function normalizeDocCategory(?string $cat): array
-    {
+    protected function normalizeDocCategory(?string $cat): array {
         $key = strtoupper(trim((string) $cat));
 
         $map = [
             'INV' => [
                 'docCategory' => 'INV',
-                'sapObjType'  => 13,
-                'isReserve'   => 0,
-                'sapTable'    => 'OINV',
-                'slEndpoint'  => 'Invoices',
-                'label'       => 'Factura de Deudores',
-                'shortLabel'  => 'Factura',
-                'badgeClass'  => 'badge-primary',
+                'sapObjType' => 13,
+                'isReserve' => 0,
+                'sapTable' => 'OINV',
+                'slEndpoint' => 'Invoices',
+                'label' => 'Factura de Deudores',
+                'shortLabel' => 'Factura',
+                'badgeClass' => 'badge-primary',
             ],
             'RES' => [
                 'docCategory' => 'RES',
-                'sapObjType'  => 13,
-                'isReserve'   => 1,
-                'sapTable'    => 'OINV',
-                'slEndpoint'  => 'Invoices',
-                'label'       => 'Factura de Reserva',
-                'shortLabel'  => 'Reserva',
-                'badgeClass'  => 'badge-purple',
+                'sapObjType' => 13,
+                'isReserve' => 1,
+                'sapTable' => 'OINV',
+                'slEndpoint' => 'Invoices',
+                'label' => 'Factura de Reserva',
+                'shortLabel' => 'Reserva',
+                'badgeClass' => 'badge-purple',
             ],
             'DPM' => [
                 'docCategory' => 'DPM',
-                'sapObjType'  => 203,
-                'isReserve'   => 0,
-                'sapTable'    => 'ODPI',
-                'slEndpoint'  => 'DownPayments',
-                'label'       => 'Factura de Anticipo',
-                'shortLabel'  => 'Anticipo',
-                'badgeClass'  => 'badge-info',
+                'sapObjType' => 203,
+                'isReserve' => 0,
+                'sapTable' => 'ODPI',
+                'slEndpoint' => 'DownPayments',
+                'label' => 'Factura de Anticipo',
+                'shortLabel' => 'Anticipo',
+                'badgeClass' => 'badge-info',
             ],
             'CN' => [
                 'docCategory' => 'CN',
-                'sapObjType'  => 14,
-                'isReserve'   => 0,
-                'sapTable'    => 'ORIN',
-                'slEndpoint'  => 'CreditNotes',
-                'label'       => 'Nota de Crédito',
-                'shortLabel'  => 'Nota Crédito',
-                'badgeClass'  => 'badge-warning',
+                'sapObjType' => 14,
+                'isReserve' => 0,
+                'sapTable' => 'ORIN',
+                'slEndpoint' => 'CreditNotes',
+                'label' => 'Nota de Crédito',
+                'shortLabel' => 'Nota Crédito',
+                'badgeClass' => 'badge-warning',
             ],
         ];
 
         return $map[$key] ?? $map['INV'];
     }
 
-    protected function getAuthorizedEmpresas(int $userId): array
-    {
+    protected function getAuthorizedEmpresas(int $userId): array {
         $res = $this->empresa->mdlEmpresasPorUsuario($userId);
         return is_array($res) ? $res : [];
     }
 
-    protected function resolveBplIdSAP(int $idEmpresa, int $idSucursal): int
-    {
+    protected function resolveBplIdSAP(int $idEmpresa, int $idSucursal): int {
         if ($idEmpresa <= 0 || $idSucursal <= 0) {
             return 0;
         }
 
         $enlace = $this->linkSapBranchOffice
-            ->where('idEmpresa', $idEmpresa)
-            ->where('idBranchOffice', $idSucursal)
-            ->where('deleted_at', null)
-            ->first();
+                ->where('idEmpresa', $idEmpresa)
+                ->where('idBranchOffice', $idSucursal)
+                ->where('deleted_at', null)
+                ->first();
 
         if ($enlace && $enlace['idBranchOfficeSAP'] !== null && $enlace['idBranchOfficeSAP'] !== '') {
             return (int) $enlace['idBranchOfficeSAP'];
@@ -123,13 +119,12 @@ class InvoicesSAPController extends BaseController
         return 0;
     }
 
-    protected function registrarBitacora(string $description, string $userName, string $module = 'INVOICES_SAP', int $idMovModule = 0): void
-    {
+    protected function registrarBitacora(string $description, string $userName, string $module = 'INVOICES_SAP', int $idMovModule = 0): void {
         try {
             $logData = [
                 'description' => $description,
-                'user'        => $userName,
-                'module'      => $module,
+                'user' => $userName,
+                'module' => $module,
                 'idMovModule' => $idMovModule,
             ];
 
@@ -150,8 +145,7 @@ class InvoicesSAPController extends BaseController
     // 2. LISTADO PRINCIPAL + DATATABLES AJAX CON ESTATUS DE TIMBRADO EN VIVO
     // =========================================================================
 
-    public function index()
-    {
+    public function index() {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
@@ -161,41 +155,40 @@ class InvoicesSAPController extends BaseController
             return $this->getInvoicesDatatableAjax();
         }
 
-        $uid      = (int) user()->id;
+        $uid = (int) user()->id;
         $empresas = $this->getAuthorizedEmpresas($uid);
 
         return view('julio101290\boilerplateservicelayer\Views\invoicesSAP', [
-            'title'      => 'Facturación Clientes SAP',
-            'subtitle'   => 'Facturas de Deudores, Reserva, Anticipos y Notas de Crédito',
-            'empresas'   => $empresas,
+            'title' => 'Facturación Clientes SAP',
+            'subtitle' => 'Facturas de Deudores, Reserva, Anticipos y Notas de Crédito',
+            'empresas' => $empresas,
             'canViewAll' => has_permission('invoicesSAP-view-all') || in_groups('super-admin'),
         ]);
     }
 
-    protected function getInvoicesDatatableAjax()
-    {
+    protected function getInvoicesDatatableAjax() {
         try {
-            $draw   = (int) ($this->request->getGet('draw') ?? 1);
-            $start  = max(0, (int) ($this->request->getGet('start') ?? 0));
+            $draw = (int) ($this->request->getGet('draw') ?? 1);
+            $start = max(0, (int) ($this->request->getGet('start') ?? 0));
             $length = (int) ($this->request->getGet('length') ?? 25);
             if ($length <= 0 || $length > 200) {
                 $length = 25;
             }
 
-            $searchArr   = $this->request->getGet('search');
+            $searchArr = $this->request->getGet('search');
             $searchValue = is_array($searchArr) ? trim((string) ($searchArr['value'] ?? '')) : '';
 
-            $fEmpresa  = (int) ($this->request->getGet('idEmpresa') ?? 0);
+            $fEmpresa = (int) ($this->request->getGet('idEmpresa') ?? 0);
             $fSucursal = (int) ($this->request->getGet('idSucursal') ?? 0);
             $fCategory = strtoupper(trim((string) ($this->request->getGet('docCategory') ?? '')));
-            $fStatus   = strtoupper(trim((string) ($this->request->getGet('status') ?? '')));
-            $fDesde    = trim((string) ($this->request->getGet('fechaDesde') ?? ''));
-            $fHasta    = trim((string) ($this->request->getGet('fechaHasta') ?? ''));
+            $fStatus = strtoupper(trim((string) ($this->request->getGet('status') ?? '')));
+            $fDesde = trim((string) ($this->request->getGet('fechaDesde') ?? ''));
+            $fHasta = trim((string) ($this->request->getGet('fechaHasta') ?? ''));
 
-            $canViewAll   = has_permission('invoicesSAP-view-all') || in_groups('super-admin');
-            $currentUid   = (int) user()->id;
+            $canViewAll = has_permission('invoicesSAP-view-all') || in_groups('super-admin');
+            $currentUid = (int) user()->id;
             $authEmpresas = $this->getAuthorizedEmpresas($currentUid);
-            $authEmpIds   = count($authEmpresas) === 0 ? [0] : array_map('intval', array_column($authEmpresas, 'id'));
+            $authEmpIds = count($authEmpresas) === 0 ? [0] : array_map('intval', array_column($authEmpresas, 'id'));
 
             $baseBuilder = $this->invoicesModel->builder();
             $baseBuilder->where('deleted_at IS NULL', null, false);
@@ -203,9 +196,9 @@ class InvoicesSAPController extends BaseController
 
             if (!$canViewAll) {
                 $baseBuilder->groupStart()
-                    ->where('idVendedor', $currentUid)
-                    ->orWhere('created_by', $currentUid)
-                    ->groupEnd();
+                        ->where('idVendedor', $currentUid)
+                        ->orWhere('created_by', $currentUid)
+                        ->groupEnd();
             }
 
             $totalRecords = (clone $baseBuilder)->countAllResults(false);
@@ -231,25 +224,25 @@ class InvoicesSAPController extends BaseController
 
             if ($searchValue !== '') {
                 $baseBuilder->groupStart()
-                    ->like('cardCode', $searchValue)
-                    ->orLike('cardName', $searchValue)
-                    ->orLike('rfc', $searchValue)
-                    ->orLike('sapDocNum', $searchValue)
-                    ->orLike('codigo', $searchValue)
-                    ->orLike('seriesName', $searchValue)
-                    ->orLike('folioFiscal', $searchValue)
-                    ->orLike('baseDocNum', $searchValue)
-                    ->orLike('nombreVendedor', $searchValue)
-                    ->groupEnd();
+                        ->like('cardCode', $searchValue)
+                        ->orLike('cardName', $searchValue)
+                        ->orLike('rfc', $searchValue)
+                        ->orLike('sapDocNum', $searchValue)
+                        ->orLike('codigo', $searchValue)
+                        ->orLike('seriesName', $searchValue)
+                        ->orLike('folioFiscal', $searchValue)
+                        ->orLike('baseDocNum', $searchValue)
+                        ->orLike('nombreVendedor', $searchValue)
+                        ->groupEnd();
             }
 
             $filteredRecords = (clone $baseBuilder)->countAllResults(false);
 
             $rows = $baseBuilder
-                ->orderBy('id', 'DESC')
-                ->limit($length, $start)
-                ->get()
-                ->getResultArray();
+                    ->orderBy('id', 'DESC')
+                    ->limit($length, $start)
+                    ->get()
+                    ->getResultArray();
 
             $liveMap = $this->fetchLiveSapStatuses($rows);
 
@@ -261,28 +254,28 @@ class InvoicesSAPController extends BaseController
             $data = [];
             foreach ($rows as $row) {
                 $meta = $this->normalizeDocCategory($row['docCategory'] ?? 'INV');
-                $key  = ((int) $row['idEmpresa']) . ':' . ((int) $row['sapObjType']) . ':' . ((int) ($row['sapDocEntry'] ?? 0));
+                $key = ((int) $row['idEmpresa']) . ':' . ((int) $row['sapObjType']) . ':' . ((int) ($row['sapDocEntry'] ?? 0));
 
-                $folioFiscal   = (string) ($row['folioFiscal'] ?? '');
-                $archivoXML    = (string) ($row['archivoXML'] ?? '');
-                $archivoPDF    = (string) ($row['archivoPDF'] ?? '');
+                $folioFiscal = (string) ($row['folioFiscal'] ?? '');
+                $archivoXML = (string) ($row['archivoXML'] ?? '');
+                $archivoPDF = (string) ($row['archivoPDF'] ?? '');
                 $errorTimbrado = (string) ($row['errorTimbrado'] ?? '');
-                $statusLocal   = (string) ($row['status'] ?? 'BOR');
-                $sapDocStatus  = '';
-                $sapCanceled   = 'N';
-                $paidToDate    = 0.0;
-                $docTotalSAP   = (float) ($row['total'] ?? 0);
+                $statusLocal = (string) ($row['status'] ?? 'BOR');
+                $sapDocStatus = '';
+                $sapCanceled = 'N';
+                $paidToDate = 0.0;
+                $docTotalSAP = (float) ($row['total'] ?? 0);
 
                 if ((int) ($row['sapSynced'] ?? 0) === 1 && isset($liveMap[$key])) {
-                    $live          = $liveMap[$key];
-                    $folioFiscal   = $live['folioFiscal'];
-                    $archivoXML    = $live['archivoXML'];
-                    $archivoPDF    = $live['archivoPDF'];
+                    $live = $liveMap[$key];
+                    $folioFiscal = $live['folioFiscal'];
+                    $archivoXML = $live['archivoXML'];
+                    $archivoPDF = $live['archivoPDF'];
                     $errorTimbrado = $live['errorTimbrado'];
-                    $sapDocStatus  = $live['docStatus'];
-                    $sapCanceled   = $live['canceled'];
-                    $paidToDate    = $live['paidToDate'];
-                    $docTotalSAP   = $live['docTotal'];
+                    $sapDocStatus = $live['docStatus'];
+                    $sapCanceled = $live['canceled'];
+                    $paidToDate = $live['paidToDate'];
+                    $docTotalSAP = $live['docTotal'];
 
                     $newStatus = 'ABI';
                     if ($sapCanceled === 'Y') {
@@ -296,81 +289,80 @@ class InvoicesSAPController extends BaseController
                     }
 
                     if (
-                        $newStatus !== $statusLocal ||
-                        $folioFiscal !== (string) ($row['folioFiscal'] ?? '') ||
-                        $errorTimbrado !== (string) ($row['errorTimbrado'] ?? '') ||
-                        $archivoXML !== (string) ($row['archivoXML'] ?? '')
+                            $newStatus !== $statusLocal ||
+                            $folioFiscal !== (string) ($row['folioFiscal'] ?? '') ||
+                            $errorTimbrado !== (string) ($row['errorTimbrado'] ?? '') ||
+                            $archivoXML !== (string) ($row['archivoXML'] ?? '')
                     ) {
                         $statusLocal = $newStatus;
                         $this->invoicesModel->update((int) $row['id'], [
-                            'status'        => $newStatus,
-                            'folioFiscal'   => $folioFiscal !== '' ? $folioFiscal : null,
-                            'archivoXML'    => $archivoXML !== '' ? $archivoXML : null,
-                            'archivoPDF'    => $archivoPDF !== '' ? $archivoPDF : null,
+                            'status' => $newStatus,
+                            'folioFiscal' => $folioFiscal !== '' ? $folioFiscal : null,
+                            'archivoXML' => $archivoXML !== '' ? $archivoXML : null,
+                            'archivoPDF' => $archivoPDF !== '' ? $archivoPDF : null,
                             'errorTimbrado' => $errorTimbrado !== '' ? $errorTimbrado : null,
                         ]);
                     }
                 }
 
                 $data[] = [
-                    'id'             => (int) $row['id'],
-                    'UUID'           => (string) $row['UUID'],
-                    'codigo'         => (int) $row['codigo'],
-                    'docCategory'    => $meta['docCategory'],
-                    'categoryLabel'  => $meta['shortLabel'],
-                    'sapObjType'     => $meta['sapObjType'],
-                    'isReserve'      => (int) ($row['isReserve'] ?? 0),
-                    'seriesName'     => (string) ($row['seriesName'] ?? ''),
-                    'sapDocEntry'    => (int) ($row['sapDocEntry'] ?? 0),
-                    'sapDocNum'      => (int) ($row['sapDocNum'] ?? 0),
-                    'sapSynced'      => (int) ($row['sapSynced'] ?? 0),
-                    'baseType'       => (int) ($row['baseType'] ?? 0),
-                    'baseDocNum'     => (string) ($row['baseDocNum'] ?? ''),
-                    'sucursal'       => $branchNames[(int) $row['idSucursal']] ?? ('Suc #' . $row['idSucursal']),
-                    'cardCode'       => (string) $row['cardCode'],
-                    'cardName'       => (string) ($row['cardName'] ?? ''),
-                    'rfc'            => (string) ($row['rfc'] ?? ''),
-                    'billZipCode'    => (string) ($row['billZipCode'] ?? ''),
-                    'fecha'          => substr((string) ($row['fecha'] ?? ''), 0, 10),
-                    'neto'           => (float) ($row['neto'] ?? 0),
-                    'impuesto'       => (float) ($row['impuesto'] ?? 0),
-                    'anticipoTotal'  => (float) ($row['anticipoTotal'] ?? 0),
-                    'total'          => (float) ($row['total'] ?? 0),
-                    'moneda'         => (string) ($row['moneda'] ?? 'MXP'),
-                    'paidToDate'     => $paidToDate,
-                    'timbrar'        => (string) ($row['timbrar'] ?? 'Y'),
-                    'folioFiscal'    => $folioFiscal,
-                    'archivoXML'     => $archivoXML,
-                    'archivoPDF'     => $archivoPDF,
-                    'errorTimbrado'  => $errorTimbrado,
-                    'sapDocStatus'   => $sapDocStatus,
-                    'sapCanceled'    => $sapCanceled,
-                    'status'         => $statusLocal,
+                    'id' => (int) $row['id'],
+                    'UUID' => (string) $row['UUID'],
+                    'codigo' => (int) $row['codigo'],
+                    'docCategory' => $meta['docCategory'],
+                    'categoryLabel' => $meta['shortLabel'],
+                    'sapObjType' => $meta['sapObjType'],
+                    'isReserve' => (int) ($row['isReserve'] ?? 0),
+                    'seriesName' => (string) ($row['seriesName'] ?? ''),
+                    'sapDocEntry' => (int) ($row['sapDocEntry'] ?? 0),
+                    'sapDocNum' => (int) ($row['sapDocNum'] ?? 0),
+                    'sapSynced' => (int) ($row['sapSynced'] ?? 0),
+                    'baseType' => (int) ($row['baseType'] ?? 0),
+                    'baseDocNum' => (string) ($row['baseDocNum'] ?? ''),
+                    'sucursal' => $branchNames[(int) $row['idSucursal']] ?? ('Suc #' . $row['idSucursal']),
+                    'cardCode' => (string) $row['cardCode'],
+                    'cardName' => (string) ($row['cardName'] ?? ''),
+                    'rfc' => (string) ($row['rfc'] ?? ''),
+                    'billZipCode' => (string) ($row['billZipCode'] ?? ''),
+                    'fecha' => substr((string) ($row['fecha'] ?? ''), 0, 10),
+                    'neto' => (float) ($row['neto'] ?? 0),
+                    'impuesto' => (float) ($row['impuesto'] ?? 0),
+                    'anticipoTotal' => (float) ($row['anticipoTotal'] ?? 0),
+                    'total' => (float) ($row['total'] ?? 0),
+                    'moneda' => (string) ($row['moneda'] ?? 'MXP'),
+                    'paidToDate' => $paidToDate,
+                    'timbrar' => (string) ($row['timbrar'] ?? 'Y'),
+                    'folioFiscal' => $folioFiscal,
+                    'archivoXML' => $archivoXML,
+                    'archivoPDF' => $archivoPDF,
+                    'errorTimbrado' => $errorTimbrado,
+                    'sapDocStatus' => $sapDocStatus,
+                    'sapCanceled' => $sapCanceled,
+                    'status' => $statusLocal,
                     'nombreVendedor' => (string) ($row['nombreVendedor'] ?? ''),
                 ];
             }
 
             return $this->response->setJSON([
-                'draw'            => $draw,
-                'recordsTotal'    => $totalRecords,
-                'recordsFiltered' => $filteredRecords,
-                'data'            => $data,
-                'token'           => csrf_hash(),
+                        'draw' => $draw,
+                        'recordsTotal' => $totalRecords,
+                        'recordsFiltered' => $filteredRecords,
+                        'data' => $data,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'draw'            => (int) ($this->request->getGet('draw') ?? 1),
-                'recordsTotal'    => 0,
-                'recordsFiltered' => 0,
-                'data'            => [],
-                'error'           => $e->getMessage(),
-                'token'           => csrf_hash(),
+                        'draw' => (int) ($this->request->getGet('draw') ?? 1),
+                        'recordsTotal' => 0,
+                        'recordsFiltered' => 0,
+                        'data' => [],
+                        'error' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    protected function fetchLiveSapStatuses(array $rows): array
-    {
+    protected function fetchLiveSapStatuses(array $rows): array {
         $grouped = [];
         foreach ($rows as $r) {
             if ((int) ($r['sapSynced'] ?? 0) !== 1 || (int) ($r['sapDocEntry'] ?? 0) <= 0) {
@@ -382,9 +374,9 @@ class InvoicesSAPController extends BaseController
         }
 
         $tableByObj = [
-            13  => 'OINV',
+            13 => 'OINV',
             203 => 'ODPI',
-            14  => 'ORIN',
+            14 => 'ORIN',
         ];
 
         $result = [];
@@ -398,7 +390,7 @@ class InvoicesSAPController extends BaseController
                         continue;
                     }
                     $inList = implode(',', array_unique(array_map('intval', $entries)));
-                    $sql    = "
+                    $sql = "
                         SELECT
                             \"DocEntry\",
                             \"DocStatus\",
@@ -415,16 +407,16 @@ class InvoicesSAPController extends BaseController
                     $rs = @odbc_exec($conn, $sql);
                     if ($rs) {
                         while ($row = odbc_fetch_array($rs)) {
-                            $de           = (int) ($row['DocEntry'] ?? 0);
-                            $key          = "{$idEmpresa}:{$objType}:{$de}";
+                            $de = (int) ($row['DocEntry'] ?? 0);
+                            $key = "{$idEmpresa}:{$objType}:{$de}";
                             $result[$key] = [
-                                'docStatus'     => trim((string) ($row['DocStatus'] ?? 'O')),
-                                'canceled'      => strtoupper(trim((string) ($row['CANCELED'] ?? 'N'))),
-                                'docTotal'      => (float) ($row['DocTotal'] ?? 0),
-                                'paidToDate'    => (float) ($row['PaidToDate'] ?? 0),
-                                'folioFiscal'   => trim($this->toUtf8($row['U_FolioFiscal'] ?? '')),
-                                'archivoXML'    => trim($this->toUtf8($row['U_ArchivoXML'] ?? '')),
-                                'archivoPDF'    => trim($this->toUtf8($row['U_ArchivoPDF'] ?? '')),
+                                'docStatus' => trim((string) ($row['DocStatus'] ?? 'O')),
+                                'canceled' => strtoupper(trim((string) ($row['CANCELED'] ?? 'N'))),
+                                'docTotal' => (float) ($row['DocTotal'] ?? 0),
+                                'paidToDate' => (float) ($row['PaidToDate'] ?? 0),
+                                'folioFiscal' => trim($this->toUtf8($row['U_FolioFiscal'] ?? '')),
+                                'archivoXML' => trim($this->toUtf8($row['U_ArchivoXML'] ?? '')),
+                                'archivoPDF' => trim($this->toUtf8($row['U_ArchivoPDF'] ?? '')),
                                 'errorTimbrado' => trim($this->toUtf8($row['U_Error'] ?? '')),
                             ];
                         }
@@ -447,124 +439,122 @@ class InvoicesSAPController extends BaseController
     // 3. FORMULARIOS: NUEVO Y EDITAR / CONSULTAR
     // =========================================================================
 
-    public function newInvoice(string $docCategory = 'INV')
-    {
+    public function newInvoice(string $docCategory = 'INV') {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $uid        = (int) user()->id;
-        $meta       = $this->normalizeDocCategory($docCategory);
-        $empresas   = $this->getAuthorizedEmpresas($uid);
+        $uid = (int) user()->id;
+        $meta = $this->normalizeDocCategory($docCategory);
+        $empresas = $this->getAuthorizedEmpresas($uid);
         $defaultEmp = !empty($empresas[0]['id']) ? (int) $empresas[0]['id'] : 0;
-        $today      = date('Y-m-d');
+        $today = date('Y-m-d');
 
         $invoice = [
-            'id'               => 0,
-            'UUID'             => '',
-            'idEmpresa'        => $defaultEmp,
-            'idSucursal'       => 0,
-            'bplIdSAP'         => 0,
-            'docCategory'      => $meta['docCategory'],
-            'sapObjType'       => $meta['sapObjType'],
-            'isReserve'        => $meta['isReserve'],
-            'seriesSAP'        => 0,
-            'seriesName'       => '',
-            'codigo'           => 0,
-            'tipoVenta'        => 'C',
-            'whsCode'          => '',
-            'idPriceList'      => 0,
-            'namePriceList'    => '',
-            'idVendedor'       => $uid,
-            'nombreVendedor'   => trim((string) ((user()->firstname ?? '') . ' ' . (user()->lastname ?? ''))) ?: (string) user()->username,
-            'slpCodeSAP'       => '',
-            'ownerCodeSAP'     => '',
-            'cardCode'         => '',
-            'cardName'         => '',
-            'rfc'              => '',
-            'cntctCode'        => '',
-            'numAtCard'        => '',
-            'moneda'           => 'MXP',
-            'tipoCambio'       => 1.000000,
-            'fecha'            => $today,
+            'id' => 0,
+            'UUID' => '',
+            'idEmpresa' => $defaultEmp,
+            'idSucursal' => 0,
+            'bplIdSAP' => 0,
+            'docCategory' => $meta['docCategory'],
+            'sapObjType' => $meta['sapObjType'],
+            'isReserve' => $meta['isReserve'],
+            'seriesSAP' => 0,
+            'seriesName' => '',
+            'codigo' => 0,
+            'tipoVenta' => 'C',
+            'whsCode' => '',
+            'idPriceList' => 0,
+            'namePriceList' => '',
+            'idVendedor' => $uid,
+            'nombreVendedor' => trim((string) ((user()->firstname ?? '') . ' ' . (user()->lastname ?? ''))) ?: (string) user()->username,
+            'slpCodeSAP' => '',
+            'ownerCodeSAP' => '',
+            'cardCode' => '',
+            'cardName' => '',
+            'rfc' => '',
+            'cntctCode' => '',
+            'numAtCard' => '',
+            'moneda' => 'MXP',
+            'tipoCambio' => 1.000000,
+            'fecha' => $today,
             'fechaVencimiento' => $today,
-            'fechaDocumento'   => $today,
-            'groupNum'         => '',
-            'groupNumName'     => '',
-            'paymentMethod'    => '',
-            'proyecto'         => '',
-            'payToCode'        => '',
-            'shipToCode'       => '',
-            'billStreet'       => '',
-            'billStreetNo'     => '',
-            'billBlock'        => '',
-            'billCity'         => '',
-            'billZipCode'      => '',
-            'billCounty'       => '',
-            'billState'        => '',
-            'billCountry'      => 'MX',
-            'billBuilding'     => '',
-            'regimenFiscal'    => '601',
-            'timbrar'          => 'Y',
-            'usoCFDI'          => $meta['docCategory'] === 'CN' ? 'G02' : 'G01',
-            'metodoPago'       => 'PUE',
-            'cfdiVersion'      => '4.0',
-            'cfdiTipoRel'      => '',
-            'cfdiRelUUID'      => '',
-            'cfdiPeriod'       => '',
-            'cfdiMonths'       => '',
-            'cfdiYear'         => date('Y'),
-            'reembolso'        => 'N',
-            'dpmPrcnt'         => 100.0000,
-            'anticipoTotal'    => 0.00,
+            'fechaDocumento' => $today,
+            'groupNum' => '',
+            'groupNumName' => '',
+            'paymentMethod' => '',
+            'proyecto' => '',
+            'payToCode' => '',
+            'shipToCode' => '',
+            'billStreet' => '',
+            'billStreetNo' => '',
+            'billBlock' => '',
+            'billCity' => '',
+            'billZipCode' => '',
+            'billCounty' => '',
+            'billState' => '',
+            'billCountry' => 'MX',
+            'billBuilding' => '',
+            'regimenFiscal' => '601',
+            'timbrar' => 'Y',
+            'usoCFDI' => $meta['docCategory'] === 'CN' ? 'G02' : 'G01',
+            'metodoPago' => 'PUE',
+            'cfdiVersion' => '4.0',
+            'cfdiTipoRel' => '',
+            'cfdiRelUUID' => '',
+            'cfdiPeriod' => '',
+            'cfdiMonths' => '',
+            'cfdiYear' => date('Y'),
+            'reembolso' => 'N',
+            'dpmPrcnt' => 100.0000,
+            'anticipoTotal' => 0.00,
             'downPaymentsJson' => '[]',
-            'baseType'         => '',
-            'baseEntry'        => '',
-            'baseDocNum'       => '',
-            'porcIva'          => 16.00,
-            'descuentoPrcnt'   => 0.0000,
-            'descuentoSum'     => 0.00,
-            'neto'             => 0.00,
-            'impuesto'         => 0.00,
-            'total'            => 0.00,
-            'observaciones'    => '',
-            'productos'        => '[]',
-            'status'           => 'BOR',
-            'sapSynced'        => 0,
-            'sapDocEntry'      => 0,
-            'sapDocNum'        => 0,
-            'folioFiscal'      => '',
-            'archivoXML'       => '',
-            'archivoPDF'       => '',
-            'errorTimbrado'    => '',
+            'baseType' => '',
+            'baseEntry' => '',
+            'baseDocNum' => '',
+            'porcIva' => 16.00,
+            'descuentoPrcnt' => 0.0000,
+            'descuentoSum' => 0.00,
+            'neto' => 0.00,
+            'impuesto' => 0.00,
+            'total' => 0.00,
+            'observaciones' => '',
+            'productos' => '[]',
+            'status' => 'BOR',
+            'sapSynced' => 0,
+            'sapDocEntry' => 0,
+            'sapDocNum' => 0,
+            'folioFiscal' => '',
+            'archivoXML' => '',
+            'archivoPDF' => '',
+            'errorTimbrado' => '',
         ];
 
         return view('julio101290\boilerplateservicelayer\Views\newInvoiceSAP', [
-            'title'          => 'Nueva ' . $meta['label'],
-            'docMeta'        => $meta,
-            'invoice'        => $invoice,
-            'empresas'       => $empresas,
+            'title' => 'Nueva ' . $meta['label'],
+            'docMeta' => $meta,
+            'invoice' => $invoice,
+            'empresas' => $empresas,
             'nombreSucursal' => '',
-            'isReadOnly'     => false,
+            'isReadOnly' => false,
         ]);
     }
 
-    public function editInvoice(string $uuid)
-    {
+    public function editInvoice(string $uuid) {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $uid        = (int) user()->id;
-        $empresas   = $this->getAuthorizedEmpresas($uid);
+        $uid = (int) user()->id;
+        $empresas = $this->getAuthorizedEmpresas($uid);
         $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
 
         $invoice = $this->invoicesModel
-            ->whereIn('idEmpresa', $empresasID)
-            ->where('UUID', $uuid)
-            ->first();
+                ->whereIn('idEmpresa', $empresasID)
+                ->where('UUID', $uuid)
+                ->first();
 
         if (!$invoice) {
             return redirect()->to(base_url('admin/invoicesSAP'))->with('error', 'Documento de facturación no encontrado o sin acceso.');
@@ -572,24 +562,24 @@ class InvoicesSAPController extends BaseController
 
         $canViewAll = has_permission('invoicesSAP-view-all') || in_groups('super-admin');
         if (
-            !$canViewAll &&
-            (int) $invoice['idVendedor'] !== $uid &&
-            (int) ($invoice['created_by'] ?? 0) !== $uid
+                !$canViewAll &&
+                (int) $invoice['idVendedor'] !== $uid &&
+                (int) ($invoice['created_by'] ?? 0) !== $uid
         ) {
             return redirect()->to(base_url('admin/invoicesSAP'))->with('error', 'No tienes permiso para ver este documento.');
         }
 
-        $meta           = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
-        $sucursal       = !empty($invoice['idSucursal']) ? $this->sucursales->find((int) $invoice['idSucursal']) : null;
+        $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+        $sucursal = !empty($invoice['idSucursal']) ? $this->sucursales->find((int) $invoice['idSucursal']) : null;
         $nombreSucursal = $sucursal ? trim((string) (($sucursal['key'] ?? '') . ' ' . ($sucursal['name'] ?? ''))) : '';
 
         return view('julio101290\boilerplateservicelayer\Views\newInvoiceSAP', [
-            'title'          => $meta['label'] . ' #' . ($invoice['sapDocNum'] ?: $invoice['codigo']),
-            'docMeta'        => $meta,
-            'invoice'        => $invoice,
-            'empresas'       => $empresas,
+            'title' => $meta['label'] . ' #' . ($invoice['sapDocNum'] ?: $invoice['codigo']),
+            'docMeta' => $meta,
+            'invoice' => $invoice,
+            'empresas' => $empresas,
             'nombreSucursal' => $nombreSucursal,
-            'isReadOnly'     => ((int) ($invoice['sapSynced'] ?? 0) === 1),
+            'isReadOnly' => ((int) ($invoice['sapSynced'] ?? 0) === 1),
         ]);
     }
 
@@ -597,8 +587,7 @@ class InvoicesSAPController extends BaseController
     // 4. HELPERS ODBC / SERVICE LAYER (CON PUERTO Y /b1s/v1) / EMPLEADO ENLAZADO
     // =========================================================================
 
-    protected function toUtf8($value): string
-    {
+    protected function toUtf8($value): string {
         if ($value === null) {
             return '';
         }
@@ -609,8 +598,7 @@ class InvoicesSAPController extends BaseController
         return $str;
     }
 
-    protected function getSapConfig(int $idEmpresa): array
-    {
+    protected function getSapConfig(int $idEmpresa): array {
         $row = null;
         if ($idEmpresa > 0 && in_array('idEmpresa', $this->serviceLayerModel->db->getFieldNames($this->serviceLayerModel->table), true)) {
             $row = $this->serviceLayerModel->where('idEmpresa', $idEmpresa)->first();
@@ -625,14 +613,13 @@ class InvoicesSAPController extends BaseController
         return $row;
     }
 
-    protected function connectODBC(int $idEmpresa)
-    {
-        $cfg  = $this->getSapConfig($idEmpresa);
+    protected function connectODBC(int $idEmpresa) {
+        $cfg = $this->getSapConfig($idEmpresa);
         $conn = @odbc_connect(
-            (string) ($cfg['nameODBC'] ?? ''),
-            (string) ($cfg['userODBC'] ?? ''),
-            (string) ($cfg['passwordODBC'] ?? '')
-        );
+                        (string) ($cfg['nameODBC'] ?? ''),
+                        (string) ($cfg['userODBC'] ?? ''),
+                        (string) ($cfg['passwordODBC'] ?? '')
+                );
 
         if (!$conn) {
             throw new Exception('Error conexión ODBC: ' . odbc_errormsg());
@@ -648,14 +635,13 @@ class InvoicesSAPController extends BaseController
         return $conn;
     }
 
-    protected function openServiceLayerSession(int $idEmpresa): array
-    {
-        $cfg       = $this->getSapConfig($idEmpresa);
-        $baseUrl   = rtrim(trim((string) ($cfg['urlServiceLayer'] ?? $cfg['url'] ?? '')), '/');
+    protected function openServiceLayerSession(int $idEmpresa): array {
+        $cfg = $this->getSapConfig($idEmpresa);
+        $baseUrl = rtrim(trim((string) ($cfg['urlServiceLayer'] ?? $cfg['url'] ?? '')), '/');
         $companyDB = trim((string) ($cfg['companyDB'] ?? ''));
-        $userName  = trim((string) ($cfg['userSAP'] ?? $cfg['user'] ?? $cfg['username'] ?? ''));
-        $password  = (string) ($cfg['passwordSAP'] ?? $cfg['password'] ?? '');
-        $port      = trim((string) ($cfg['portServiceLayer'] ?? $cfg['port'] ?? ''));
+        $userName = trim((string) ($cfg['userSAP'] ?? $cfg['user'] ?? $cfg['username'] ?? ''));
+        $password = (string) ($cfg['passwordSAP'] ?? $cfg['password'] ?? '');
+        $port = trim((string) ($cfg['portServiceLayer'] ?? $cfg['port'] ?? ''));
 
         if ($baseUrl === '' || $companyDB === '' || $userName === '') {
             throw new Exception('Configuración de SAP Service Layer incompleta.');
@@ -672,52 +658,51 @@ class InvoicesSAPController extends BaseController
 
         $ch = curl_init($baseUrl . '/Login');
         curl_setopt_array($ch, [
-            CURLOPT_POST           => true,
+            CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_COOKIEJAR      => $cookieFile,
-            CURLOPT_COOKIEFILE     => $cookieFile,
-            CURLOPT_TIMEOUT        => 45,
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
-            CURLOPT_POSTFIELDS     => json_encode([
+            CURLOPT_COOKIEJAR => $cookieFile,
+            CURLOPT_COOKIEFILE => $cookieFile,
+            CURLOPT_TIMEOUT => 45,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode([
                 'CompanyDB' => $companyDB,
-                'UserName'  => $userName,
-                'Password'  => $password,
+                'UserName' => $userName,
+                'Password' => $password,
             ]),
         ]);
 
-        $raw  = curl_exec($ch);
+        $raw = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err  = curl_error($ch);
+        $err = curl_error($ch);
         curl_close($ch);
 
         if ($raw === false || $code < 200 || $code >= 300) {
             @unlink($cookieFile);
             $decoded = json_decode((string) $raw, true);
-            $sapMsg  = $decoded['error']['message']['value'] ?? ($err ?: "HTTP {$code}");
+            $sapMsg = $decoded['error']['message']['value'] ?? ($err ?: "HTTP {$code}");
             throw new Exception("Error al iniciar sesión en SAP Service Layer ({$code}): {$sapMsg}");
         }
 
         return [
-            'baseUrl'    => $baseUrl,
+            'baseUrl' => $baseUrl,
             'cookieFile' => $cookieFile,
         ];
     }
 
-    protected function callServiceLayerWithSession(array $session, string $method, string $endpoint, ?array $payload = null): array
-    {
-        $url  = rtrim($session['baseUrl'], '/') . '/' . ltrim($endpoint, '/');
-        $ch   = curl_init($url);
+    protected function callServiceLayerWithSession(array $session, string $method, string $endpoint, ?array $payload = null): array {
+        $url = rtrim($session['baseUrl'], '/') . '/' . ltrim($endpoint, '/');
+        $ch = curl_init($url);
         $opts = [
-            CURLOPT_CUSTOMREQUEST  => strtoupper($method),
+            CURLOPT_CUSTOMREQUEST => strtoupper($method),
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_COOKIEFILE     => $session['cookieFile'],
-            CURLOPT_COOKIEJAR      => $session['cookieFile'],
-            CURLOPT_TIMEOUT        => 60,
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+            CURLOPT_COOKIEFILE => $session['cookieFile'],
+            CURLOPT_COOKIEJAR => $session['cookieFile'],
+            CURLOPT_TIMEOUT => 60,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
         ];
 
         if ($payload !== null) {
@@ -725,9 +710,9 @@ class InvoicesSAPController extends BaseController
         }
 
         curl_setopt_array($ch, $opts);
-        $raw  = curl_exec($ch);
+        $raw = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err  = curl_error($ch);
+        $err = curl_error($ch);
         curl_close($ch);
 
         if ($raw === false) {
@@ -737,28 +722,27 @@ class InvoicesSAPController extends BaseController
         $decoded = json_decode($raw, true);
         if ($code < 200 || $code >= 300) {
             $sapCode = $decoded['error']['code'] ?? '';
-            $sapMsg  = $decoded['error']['message']['value'] ?? ($raw ?: "HTTP {$code}");
-            $prefix  = $sapCode !== '' ? "{$sapCode} - " : '';
+            $sapMsg = $decoded['error']['message']['value'] ?? ($raw ?: "HTTP {$code}");
+            $prefix = $sapCode !== '' ? "{$sapCode} - " : '';
             throw new Exception("SAP rechazó {$endpoint} ({$code}): {$prefix}{$sapMsg}");
         }
 
         return is_array($decoded) ? $decoded : [];
     }
 
-    protected function closeServiceLayerSession(array $session): void
-    {
+    protected function closeServiceLayerSession(array $session): void {
         if (empty($session['cookieFile'])) {
             return;
         }
         try {
             $ch = curl_init(rtrim($session['baseUrl'], '/') . '/Logout');
             curl_setopt_array($ch, [
-                CURLOPT_POST           => true,
+                CURLOPT_POST => true,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_SSL_VERIFYPEER => false,
                 CURLOPT_SSL_VERIFYHOST => false,
-                CURLOPT_COOKIEFILE     => $session['cookieFile'],
-                CURLOPT_TIMEOUT        => 10,
+                CURLOPT_COOKIEFILE => $session['cookieFile'],
+                CURLOPT_TIMEOUT => 10,
             ]);
             @curl_exec($ch);
             curl_close($ch);
@@ -767,8 +751,7 @@ class InvoicesSAPController extends BaseController
         }
     }
 
-    protected function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, ?array $payload = null): array
-    {
+    protected function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, ?array $payload = null): array {
         $session = $this->openServiceLayerSession($idEmpresa);
         try {
             return $this->callServiceLayerWithSession($session, $method, $endpoint, $payload);
@@ -777,16 +760,15 @@ class InvoicesSAPController extends BaseController
         }
     }
 
-    protected function resolveLinkedEmployeeInfo(int $idEmpresa, int $userId): array
-    {
+    protected function resolveLinkedEmployeeInfo(int $idEmpresa, int $userId): array {
         $info = ['slpCode' => null, 'ownerCode' => null];
 
         if ($this->db->tableExists('employes_link')) {
             $row = $this->db->table('employes_link')
-                ->where('idUser', $userId)
-                ->orderBy('id', 'DESC')
-                ->get()
-                ->getRowArray();
+                    ->where('idUser', $userId)
+                    ->orderBy('id', 'DESC')
+                    ->get()
+                    ->getRowArray();
 
             if ($row) {
                 $empId = (int) ($row['idEmployeSAP'] ?? $row['empID'] ?? 0);
@@ -806,6 +788,7 @@ class InvoicesSAPController extends BaseController
                             odbc_close($conn);
                         }
                     } catch (Throwable $ignore) {
+                        
                     }
                 }
             }
@@ -813,15 +796,15 @@ class InvoicesSAPController extends BaseController
 
         return $info;
     }
+
 // =========================================================================
     // 5. CONTEXTO DE USUARIO, CLIENTES (CRD8) Y DIRECCIONES DE LOGÍSTICA (CRD1)
     // =========================================================================
 
-    public function getUserContextAjax()
-    {
+    public function getUserContextAjax() {
         try {
-            $userId     = (int) user()->id;
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $userId = (int) user()->id;
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
             $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
 
             // 1) Resolver BPLId de SAP usando Link_sap_branchofficeModel
@@ -833,18 +816,15 @@ class InvoicesSAPController extends BaseController
                 if (!$this->db->tableExists($tblPl)) {
                     continue;
                 }
-                $fields  = $this->db->getFieldNames($tblPl);
-                $colUser = in_array('idUser', $fields, true) ? 'idUser'
-                    : (in_array('user_id', $fields, true) ? 'user_id' : null);
-                $colList = in_array('listNum', $fields, true) ? 'listNum'
-                    : (in_array('idPriceList', $fields, true) ? 'idPriceList'
-                    : (in_array('priceList', $fields, true) ? 'priceList' : null));
+                $fields = $this->db->getFieldNames($tblPl);
+                $colUser = in_array('idUser', $fields, true) ? 'idUser' : (in_array('user_id', $fields, true) ? 'user_id' : null);
+                $colList = in_array('listNum', $fields, true) ? 'listNum' : (in_array('idPriceList', $fields, true) ? 'idPriceList' : (in_array('priceList', $fields, true) ? 'priceList' : null));
 
                 if ($colUser && $colList) {
                     $rowsPl = $this->db->table($tblPl)
-                        ->where($colUser, $userId)
-                        ->get()
-                        ->getResultArray();
+                            ->where($colUser, $userId)
+                            ->get()
+                            ->getResultArray();
                     foreach ($rowsPl as $rp) {
                         if (!empty($rp[$colList])) {
                             $allowedLists[] = (int) $rp[$colList];
@@ -855,33 +835,30 @@ class InvoicesSAPController extends BaseController
             }
 
             // 3) Empleado de ventas / propietario enlazado
-            $empInfo = $idEmpresa > 0
-                ? $this->resolveLinkedEmployeeInfo($idEmpresa, $userId)
-                : ['slpCode' => null, 'ownerCode' => null];
+            $empInfo = $idEmpresa > 0 ? $this->resolveLinkedEmployeeInfo($idEmpresa, $userId) : ['slpCode' => null, 'ownerCode' => null];
 
             return $this->response->setJSON([
-                'error'        => false,
-                'bplIdSAP'     => $bplIdSAP,
-                'allowedLists' => array_values(array_unique($allowedLists)),
-                'slpCode'      => $empInfo['slpCode'],
-                'ownerCode'    => $empInfo['ownerCode'],
-                'token'        => csrf_hash(),
+                        'error' => false,
+                        'bplIdSAP' => $bplIdSAP,
+                        'allowedLists' => array_values(array_unique($allowedLists)),
+                        'slpCode' => $empInfo['slpCode'],
+                        'ownerCode' => $empInfo['ownerCode'],
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function getClientsSAPAjax()
-    {
+    public function getClientsSAPAjax() {
         try {
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
             $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
-            $bplIdSAP   = (int) ($this->request->getPost('bplIdSAP') ?? 0);
+            $bplIdSAP = (int) ($this->request->getPost('bplIdSAP') ?? 0);
             $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
 
             if ($bplIdSAP <= 0 && $idEmpresa > 0 && $idSucursal > 0) {
@@ -900,7 +877,7 @@ class InvoicesSAPController extends BaseController
 
                 $where = " WHERE T0.\"CardType\" = 'C' AND T0.\"validFor\" = 'Y' AND T0.\"frozenFor\" = 'N' ";
                 if ($searchTerm !== '') {
-                    $esc    = str_replace("'", "''", $searchTerm);
+                    $esc = str_replace("'", "''", $searchTerm);
                     $where .= " AND (
                         UPPER(T0.\"CardCode\") LIKE UPPER('%{$esc}%')
                         OR UPPER(T0.\"CardName\") LIKE UPPER('%{$esc}%')
@@ -917,18 +894,18 @@ class InvoicesSAPController extends BaseController
                     LIMIT 30
                 ";
 
-                $rs      = odbc_exec($conn, $sql);
+                $rs = odbc_exec($conn, $sql);
                 $results = [];
                 if ($rs) {
                     while ($row = odbc_fetch_array($rs)) {
-                        $code      = trim($this->toUtf8($row['CardCode'] ?? ''));
-                        $name      = trim($this->toUtf8($row['CardName'] ?? ''));
-                        $rfc       = trim($this->toUtf8($row['LicTradNum'] ?? ''));
+                        $code = trim($this->toUtf8($row['CardCode'] ?? ''));
+                        $name = trim($this->toUtf8($row['CardName'] ?? ''));
+                        $rfc = trim($this->toUtf8($row['LicTradNum'] ?? ''));
                         $results[] = [
-                            'id'       => $code,
-                            'text'     => "{$code} - {$name}" . ($rfc !== '' ? " ({$rfc})" : ''),
+                            'id' => $code,
+                            'text' => "{$code} - {$name}" . ($rfc !== '' ? " ({$rfc})" : ''),
                             'cardName' => $name,
-                            'rfc'      => $rfc,
+                            'rfc' => $rfc,
                         ];
                     }
                     odbc_free_result($rs);
@@ -938,14 +915,14 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'token'   => csrf_hash(),
-                'results' => $results,
+                        'token' => csrf_hash(),
+                        'results' => $results,
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'token'   => csrf_hash(),
-                'results' => [],
-                'error'   => $e->getMessage(),
+                        'token' => csrf_hash(),
+                        'results' => [],
+                        'error' => $e->getMessage(),
             ]);
         }
     }
@@ -954,32 +931,31 @@ class InvoicesSAPController extends BaseController
      * Devuelve datos fiscales, contactos (OCPR) y direcciones completas (CRD1)
      * del cliente para poblar la cabecera y la pestaña Logística (C.P. editable).
      */
-    public function getClientDataSAPAjax()
-    {
+    public function getClientDataSAPAjax() {
         try {
             $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
-            $cardCode  = trim((string) ($this->request->getPost('cardCode') ?? ''));
+            $cardCode = trim((string) ($this->request->getPost('cardCode') ?? ''));
 
             if ($cardCode === '') {
                 throw new Exception('CardCode requerido.');
             }
 
             $codeEsc = str_replace("'", "''", $cardCode);
-            $data    = [
-                'cardCode'      => $cardCode,
-                'cardName'      => '',
-                'rfc'           => '',
-                'groupNum'      => '',
+            $data = [
+                'cardCode' => $cardCode,
+                'cardName' => '',
+                'rfc' => '',
+                'groupNum' => '',
                 'paymentMethod' => '',
-                'listNum'       => 0,
-                'listName'      => '',
-                'slpCode'       => '',
-                'currency'      => 'MXP',
-                'billToDef'     => '',
-                'shipToDef'     => '',
+                'listNum' => 0,
+                'listName' => '',
+                'slpCode' => '',
+                'currency' => 'MXP',
+                'billToDef' => '',
+                'shipToDef' => '',
                 'regimenFiscal' => '',
-                'usoCFDI'       => '',
-                'contacts'      => [],
+                'usoCFDI' => '',
+                'contacts' => [],
                 'billAddresses' => [],
                 'shipAddresses' => [],
             ];
@@ -1011,16 +987,16 @@ class InvoicesSAPController extends BaseController
                         $curr = 'MXP';
                     }
 
-                    $data['cardName']      = trim($this->toUtf8($row['CardName'] ?? ''));
-                    $data['rfc']           = trim($this->toUtf8($row['LicTradNum'] ?? ''));
-                    $data['groupNum']      = isset($row['GroupNum']) ? (string) $row['GroupNum'] : '';
+                    $data['cardName'] = trim($this->toUtf8($row['CardName'] ?? ''));
+                    $data['rfc'] = trim($this->toUtf8($row['LicTradNum'] ?? ''));
+                    $data['groupNum'] = isset($row['GroupNum']) ? (string) $row['GroupNum'] : '';
                     $data['paymentMethod'] = trim($this->toUtf8($row['PymCode'] ?? ''));
-                    $data['listNum']       = (int) ($row['ListNum'] ?? 0);
-                    $data['listName']      = trim($this->toUtf8($row['ListName'] ?? ''));
-                    $data['slpCode']       = !empty($row['SlpCode']) && (int) $row['SlpCode'] > 0 ? (string) $row['SlpCode'] : '';
-                    $data['currency']      = $curr;
-                    $data['billToDef']     = trim($this->toUtf8($row['BillToDef'] ?? ''));
-                    $data['shipToDef']     = trim($this->toUtf8($row['ShipToDef'] ?? ''));
+                    $data['listNum'] = (int) ($row['ListNum'] ?? 0);
+                    $data['listName'] = trim($this->toUtf8($row['ListName'] ?? ''));
+                    $data['slpCode'] = !empty($row['SlpCode']) && (int) $row['SlpCode'] > 0 ? (string) $row['SlpCode'] : '';
+                    $data['currency'] = $curr;
+                    $data['billToDef'] = trim($this->toUtf8($row['BillToDef'] ?? ''));
+                    $data['shipToDef'] = trim($this->toUtf8($row['ShipToDef'] ?? ''));
                     odbc_free_result($rs);
                 }
 
@@ -1038,7 +1014,7 @@ class InvoicesSAPController extends BaseController
                 ");
                 if ($rsUdfCli && ($rUdf = odbc_fetch_array($rsUdfCli))) {
                     $data['regimenFiscal'] = trim($this->toUtf8($rUdf['Regimen'] ?? ''));
-                    $data['usoCFDI']       = trim($this->toUtf8($rUdf['Uso'] ?? ''));
+                    $data['usoCFDI'] = trim($this->toUtf8($rUdf['Uso'] ?? ''));
                     odbc_free_result($rsUdfCli);
                 }
 
@@ -1081,15 +1057,15 @@ class InvoicesSAPController extends BaseController
                 if ($rsAddr) {
                     while ($ra = odbc_fetch_array($rsAddr)) {
                         $item = [
-                            'address'  => trim($this->toUtf8($ra['Address'] ?? '')),
-                            'street'   => trim($this->toUtf8($ra['Street'] ?? '')),
+                            'address' => trim($this->toUtf8($ra['Address'] ?? '')),
+                            'street' => trim($this->toUtf8($ra['Street'] ?? '')),
                             'streetNo' => trim($this->toUtf8($ra['StreetNo'] ?? '')),
-                            'block'    => trim($this->toUtf8($ra['Block'] ?? '')),
-                            'city'     => trim($this->toUtf8($ra['City'] ?? '')),
-                            'zipCode'  => trim($this->toUtf8($ra['ZipCode'] ?? '')),
-                            'county'   => trim($this->toUtf8($ra['County'] ?? '')),
-                            'state'    => trim($this->toUtf8($ra['State'] ?? '')),
-                            'country'  => trim($this->toUtf8($ra['Country'] ?? 'MX')) ?: 'MX',
+                            'block' => trim($this->toUtf8($ra['Block'] ?? '')),
+                            'city' => trim($this->toUtf8($ra['City'] ?? '')),
+                            'zipCode' => trim($this->toUtf8($ra['ZipCode'] ?? '')),
+                            'county' => trim($this->toUtf8($ra['County'] ?? '')),
+                            'state' => trim($this->toUtf8($ra['State'] ?? '')),
+                            'country' => trim($this->toUtf8($ra['Country'] ?? 'MX')) ?: 'MX',
                             'building' => trim($this->toUtf8($ra['Building'] ?? '')),
                         ];
 
@@ -1106,15 +1082,15 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error' => false,
-                'data'  => $data,
-                'token' => csrf_hash(),
+                        'error' => false,
+                        'data' => $data,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
@@ -1123,26 +1099,23 @@ class InvoicesSAPController extends BaseController
     // 6. ARTÍCULOS Y CATÁLOGOS SAP (SERIES 13/14/203, ESTADOS OCST, CFDI GLOBAL)
     // =========================================================================
 
-    public function getProductsSAPAjax()
-    {
+    public function getProductsSAPAjax() {
         try {
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 1);
-            $listNum    = (int) ($this->request->getPost('listNum') ?? 1);
-            $whsCode    = trim((string) ($this->request->getPost('whsCode') ?? ''));
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $listNum = (int) ($this->request->getPost('listNum') ?? 1);
+            $whsCode = trim((string) ($this->request->getPost('whsCode') ?? ''));
             $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
 
             $whsEsc = str_replace("'", "''", $whsCode);
-            $conn   = $this->connectODBC($idEmpresa);
+            $conn = $this->connectODBC($idEmpresa);
             try {
                 $where = " WHERE T0.\"SellItem\" = 'Y' AND T0.\"validFor\" = 'Y' AND T0.\"frozenFor\" = 'N' ";
                 if ($searchTerm !== '') {
-                    $esc    = str_replace("'", "''", $searchTerm);
+                    $esc = str_replace("'", "''", $searchTerm);
                     $where .= " AND (UPPER(T0.\"ItemCode\") LIKE UPPER('%{$esc}%') OR UPPER(T0.\"ItemName\") LIKE UPPER('%{$esc}%')) ";
                 }
 
-                $joinWhs = $whsEsc !== ''
-                    ? " LEFT JOIN \"OITW\" W ON W.\"ItemCode\" = T0.\"ItemCode\" AND W.\"WhsCode\" = '{$whsEsc}' "
-                    : " LEFT JOIN \"OITW\" W ON W.\"ItemCode\" = T0.\"ItemCode\" AND W.\"WhsCode\" = T0.\"DfltWH\" ";
+                $joinWhs = $whsEsc !== '' ? " LEFT JOIN \"OITW\" W ON W.\"ItemCode\" = T0.\"ItemCode\" AND W.\"WhsCode\" = '{$whsEsc}' " : " LEFT JOIN \"OITW\" W ON W.\"ItemCode\" = T0.\"ItemCode\" AND W.\"WhsCode\" = T0.\"DfltWH\" ";
 
                 $sql = "
                     SELECT
@@ -1161,17 +1134,17 @@ class InvoicesSAPController extends BaseController
                     LIMIT 40
                 ";
 
-                $rs      = odbc_exec($conn, $sql);
+                $rs = odbc_exec($conn, $sql);
                 $results = [];
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
                         $results[] = [
-                            'itemCode'  => trim($this->toUtf8($r['ItemCode'] ?? '')),
-                            'itemName'  => trim($this->toUtf8($r['ItemName'] ?? '')),
-                            'uom'       => trim($this->toUtf8($r['Uom'] ?? 'PZA')),
-                            'price'     => round((float) ($r['Price'] ?? 0), 4),
-                            'currency'  => trim($this->toUtf8($r['Currency'] ?? 'MXP')),
-                            'onHand'    => round((float) ($r['OnHand'] ?? 0), 4),
+                            'itemCode' => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                            'itemName' => trim($this->toUtf8($r['ItemName'] ?? '')),
+                            'uom' => trim($this->toUtf8($r['Uom'] ?? 'PZA')),
+                            'price' => round((float) ($r['Price'] ?? 0), 4),
+                            'currency' => trim($this->toUtf8($r['Currency'] ?? 'MXP')),
+                            'onHand' => round((float) ($r['OnHand'] ?? 0), 4),
                             'taxCodeAR' => trim($this->toUtf8($r['TaxCodeAR'] ?? '')),
                         ];
                     }
@@ -1182,58 +1155,57 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error'   => false,
-                'results' => $results,
-                'token'   => csrf_hash(),
+                        'error' => false,
+                        'results' => $results,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'results' => [],
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'results' => [],
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function getCatalogsSAPAjax()
-    {
+    public function getCatalogsSAPAjax() {
         try {
-            $idEmpresa   = (int) ($this->request->getPost('idEmpresa') ?? 1);
-            $idSucursal  = (int) ($this->request->getPost('idSucursal') ?? 0);
-            $bplIdSAP    = (int) ($this->request->getPost('bplIdSAP') ?? 0);
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
+            $bplIdSAP = (int) ($this->request->getPost('bplIdSAP') ?? 0);
             $docCategory = strtoupper(trim((string) ($this->request->getPost('docCategory') ?? 'INV')));
-            $meta        = $this->normalizeDocCategory($docCategory);
-            $objCode     = (string) $meta['sapObjType']; // 13, 14 o 203
+            $meta = $this->normalizeDocCategory($docCategory);
+            $objCode = (string) $meta['sapObjType']; // 13, 14 o 203
 
             if ($bplIdSAP <= 0 && $idEmpresa > 0 && $idSucursal > 0) {
                 $bplIdSAP = $this->resolveBplIdSAP($idEmpresa, $idSucursal);
             }
 
             $catalogs = [
-                'series'         => [],
-                'warehouses'     => [],
-                'priceLists'     => [],
-                'paymentTerms'   => [],
+                'series' => [],
+                'warehouses' => [],
+                'priceLists' => [],
+                'paymentTerms' => [],
                 'paymentMethods' => [],
-                'taxCodes'       => [],
-                'projects'       => [],
-                'salesPersons'   => [],
-                'owners'         => [],
-                'dim1'           => [],
-                'dim2'           => [],
-                'dim3'           => [],
-                'states'         => [],
-                'regimenes'      => [],
-                'usosCFDI'       => [],
-                'cfdiPeriods'    => [
+                'taxCodes' => [],
+                'projects' => [],
+                'salesPersons' => [],
+                'owners' => [],
+                'dim1' => [],
+                'dim2' => [],
+                'dim3' => [],
+                'states' => [],
+                'regimenes' => [],
+                'usosCFDI' => [],
+                'cfdiPeriods' => [
                     ['code' => '01', 'name' => '01 - Diario'],
                     ['code' => '02', 'name' => '02 - Semanal'],
                     ['code' => '03', 'name' => '03 - Quincenal'],
                     ['code' => '04', 'name' => '04 - Mensual'],
                     ['code' => '05', 'name' => '05 - Bimestral'],
                 ],
-                'cfdiMonths'     => [
+                'cfdiMonths' => [
                     ['code' => '01', 'name' => '01 - Enero'],
                     ['code' => '02', 'name' => '02 - Febrero'],
                     ['code' => '03', 'name' => '03 - Marzo'],
@@ -1266,7 +1238,7 @@ class InvoicesSAPController extends BaseController
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
                         $catalogs['series'][] = [
-                            'series'     => (int) $r['Series'],
+                            'series' => (int) $r['Series'],
                             'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
                             'nextNumber' => (int) ($r['NextNumber'] ?? 0),
                         ];
@@ -1292,7 +1264,7 @@ class InvoicesSAPController extends BaseController
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
                         $catalogs['priceLists'][] = [
-                            'listNum'  => (int) $r['ListNum'],
+                            'listNum' => (int) $r['ListNum'],
                             'listName' => trim($this->toUtf8($r['ListName'] ?? '')),
                         ];
                     }
@@ -1304,8 +1276,8 @@ class InvoicesSAPController extends BaseController
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
                         $catalogs['paymentTerms'][] = [
-                            'code'      => (int) $r['GroupNum'],
-                            'name'      => trim($this->toUtf8($r['PymntGroup'] ?? '')),
+                            'code' => (int) $r['GroupNum'],
+                            'name' => trim($this->toUtf8($r['PymntGroup'] ?? '')),
                             'extraDays' => (int) ($r['ExtraDays'] ?? 0),
                         ];
                     }
@@ -1412,8 +1384,8 @@ class InvoicesSAPController extends BaseController
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
                         $alias = trim((string) ($r['AliasID'] ?? ''));
-                        $val   = trim($this->toUtf8($r['FldValue'] ?? ''));
-                        $desc  = trim($this->toUtf8($r['Descr'] ?? ''));
+                        $val = trim($this->toUtf8($r['FldValue'] ?? ''));
+                        $desc = trim($this->toUtf8($r['Descr'] ?? ''));
                         if ($val === '') {
                             continue;
                         }
@@ -1457,15 +1429,15 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error'    => false,
-                'catalogs' => $catalogs,
-                'token'    => csrf_hash(),
+                        'error' => false,
+                        'catalogs' => $catalogs,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
@@ -1474,8 +1446,7 @@ class InvoicesSAPController extends BaseController
     // 7. COPIAR DE (OQUT=23, ORDR=17, ODLN=15, OINV=13) Y ANTICIPOS (ODPI=203)
     // =========================================================================
 
-    protected function resolveBaseTableMeta(int $baseType): array
-    {
+    protected function resolveBaseTableMeta(int $baseType): array {
         $map = [
             23 => ['header' => 'OQUT', 'lines' => 'QUT1', 'addr' => 'QUT12', 'label' => 'Oferta de Venta'],
             17 => ['header' => 'ORDR', 'lines' => 'RDR1', 'addr' => 'RDR12', 'label' => 'Orden de Venta'],
@@ -1490,15 +1461,14 @@ class InvoicesSAPController extends BaseController
         return $map[$baseType];
     }
 
-    public function getOpenBaseDocsSAPAjax()
-    {
+    public function getOpenBaseDocsSAPAjax() {
         try {
-            $idEmpresa   = (int) ($this->request->getPost('idEmpresa') ?? 1);
-            $idSucursal  = (int) ($this->request->getPost('idSucursal') ?? 0);
-            $bplIdSAP    = (int) ($this->request->getPost('bplIdSAP') ?? 0);
-            $cardCode    = trim((string) ($this->request->getPost('cardCode') ?? ''));
-            $baseType    = (int) ($this->request->getPost('baseType') ?? 17);
-            $searchTerm  = trim((string) ($this->request->getPost('searchTerm') ?? ''));
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
+            $bplIdSAP = (int) ($this->request->getPost('bplIdSAP') ?? 0);
+            $cardCode = trim((string) ($this->request->getPost('cardCode') ?? ''));
+            $baseType = (int) ($this->request->getPost('baseType') ?? 17);
+            $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
             $docCategory = strtoupper(trim((string) ($this->request->getPost('docCategory') ?? 'INV')));
 
             if ($bplIdSAP <= 0 && $idEmpresa > 0 && $idSucursal > 0) {
@@ -1506,7 +1476,7 @@ class InvoicesSAPController extends BaseController
             }
 
             $tblMeta = $this->resolveBaseTableMeta($baseType);
-            $hdr     = $tblMeta['header'];
+            $hdr = $tblMeta['header'];
 
             $conn = $this->connectODBC($idEmpresa);
             try {
@@ -1519,11 +1489,11 @@ class InvoicesSAPController extends BaseController
                     $where .= " AND T0.\"BPLId\" = {$bplIdSAP} ";
                 }
                 if ($cardCode !== '') {
-                    $ccEsc  = str_replace("'", "''", $cardCode);
+                    $ccEsc = str_replace("'", "''", $cardCode);
                     $where .= " AND T0.\"CardCode\" = '{$ccEsc}' ";
                 }
                 if ($searchTerm !== '') {
-                    $esc    = str_replace("'", "''", $searchTerm);
+                    $esc = str_replace("'", "''", $searchTerm);
                     $where .= " AND (
                         CAST(T0.\"DocNum\" AS NVARCHAR(30)) LIKE '%{$esc}%'
                         OR UPPER(T0.\"CardCode\") LIKE UPPER('%{$esc}%')
@@ -1532,9 +1502,7 @@ class InvoicesSAPController extends BaseController
                     ) ";
                 }
 
-                $extraCols = ($baseType === 13)
-                    ? ", IFNULL(T0.\"isIns\", 'N') AS \"isIns\", IFNULL(T0.\"U_FolioFiscal\", '') AS \"FolioFiscal\" "
-                    : ", 'N' AS \"isIns\", '' AS \"FolioFiscal\" ";
+                $extraCols = ($baseType === 13) ? ", IFNULL(T0.\"isIns\", 'N') AS \"isIns\", IFNULL(T0.\"U_FolioFiscal\", '') AS \"FolioFiscal\" " : ", 'N' AS \"isIns\", '' AS \"FolioFiscal\" ";
 
                 $sql = "
                     SELECT
@@ -1557,24 +1525,24 @@ class InvoicesSAPController extends BaseController
                     LIMIT 50
                 ";
 
-                $rs   = odbc_exec($conn, $sql);
+                $rs = odbc_exec($conn, $sql);
                 $docs = [];
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
                         $docs[] = [
-                            'docEntry'    => (int) $r['DocEntry'],
-                            'docNum'      => (int) $r['DocNum'],
-                            'seriesName'  => trim($this->toUtf8($r['SeriesName'] ?? '')),
-                            'docDate'     => trim((string) ($r['DocDate'] ?? '')),
-                            'cardCode'    => trim($this->toUtf8($r['CardCode'] ?? '')),
-                            'cardName'    => trim($this->toUtf8($r['CardName'] ?? '')),
-                            'currency'    => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
-                            'docTotal'    => (float) ($r['DocTotal'] ?? 0),
-                            'docStatus'   => trim((string) ($r['DocStatus'] ?? 'O')),
-                            'isIns'       => trim((string) ($r['isIns'] ?? 'N')),
+                            'docEntry' => (int) $r['DocEntry'],
+                            'docNum' => (int) $r['DocNum'],
+                            'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                            'docDate' => trim((string) ($r['DocDate'] ?? '')),
+                            'cardCode' => trim($this->toUtf8($r['CardCode'] ?? '')),
+                            'cardName' => trim($this->toUtf8($r['CardName'] ?? '')),
+                            'currency' => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
+                            'docTotal' => (float) ($r['DocTotal'] ?? 0),
+                            'docStatus' => trim((string) ($r['DocStatus'] ?? 'O')),
+                            'isIns' => trim((string) ($r['isIns'] ?? 'N')),
                             'folioFiscal' => trim($this->toUtf8($r['FolioFiscal'] ?? '')),
-                            'numAtCard'   => trim($this->toUtf8($r['NumAtCard'] ?? '')),
-                            'comments'    => trim($this->toUtf8($r['Comments'] ?? '')),
+                            'numAtCard' => trim($this->toUtf8($r['NumAtCard'] ?? '')),
+                            'comments' => trim($this->toUtf8($r['Comments'] ?? '')),
                         ];
                     }
                     odbc_free_result($rs);
@@ -1584,26 +1552,25 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error' => false,
-                'docs'  => $docs,
-                'token' => csrf_hash(),
+                        'error' => false,
+                        'docs' => $docs,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'docs'    => [],
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'docs' => [],
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function getBaseDocLinesSAPAjax()
-    {
+    public function getBaseDocLinesSAPAjax() {
         try {
-            $idEmpresa   = (int) ($this->request->getPost('idEmpresa') ?? 1);
-            $baseType    = (int) ($this->request->getPost('baseType') ?? 17);
-            $docEntry    = (int) ($this->request->getPost('docEntry') ?? 0);
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $baseType = (int) ($this->request->getPost('baseType') ?? 17);
+            $docEntry = (int) ($this->request->getPost('docEntry') ?? 0);
             $docCategory = strtoupper(trim((string) ($this->request->getPost('docCategory') ?? 'INV')));
 
             if ($docEntry <= 0) {
@@ -1611,12 +1578,12 @@ class InvoicesSAPController extends BaseController
             }
 
             $tblMeta = $this->resolveBaseTableMeta($baseType);
-            $hdr     = $tblMeta['header'];
-            $lin     = $tblMeta['lines'];
-            $adr     = $tblMeta['addr'];
+            $hdr = $tblMeta['header'];
+            $lin = $tblMeta['lines'];
+            $adr = $tblMeta['addr'];
 
             $header = null;
-            $lines  = [];
+            $lines = [];
 
             $conn = $this->connectODBC($idEmpresa);
             try {
@@ -1654,7 +1621,7 @@ class InvoicesSAPController extends BaseController
                 ";
 
                 $rsH = odbc_exec($conn, $sqlHdr);
-                $rH  = $rsH ? odbc_fetch_array($rsH) : null;
+                $rH = $rsH ? odbc_fetch_array($rsH) : null;
                 if ($rsH) {
                     odbc_free_result($rsH);
                 }
@@ -1674,50 +1641,50 @@ class InvoicesSAPController extends BaseController
                 $canLinkBaseLines = ($docStatus === 'O');
 
                 $header = [
-                    'baseType'         => $canLinkBaseLines ? $baseType : 0,
-                    'baseEntry'        => $canLinkBaseLines ? (int) $rH['DocEntry'] : 0,
-                    'baseDocNum'       => (string) ($rH['DocNum'] ?? ''),
-                    'baseDocStatus'    => $docStatus,
+                    'baseType' => $canLinkBaseLines ? $baseType : 0,
+                    'baseEntry' => $canLinkBaseLines ? (int) $rH['DocEntry'] : 0,
+                    'baseDocNum' => (string) ($rH['DocNum'] ?? ''),
+                    'baseDocStatus' => $docStatus,
                     'canLinkBaseLines' => $canLinkBaseLines,
-                    'cardCode'         => trim($this->toUtf8($rH['CardCode'] ?? '')),
-                    'cardName'         => trim($this->toUtf8($rH['CardName'] ?? '')),
-                    'rfc'              => trim($this->toUtf8($rH['RFC'] ?? '')),
-                    'cntctCode'        => !empty($rH['CntctCode']) ? (int) $rH['CntctCode'] : '',
-                    'numAtCard'        => trim($this->toUtf8($rH['NumAtCard'] ?? '')),
-                    'moneda'           => trim($this->toUtf8($rH['DocCur'] ?? 'MXP')) ?: 'MXP',
-                    'tipoCambio'       => (float) ($rH['DocRate'] ?? 1) ?: 1.0,
-                    'groupNum'         => isset($rH['GroupNum']) ? (string) $rH['GroupNum'] : '',
-                    'paymentMethod'    => trim($this->toUtf8($rH['PeyMethod'] ?? '')),
-                    'slpCode'          => !empty($rH['SlpCode']) && (int) $rH['SlpCode'] > 0 ? (int) $rH['SlpCode'] : '',
-                    'ownerCode'        => !empty($rH['OwnerCode']) && (int) $rH['OwnerCode'] > 0 ? (int) $rH['OwnerCode'] : '',
-                    'proyecto'         => trim($this->toUtf8($rH['Project'] ?? '')),
-                    'descuentoPrcnt'   => (float) ($rH['DiscPrcnt'] ?? 0),
-                    'tipoVenta'        => trim($this->toUtf8($rH['U_TipoVenta'] ?? 'C')) ?: 'C',
-                    'whsCode'          => trim($this->toUtf8($rH['U_WhsCode'] ?? '')),
-                    'namePriceList'    => trim($this->toUtf8($rH['U_ListName'] ?? '')),
-                    'regimenFiscal'    => trim($this->toUtf8($rH['U_RegimenFiscal'] ?? '')),
-                    'usoCFDI'          => ($docCategory === 'CN') ? 'G02' : (trim($this->toUtf8($rH['U_UsoCFDI'] ?? 'G01')) ?: 'G01'),
-                    'metodoPago'       => trim($this->toUtf8($rH['U_MetodoPago'] ?? 'PUE')) ?: 'PUE',
-                    'observaciones'    => trim($this->toUtf8($rH['Comments'] ?? '')),
-                    'cfdiTipoRel'      => ($docCategory === 'CN' && !empty($rH['FolioFiscal'])) ? '01' : '',
-                    'cfdiRelUUID'      => ($docCategory === 'CN') ? trim($this->toUtf8($rH['FolioFiscal'] ?? '')) : '',
-                    'payToCode'        => trim($this->toUtf8($rH['PayToCode'] ?? '')),
-                    'shipToCode'       => trim($this->toUtf8($rH['ShipToCode'] ?? '')),
-                    'billAddress'      => [
-                        'street'   => trim($this->toUtf8($rH['StreetB'] ?? '')),
+                    'cardCode' => trim($this->toUtf8($rH['CardCode'] ?? '')),
+                    'cardName' => trim($this->toUtf8($rH['CardName'] ?? '')),
+                    'rfc' => trim($this->toUtf8($rH['RFC'] ?? '')),
+                    'cntctCode' => !empty($rH['CntctCode']) ? (int) $rH['CntctCode'] : '',
+                    'numAtCard' => trim($this->toUtf8($rH['NumAtCard'] ?? '')),
+                    'moneda' => trim($this->toUtf8($rH['DocCur'] ?? 'MXP')) ?: 'MXP',
+                    'tipoCambio' => (float) ($rH['DocRate'] ?? 1) ?: 1.0,
+                    'groupNum' => isset($rH['GroupNum']) ? (string) $rH['GroupNum'] : '',
+                    'paymentMethod' => trim($this->toUtf8($rH['PeyMethod'] ?? '')),
+                    'slpCode' => !empty($rH['SlpCode']) && (int) $rH['SlpCode'] > 0 ? (int) $rH['SlpCode'] : '',
+                    'ownerCode' => !empty($rH['OwnerCode']) && (int) $rH['OwnerCode'] > 0 ? (int) $rH['OwnerCode'] : '',
+                    'proyecto' => trim($this->toUtf8($rH['Project'] ?? '')),
+                    'descuentoPrcnt' => (float) ($rH['DiscPrcnt'] ?? 0),
+                    'tipoVenta' => trim($this->toUtf8($rH['U_TipoVenta'] ?? 'C')) ?: 'C',
+                    'whsCode' => trim($this->toUtf8($rH['U_WhsCode'] ?? '')),
+                    'namePriceList' => trim($this->toUtf8($rH['U_ListName'] ?? '')),
+                    'regimenFiscal' => trim($this->toUtf8($rH['U_RegimenFiscal'] ?? '')),
+                    'usoCFDI' => ($docCategory === 'CN') ? 'G02' : (trim($this->toUtf8($rH['U_UsoCFDI'] ?? 'G01')) ?: 'G01'),
+                    'metodoPago' => trim($this->toUtf8($rH['U_MetodoPago'] ?? 'PUE')) ?: 'PUE',
+                    'observaciones' => trim($this->toUtf8($rH['Comments'] ?? '')),
+                    'cfdiTipoRel' => ($docCategory === 'CN' && !empty($rH['FolioFiscal'])) ? '01' : '',
+                    'cfdiRelUUID' => ($docCategory === 'CN') ? trim($this->toUtf8($rH['FolioFiscal'] ?? '')) : '',
+                    'payToCode' => trim($this->toUtf8($rH['PayToCode'] ?? '')),
+                    'shipToCode' => trim($this->toUtf8($rH['ShipToCode'] ?? '')),
+                    'billAddress' => [
+                        'street' => trim($this->toUtf8($rH['StreetB'] ?? '')),
                         'streetNo' => trim($this->toUtf8($rH['StreetNoB'] ?? '')),
-                        'block'    => trim($this->toUtf8($rH['BlockB'] ?? '')),
-                        'city'     => trim($this->toUtf8($rH['CityB'] ?? '')),
-                        'zipCode'  => trim($this->toUtf8($rH['ZipCodeB'] ?? '')),
-                        'county'   => trim($this->toUtf8($rH['CountyB'] ?? '')),
-                        'state'    => trim($this->toUtf8($rH['StateB'] ?? '')),
-                        'country'  => trim($this->toUtf8($rH['CountryB'] ?? 'MX')) ?: 'MX',
+                        'block' => trim($this->toUtf8($rH['BlockB'] ?? '')),
+                        'city' => trim($this->toUtf8($rH['CityB'] ?? '')),
+                        'zipCode' => trim($this->toUtf8($rH['ZipCodeB'] ?? '')),
+                        'county' => trim($this->toUtf8($rH['CountyB'] ?? '')),
+                        'state' => trim($this->toUtf8($rH['StateB'] ?? '')),
+                        'country' => trim($this->toUtf8($rH['CountryB'] ?? 'MX')) ?: 'MX',
                         'building' => trim($this->toUtf8($rH['BuildingB'] ?? '')),
                     ],
                 ];
 
                 $whereLines = ($canLinkBaseLines) ? " AND L.\"LineStatus\" = 'O' AND IFNULL(L.\"OpenQty\", 0) > 0 " : '';
-                $sqlLines   = "
+                $sqlLines = "
                     SELECT
                         L.\"LineNum\",
                         L.\"ItemCode\",
@@ -1743,30 +1710,30 @@ class InvoicesSAPController extends BaseController
                 $rsL = odbc_exec($conn, $sqlLines);
                 if ($rsL) {
                     while ($rl = odbc_fetch_array($rsL)) {
-                        $qty   = $canLinkBaseLines ? (float) ($rl['OpenQty'] ?? 0) : (float) ($rl['Quantity'] ?? 0);
+                        $qty = $canLinkBaseLines ? (float) ($rl['OpenQty'] ?? 0) : (float) ($rl['Quantity'] ?? 0);
                         $price = (float) ($rl['Price'] ?? 0);
-                        $disc  = (float) ($rl['DiscPrcnt'] ?? 0);
+                        $disc = (float) ($rl['DiscPrcnt'] ?? 0);
                         $total = round($qty * $price * (1 - ($disc / 100)), 2);
 
                         $lines[] = [
-                            'clave'       => trim($this->toUtf8($rl['ItemCode'] ?? '')),
+                            'clave' => trim($this->toUtf8($rl['ItemCode'] ?? '')),
                             'descripcion' => trim($this->toUtf8($rl['Dscription'] ?? '')),
-                            'uom'         => trim($this->toUtf8($rl['Uom'] ?? 'PZA')),
-                            'whsCode'     => trim($this->toUtf8($rl['WhsCode'] ?? '')),
-                            'cantidad'    => round($qty, 4),
-                            'maxQty'      => round($qty, 4),
-                            'precio'      => round($price, 4),
-                            'descuento'   => round($disc, 4),
-                            'taxCode'     => trim($this->toUtf8($rl['TaxCode'] ?? '')),
-                            'taxRate'     => (float) ($rl['VatPrcnt'] ?? 16),
-                            'proyecto'    => trim($this->toUtf8($rl['Project'] ?? '')),
-                            'ocrCode'     => trim($this->toUtf8($rl['OcrCode'] ?? '')),
-                            'ocrCode2'    => trim($this->toUtf8($rl['OcrCode2'] ?? '')),
-                            'ocrCode3'    => trim($this->toUtf8($rl['OcrCode3'] ?? '')),
-                            'total'       => $total,
-                            'baseType'    => $canLinkBaseLines ? $baseType : null,
-                            'baseEntry'   => $canLinkBaseLines ? $docEntry : null,
-                            'baseLine'    => $canLinkBaseLines ? (int) $rl['LineNum'] : null,
+                            'uom' => trim($this->toUtf8($rl['Uom'] ?? 'PZA')),
+                            'whsCode' => trim($this->toUtf8($rl['WhsCode'] ?? '')),
+                            'cantidad' => round($qty, 4),
+                            'maxQty' => round($qty, 4),
+                            'precio' => round($price, 4),
+                            'descuento' => round($disc, 4),
+                            'taxCode' => trim($this->toUtf8($rl['TaxCode'] ?? '')),
+                            'taxRate' => (float) ($rl['VatPrcnt'] ?? 16),
+                            'proyecto' => trim($this->toUtf8($rl['Project'] ?? '')),
+                            'ocrCode' => trim($this->toUtf8($rl['OcrCode'] ?? '')),
+                            'ocrCode2' => trim($this->toUtf8($rl['OcrCode2'] ?? '')),
+                            'ocrCode3' => trim($this->toUtf8($rl['OcrCode3'] ?? '')),
+                            'total' => $total,
+                            'baseType' => $canLinkBaseLines ? $baseType : null,
+                            'baseEntry' => $canLinkBaseLines ? $docEntry : null,
+                            'baseLine' => $canLinkBaseLines ? (int) $rl['LineNum'] : null,
                         ];
                     }
                     odbc_free_result($rsL);
@@ -1780,16 +1747,16 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error'  => false,
-                'header' => $header,
-                'lines'  => $lines,
-                'token'  => csrf_hash(),
+                        'error' => false,
+                        'header' => $header,
+                        'lines' => $lines,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
@@ -1798,13 +1765,12 @@ class InvoicesSAPController extends BaseController
      * Devuelve Facturas de Anticipo (ODPI / ObjType 203) pagadas y con saldo
      * pendiente de aplicar para vincular en `DownPaymentsToDraw` de OINV.
      */
-    public function getAvailableDownPaymentsAjax()
-    {
+    public function getAvailableDownPaymentsAjax() {
         try {
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 1);
             $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
-            $bplIdSAP   = (int) ($this->request->getPost('bplIdSAP') ?? 0);
-            $cardCode   = trim((string) ($this->request->getPost('cardCode') ?? ''));
+            $bplIdSAP = (int) ($this->request->getPost('bplIdSAP') ?? 0);
+            $cardCode = trim((string) ($this->request->getPost('cardCode') ?? ''));
 
             if ($cardCode === '') {
                 return $this->response->setJSON(['error' => false, 'downPayments' => [], 'token' => csrf_hash()]);
@@ -1847,26 +1813,26 @@ class InvoicesSAPController extends BaseController
                 $rs = odbc_exec($conn, $sql);
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
-                        $docTotal       = (float) ($r['DocTotal'] ?? 0);
-                        $vatSum         = (float) ($r['VatSum'] ?? 0);
-                        $paidToDate     = (float) ($r['PaidToDate'] ?? 0);
-                        $drawnGross     = (float) ($r['DpmAppl'] ?? 0) + (float) ($r['DpmApplVat'] ?? 0);
+                        $docTotal = (float) ($r['DocTotal'] ?? 0);
+                        $vatSum = (float) ($r['VatSum'] ?? 0);
+                        $paidToDate = (float) ($r['PaidToDate'] ?? 0);
+                        $drawnGross = (float) ($r['DpmAppl'] ?? 0) + (float) ($r['DpmApplVat'] ?? 0);
                         $availableGross = round(max(0, $paidToDate - $drawnGross), 2);
-                        $taxRatio       = ($docTotal > 0 && $vatSum > 0) ? ($docTotal / max(0.01, ($docTotal - $vatSum))) : 1.0;
-                        $availableNet   = round($availableGross / $taxRatio, 2);
+                        $taxRatio = ($docTotal > 0 && $vatSum > 0) ? ($docTotal / max(0.01, ($docTotal - $vatSum))) : 1.0;
+                        $availableNet = round($availableGross / $taxRatio, 2);
 
                         $list[] = [
-                            'docEntry'       => (int) $r['DocEntry'],
-                            'docNum'         => (int) $r['DocNum'],
-                            'docDate'        => trim((string) ($r['DocDate'] ?? '')),
-                            'currency'       => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
-                            'docTotal'       => round($docTotal, 2),
-                            'paidToDate'     => round($paidToDate, 2),
-                            'drawnGross'     => round($drawnGross, 2),
+                            'docEntry' => (int) $r['DocEntry'],
+                            'docNum' => (int) $r['DocNum'],
+                            'docDate' => trim((string) ($r['DocDate'] ?? '')),
+                            'currency' => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
+                            'docTotal' => round($docTotal, 2),
+                            'paidToDate' => round($paidToDate, 2),
+                            'drawnGross' => round($drawnGross, 2),
                             'availableGross' => $availableGross,
-                            'availableNet'   => $availableNet,
-                            'folioFiscal'    => trim($this->toUtf8($r['FolioFiscal'] ?? '')),
-                            'comments'       => trim($this->toUtf8($r['Comments'] ?? '')),
+                            'availableNet' => $availableNet,
+                            'folioFiscal' => trim($this->toUtf8($r['FolioFiscal'] ?? '')),
+                            'comments' => trim($this->toUtf8($r['Comments'] ?? '')),
                         ];
                     }
                     odbc_free_result($rs);
@@ -1876,16 +1842,16 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error'        => false,
-                'downPayments' => $list,
-                'token'        => csrf_hash(),
+                        'error' => false,
+                        'downPayments' => $list,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'        => true,
-                'message'      => $e->getMessage(),
-                'downPayments' => [],
-                'token'        => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'downPayments' => [],
+                        'token' => csrf_hash(),
             ]);
         }
     }
@@ -1894,43 +1860,41 @@ class InvoicesSAPController extends BaseController
     // 8. GUARDADO LOCAL CON LOG DE MODIFICACIONES (DIFF), DETALLE Y ELIMINACIÓN
     // =========================================================================
 
-    protected function generateUuidV4(): string
-    {
-        $bytes    = random_bytes(16);
+    protected function generateUuidV4(): string {
+        $bytes = random_bytes(16);
         $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
         $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
         return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 
-    protected function computeInvoiceDiff(array $old, array $new): array
-    {
+    protected function computeInvoiceDiff(array $old, array $new): array {
         $watchFields = [
-            'docCategory'      => 'Tipo Documento',
-            'seriesName'       => 'Serie SAP',
-            'cardCode'         => 'Cliente',
-            'fecha'            => 'Fecha Contab.',
+            'docCategory' => 'Tipo Documento',
+            'seriesName' => 'Serie SAP',
+            'cardCode' => 'Cliente',
+            'fecha' => 'Fecha Contab.',
             'fechaVencimiento' => 'Fecha Venc.',
-            'groupNum'         => 'Cond. Pago',
-            'paymentMethod'    => 'Forma Pago',
-            'payToCode'        => 'Dir. Facturación',
-            'billZipCode'      => 'C.P. Fiscal (Logística)',
-            'billStreet'       => 'Calle Fiscal',
-            'billBlock'        => 'Colonia Fiscal',
-            'billCity'         => 'Ciudad Fiscal',
-            'billState'        => 'Estado Fiscal',
-            'regimenFiscal'    => 'Régimen Fiscal',
-            'timbrar'          => 'Timbrar',
-            'usoCFDI'          => 'Uso CFDI',
-            'metodoPago'       => 'Método Pago',
-            'cfdiTipoRel'      => 'Tipo Relación CFDI',
-            'cfdiRelUUID'      => 'UUID Relacionado',
-            'cfdiPeriod'       => 'Periodicidad Global',
-            'cfdiMonths'       => 'Meses Global',
-            'cfdiYear'         => 'Año Global',
-            'dpmPrcnt'         => '% Anticipo',
-            'anticipoTotal'    => 'Anticipo Aplicado',
-            'total'            => 'Total Documento',
-            'observaciones'    => 'Comentarios',
+            'groupNum' => 'Cond. Pago',
+            'paymentMethod' => 'Forma Pago',
+            'payToCode' => 'Dir. Facturación',
+            'billZipCode' => 'C.P. Fiscal (Logística)',
+            'billStreet' => 'Calle Fiscal',
+            'billBlock' => 'Colonia Fiscal',
+            'billCity' => 'Ciudad Fiscal',
+            'billState' => 'Estado Fiscal',
+            'regimenFiscal' => 'Régimen Fiscal',
+            'timbrar' => 'Timbrar',
+            'usoCFDI' => 'Uso CFDI',
+            'metodoPago' => 'Método Pago',
+            'cfdiTipoRel' => 'Tipo Relación CFDI',
+            'cfdiRelUUID' => 'UUID Relacionado',
+            'cfdiPeriod' => 'Periodicidad Global',
+            'cfdiMonths' => 'Meses Global',
+            'cfdiYear' => 'Año Global',
+            'dpmPrcnt' => '% Anticipo',
+            'anticipoTotal' => 'Anticipo Aplicado',
+            'total' => 'Total Documento',
+            'observaciones' => 'Comentarios',
         ];
 
         $diffs = [];
@@ -1951,17 +1915,16 @@ class InvoicesSAPController extends BaseController
         return $diffs;
     }
 
-    public function save()
-    {
+    public function save() {
         try {
-            $id          = (int) ($this->request->getPost('id') ?? 0);
+            $id = (int) ($this->request->getPost('id') ?? 0);
             $docCategory = strtoupper(trim((string) ($this->request->getPost('docCategory') ?? 'INV')));
-            $meta        = $this->normalizeDocCategory($docCategory);
+            $meta = $this->normalizeDocCategory($docCategory);
 
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
             $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
-            $bplIdSAP   = (int) ($this->request->getPost('bplIdSAP') ?? 0);
-            $cardCode   = trim((string) ($this->request->getPost('cardCode') ?? ''));
+            $bplIdSAP = (int) ($this->request->getPost('bplIdSAP') ?? 0);
+            $cardCode = trim((string) ($this->request->getPost('cardCode') ?? ''));
 
             if ($idEmpresa <= 0 || $idSucursal <= 0) {
                 throw new Exception('Empresa y Sucursal son obligatorias.');
@@ -1981,13 +1944,13 @@ class InvoicesSAPController extends BaseController
             }
 
             $productosRaw = (string) ($this->request->getPost('productos') ?? '[]');
-            $productos    = json_decode($productosRaw, true);
+            $productos = json_decode($productosRaw, true);
             if (!is_array($productos) || empty($productos)) {
                 throw new Exception('Debes agregar al menos una partida al documento.');
             }
 
             // Validar código postal fiscal si el documento se va a timbrar
-            $timbrar     = strtoupper(trim((string) ($this->request->getPost('timbrar') ?? 'Y'))) === 'N' ? 'N' : 'Y';
+            $timbrar = strtoupper(trim((string) ($this->request->getPost('timbrar') ?? 'Y'))) === 'N' ? 'N' : 'Y';
             $billZipCode = trim((string) ($this->request->getPost('billZipCode') ?? ''));
             if ($timbrar === 'Y' && $billZipCode !== '' && !preg_match('/^\d{5}$/', $billZipCode)) {
                 throw new Exception("El Código Postal fiscal ({$billZipCode}) en Logística debe tener exactamente 5 dígitos para timbrar CFDI 4.0.");
@@ -1995,23 +1958,23 @@ class InvoicesSAPController extends BaseController
 
             // Validar anticipos aplicados (solo INV / RES)
             $downPaymentsRaw = (string) ($this->request->getPost('downPaymentsJson') ?? '[]');
-            $downPayments    = json_decode($downPaymentsRaw, true);
+            $downPayments = json_decode($downPaymentsRaw, true);
             if (!is_array($downPayments) || !in_array($meta['docCategory'], ['INV', 'RES'], true)) {
                 $downPayments = [];
             }
 
             $anticipoTotal = 0.0;
-            $cleanDpms     = [];
+            $cleanDpms = [];
             foreach ($downPayments as $dp) {
-                $de  = (int) ($dp['docEntry'] ?? 0);
+                $de = (int) ($dp['docEntry'] ?? 0);
                 $amt = round((float) ($dp['amountGross'] ?? $dp['amount'] ?? 0), 2);
                 if ($de > 0 && $amt > 0) {
                     $anticipoTotal += $amt;
-                    $cleanDpms[]    = [
-                        'docEntry'    => $de,
-                        'docNum'      => (int) ($dp['docNum'] ?? 0),
+                    $cleanDpms[] = [
+                        'docEntry' => $de,
+                        'docNum' => (int) ($dp['docNum'] ?? 0),
                         'amountGross' => $amt,
-                        'amountNet'   => round((float) ($dp['amountNet'] ?? 0), 2),
+                        'amountNet' => round((float) ($dp['amountNet'] ?? 0), 2),
                         'folioFiscal' => trim((string) ($dp['folioFiscal'] ?? '')),
                     ];
                 }
@@ -2020,27 +1983,25 @@ class InvoicesSAPController extends BaseController
 
             // Recalcular totales en servidor
             $discHeaderPrcnt = max(0.0, min(100.0, (float) ($this->request->getPost('descuentoPrcnt') ?? 0)));
-            $porcIvaHeader   = (float) ($this->request->getPost('porcIva') ?? 16);
-            $dpmPrcnt        = ($meta['docCategory'] === 'DPM')
-                ? max(0.01, min(100.0, (float) ($this->request->getPost('dpmPrcnt') ?? 100)))
-                : 100.0;
+            $porcIvaHeader = (float) ($this->request->getPost('porcIva') ?? 16);
+            $dpmPrcnt = ($meta['docCategory'] === 'DPM') ? max(0.01, min(100.0, (float) ($this->request->getPost('dpmPrcnt') ?? 100))) : 100.0;
 
             $sumBeforeDisc = 0.0;
-            $sumTax        = 0.0;
-            $cleanLines    = [];
+            $sumTax = 0.0;
+            $cleanLines = [];
 
             foreach ($productos as $p) {
                 $itemCode = trim((string) ($p['clave'] ?? ''));
-                $qty      = (float) ($p['cantidad'] ?? 0);
-                $price    = (float) ($p['precio'] ?? 0);
+                $qty = (float) ($p['cantidad'] ?? 0);
+                $price = (float) ($p['precio'] ?? 0);
                 $discLine = max(0.0, min(100.0, (float) ($p['descuento'] ?? 0)));
-                $taxRate  = isset($p['taxRate']) ? (float) $p['taxRate'] : $porcIvaHeader;
+                $taxRate = isset($p['taxRate']) ? (float) $p['taxRate'] : $porcIvaHeader;
 
                 if ($itemCode === '' || $qty <= 0) {
                     throw new Exception('Todas las partidas deben tener clave de artículo y cantidad mayor a cero.');
                 }
 
-                $lineNet        = round($qty * $price * (1 - ($discLine / 100)), 2);
+                $lineNet = round($qty * $price * (1 - ($discLine / 100)), 2);
                 $sumBeforeDisc += $lineNet;
 
                 $lineNetAfterHdr = $lineNet * (1 - ($discHeaderPrcnt / 100));
@@ -2050,33 +2011,33 @@ class InvoicesSAPController extends BaseController
                 $sumTax += ($lineNetAfterHdr * ($taxRate / 100));
 
                 $cleanLines[] = [
-                    'clave'       => $itemCode,
+                    'clave' => $itemCode,
                     'descripcion' => trim((string) ($p['descripcion'] ?? '')),
-                    'uom'         => trim((string) ($p['uom'] ?? 'PZA')),
-                    'whsCode'     => trim((string) ($p['whsCode'] ?? '')),
-                    'cantidad'    => round($qty, 4),
-                    'precio'      => round($price, 4),
-                    'descuento'   => round($discLine, 4),
-                    'taxCode'     => trim((string) ($p['taxCode'] ?? '')),
-                    'taxRate'     => $taxRate,
-                    'proyecto'    => trim((string) ($p['proyecto'] ?? '')),
-                    'ocrCode'     => trim((string) ($p['ocrCode'] ?? '')),
-                    'ocrCode2'    => trim((string) ($p['ocrCode2'] ?? '')),
-                    'ocrCode3'    => trim((string) ($p['ocrCode3'] ?? '')),
-                    'total'       => $lineNet,
-                    'baseType'    => !empty($p['baseType']) ? (int) $p['baseType'] : null,
-                    'baseEntry'   => !empty($p['baseEntry']) ? (int) $p['baseEntry'] : null,
-                    'baseLine'    => (isset($p['baseLine']) && $p['baseLine'] !== '') ? (int) $p['baseLine'] : null,
+                    'uom' => trim((string) ($p['uom'] ?? 'PZA')),
+                    'whsCode' => trim((string) ($p['whsCode'] ?? '')),
+                    'cantidad' => round($qty, 4),
+                    'precio' => round($price, 4),
+                    'descuento' => round($discLine, 4),
+                    'taxCode' => trim((string) ($p['taxCode'] ?? '')),
+                    'taxRate' => $taxRate,
+                    'proyecto' => trim((string) ($p['proyecto'] ?? '')),
+                    'ocrCode' => trim((string) ($p['ocrCode'] ?? '')),
+                    'ocrCode2' => trim((string) ($p['ocrCode2'] ?? '')),
+                    'ocrCode3' => trim((string) ($p['ocrCode3'] ?? '')),
+                    'total' => $lineNet,
+                    'baseType' => !empty($p['baseType']) ? (int) $p['baseType'] : null,
+                    'baseEntry' => !empty($p['baseEntry']) ? (int) $p['baseEntry'] : null,
+                    'baseLine' => (isset($p['baseLine']) && $p['baseLine'] !== '') ? (int) $p['baseLine'] : null,
                 ];
             }
 
             $descuentoSum = round($sumBeforeDisc * ($discHeaderPrcnt / 100), 2);
-            $neto         = round($sumBeforeDisc - $descuentoSum, 2);
+            $neto = round($sumBeforeDisc - $descuentoSum, 2);
             if ($meta['docCategory'] === 'DPM') {
                 $neto = round($neto * ($dpmPrcnt / 100), 2);
             }
             $impuesto = round($sumTax, 2);
-            $total    = round($neto + $impuesto, 2);
+            $total = round($neto + $impuesto, 2);
 
             if ($anticipoTotal > ($total + 0.01)) {
                 throw new Exception('El total de anticipos aplicados ($' . number_format($anticipoTotal, 2) . ') no puede superar el total de la factura ($' . number_format($total, 2) . ').');
@@ -2093,145 +2054,142 @@ class InvoicesSAPController extends BaseController
                 }
             }
 
-            $today          = date('Y-m-d');
-            $fecha          = substr((string) ($this->request->getPost('fecha') ?: $today), 0, 10);
-            $fechaVenc      = substr((string) ($this->request->getPost('fechaVencimiento') ?: $fecha), 0, 10);
-            $fechaDoc       = substr((string) ($this->request->getPost('fechaDocumento') ?: $fecha), 0, 10);
+            $today = date('Y-m-d');
+            $fecha = substr((string) ($this->request->getPost('fecha') ?: $today), 0, 10);
+            $fechaVenc = substr((string) ($this->request->getPost('fechaVencimiento') ?: $fecha), 0, 10);
+            $fechaDoc = substr((string) ($this->request->getPost('fechaDocumento') ?: $fecha), 0, 10);
             $nombreVendedor = trim((string) ((user()->firstname ?? '') . ' ' . (user()->lastname ?? ''))) ?: (string) user()->username;
 
             $data = [
-                'idEmpresa'        => $idEmpresa,
-                'idSucursal'       => $idSucursal,
-                'bplIdSAP'         => $bplIdSAP,
-                'docCategory'      => $meta['docCategory'],
-                'sapObjType'       => $meta['sapObjType'],
-                'isReserve'        => $meta['isReserve'],
-                'seriesSAP'        => !empty($this->request->getPost('seriesSAP')) ? (int) $this->request->getPost('seriesSAP') : null,
-                'seriesName'       => trim((string) ($this->request->getPost('seriesName') ?? '')),
-                'tipoVenta'        => trim((string) ($this->request->getPost('tipoVenta') ?: 'C')),
-                'whsCode'          => trim((string) ($this->request->getPost('whsCode') ?? '')),
-                'idPriceList'      => (int) ($this->request->getPost('idPriceList') ?? 0),
-                'namePriceList'    => trim((string) ($this->request->getPost('namePriceList') ?? '')),
-                'slpCodeSAP'       => !empty($this->request->getPost('slpCodeSAP')) ? (int) $this->request->getPost('slpCodeSAP') : null,
-                'ownerCodeSAP'     => !empty($this->request->getPost('ownerCodeSAP')) ? (int) $this->request->getPost('ownerCodeSAP') : null,
-                'cardCode'         => $cardCode,
-                'cardName'         => trim((string) ($this->request->getPost('cardName') ?? '')),
-                'rfc'              => trim((string) ($this->request->getPost('rfc') ?? '')),
-                'cntctCode'        => !empty($this->request->getPost('cntctCode')) ? (int) $this->request->getPost('cntctCode') : null,
-                'numAtCard'        => trim((string) ($this->request->getPost('numAtCard') ?? '')),
-                'moneda'           => trim((string) ($this->request->getPost('moneda') ?: 'MXP')),
-                'tipoCambio'       => (float) ($this->request->getPost('tipoCambio') ?: 1),
-                'fecha'            => $fecha,
+                'idEmpresa' => $idEmpresa,
+                'idSucursal' => $idSucursal,
+                'bplIdSAP' => $bplIdSAP,
+                'docCategory' => $meta['docCategory'],
+                'sapObjType' => $meta['sapObjType'],
+                'isReserve' => $meta['isReserve'],
+                'seriesSAP' => !empty($this->request->getPost('seriesSAP')) ? (int) $this->request->getPost('seriesSAP') : null,
+                'seriesName' => trim((string) ($this->request->getPost('seriesName') ?? '')),
+                'tipoVenta' => trim((string) ($this->request->getPost('tipoVenta') ?: 'C')),
+                'whsCode' => trim((string) ($this->request->getPost('whsCode') ?? '')),
+                'idPriceList' => (int) ($this->request->getPost('idPriceList') ?? 0),
+                'namePriceList' => trim((string) ($this->request->getPost('namePriceList') ?? '')),
+                'slpCodeSAP' => !empty($this->request->getPost('slpCodeSAP')) ? (int) $this->request->getPost('slpCodeSAP') : null,
+                'ownerCodeSAP' => !empty($this->request->getPost('ownerCodeSAP')) ? (int) $this->request->getPost('ownerCodeSAP') : null,
+                'cardCode' => $cardCode,
+                'cardName' => trim((string) ($this->request->getPost('cardName') ?? '')),
+                'rfc' => trim((string) ($this->request->getPost('rfc') ?? '')),
+                'cntctCode' => !empty($this->request->getPost('cntctCode')) ? (int) $this->request->getPost('cntctCode') : null,
+                'numAtCard' => trim((string) ($this->request->getPost('numAtCard') ?? '')),
+                'moneda' => trim((string) ($this->request->getPost('moneda') ?: 'MXP')),
+                'tipoCambio' => (float) ($this->request->getPost('tipoCambio') ?: 1),
+                'fecha' => $fecha,
                 'fechaVencimiento' => $fechaVenc,
-                'fechaDocumento'   => $fechaDoc,
-                'groupNum'         => ($this->request->getPost('groupNum') !== '' && $this->request->getPost('groupNum') !== null)
-                    ? (int) $this->request->getPost('groupNum')
-                    : null,
-                'groupNumName'     => trim((string) ($this->request->getPost('groupNumName') ?? '')),
-                'paymentMethod'    => trim((string) ($this->request->getPost('paymentMethod') ?? '')),
-                'proyecto'         => trim((string) ($this->request->getPost('proyecto') ?? '')),
+                'fechaDocumento' => $fechaDoc,
+                'groupNum' => ($this->request->getPost('groupNum') !== '' && $this->request->getPost('groupNum') !== null) ? (int) $this->request->getPost('groupNum') : null,
+                'groupNumName' => trim((string) ($this->request->getPost('groupNumName') ?? '')),
+                'paymentMethod' => trim((string) ($this->request->getPost('paymentMethod') ?? '')),
+                'proyecto' => trim((string) ($this->request->getPost('proyecto') ?? '')),
                 // Logística / Dirección Fiscal
-                'payToCode'        => trim((string) ($this->request->getPost('payToCode') ?? '')),
-                'shipToCode'       => trim((string) ($this->request->getPost('shipToCode') ?? '')),
-                'billStreet'       => trim((string) ($this->request->getPost('billStreet') ?? '')),
-                'billStreetNo'     => trim((string) ($this->request->getPost('billStreetNo') ?? '')),
-                'billBlock'        => trim((string) ($this->request->getPost('billBlock') ?? '')),
-                'billCity'         => trim((string) ($this->request->getPost('billCity') ?? '')),
-                'billZipCode'      => $billZipCode,
-                'billCounty'       => trim((string) ($this->request->getPost('billCounty') ?? '')),
-                'billState'        => trim((string) ($this->request->getPost('billState') ?? '')),
-                'billCountry'      => trim((string) ($this->request->getPost('billCountry') ?: 'MX')),
-                'billBuilding'     => trim((string) ($this->request->getPost('billBuilding') ?? '')),
+                'payToCode' => trim((string) ($this->request->getPost('payToCode') ?? '')),
+                'shipToCode' => trim((string) ($this->request->getPost('shipToCode') ?? '')),
+                'billStreet' => trim((string) ($this->request->getPost('billStreet') ?? '')),
+                'billStreetNo' => trim((string) ($this->request->getPost('billStreetNo') ?? '')),
+                'billBlock' => trim((string) ($this->request->getPost('billBlock') ?? '')),
+                'billCity' => trim((string) ($this->request->getPost('billCity') ?? '')),
+                'billZipCode' => $billZipCode,
+                'billCounty' => trim((string) ($this->request->getPost('billCounty') ?? '')),
+                'billState' => trim((string) ($this->request->getPost('billState') ?? '')),
+                'billCountry' => trim((string) ($this->request->getPost('billCountry') ?: 'MX')),
+                'billBuilding' => trim((string) ($this->request->getPost('billBuilding') ?? '')),
                 // CFDI 4.0 + Factura Global
-                'regimenFiscal'    => trim((string) ($this->request->getPost('regimenFiscal') ?? '')),
-                'timbrar'          => $timbrar,
-                'usoCFDI'          => trim((string) ($this->request->getPost('usoCFDI') ?: 'G01')),
-                'metodoPago'       => trim((string) ($this->request->getPost('metodoPago') ?: 'PUE')),
-                'cfdiVersion'      => trim((string) ($this->request->getPost('cfdiVersion') ?: '4.0')),
-                'cfdiTipoRel'      => trim((string) ($this->request->getPost('cfdiTipoRel') ?? '')),
-                'cfdiRelUUID'      => trim((string) ($this->request->getPost('cfdiRelUUID') ?? '')),
-                'cfdiPeriod'       => trim((string) ($this->request->getPost('cfdiPeriod') ?? '')),
-                'cfdiMonths'       => trim((string) ($this->request->getPost('cfdiMonths') ?? '')),
-                'cfdiYear'         => trim((string) ($this->request->getPost('cfdiYear') ?? '')),
-                'reembolso'        => strtoupper(trim((string) ($this->request->getPost('reembolso') ?? 'N'))) === 'Y' ? 'Y' : 'N',
+                'regimenFiscal' => trim((string) ($this->request->getPost('regimenFiscal') ?? '')),
+                'timbrar' => $timbrar,
+                'usoCFDI' => trim((string) ($this->request->getPost('usoCFDI') ?: 'G01')),
+                'metodoPago' => trim((string) ($this->request->getPost('metodoPago') ?: 'PUE')),
+                'cfdiVersion' => trim((string) ($this->request->getPost('cfdiVersion') ?: '4.0')),
+                'cfdiTipoRel' => trim((string) ($this->request->getPost('cfdiTipoRel') ?? '')),
+                'cfdiRelUUID' => trim((string) ($this->request->getPost('cfdiRelUUID') ?? '')),
+                'cfdiPeriod' => trim((string) ($this->request->getPost('cfdiPeriod') ?? '')),
+                'cfdiMonths' => trim((string) ($this->request->getPost('cfdiMonths') ?? '')),
+                'cfdiYear' => trim((string) ($this->request->getPost('cfdiYear') ?? '')),
+                'reembolso' => strtoupper(trim((string) ($this->request->getPost('reembolso') ?? 'N'))) === 'Y' ? 'Y' : 'N',
                 // Anticipo y documentos base
-                'dpmPrcnt'         => $dpmPrcnt,
-                'anticipoTotal'    => $anticipoTotal,
+                'dpmPrcnt' => $dpmPrcnt,
+                'anticipoTotal' => $anticipoTotal,
                 'downPaymentsJson' => json_encode($cleanDpms, JSON_UNESCAPED_UNICODE),
-                'baseType'         => !empty($this->request->getPost('baseType')) ? (int) $this->request->getPost('baseType') : null,
-                'baseEntry'        => !empty($this->request->getPost('baseEntry')) ? (int) $this->request->getPost('baseEntry') : null,
-                'baseDocNum'       => trim((string) ($this->request->getPost('baseDocNum') ?? '')),
+                'baseType' => !empty($this->request->getPost('baseType')) ? (int) $this->request->getPost('baseType') : null,
+                'baseEntry' => !empty($this->request->getPost('baseEntry')) ? (int) $this->request->getPost('baseEntry') : null,
+                'baseDocNum' => trim((string) ($this->request->getPost('baseDocNum') ?? '')),
                 // Totales y partidas
-                'porcIva'          => $porcIvaHeader,
-                'descuentoPrcnt'   => $discHeaderPrcnt,
-                'descuentoSum'     => $descuentoSum,
-                'neto'             => $neto,
-                'impuesto'         => $impuesto,
-                'total'            => $total,
-                'observaciones'    => trim((string) ($this->request->getPost('observaciones') ?? '')),
-                'productos'        => json_encode($cleanLines, JSON_UNESCAPED_UNICODE),
-                'updated_by'       => (int) user()->id,
+                'porcIva' => $porcIvaHeader,
+                'descuentoPrcnt' => $discHeaderPrcnt,
+                'descuentoSum' => $descuentoSum,
+                'neto' => $neto,
+                'impuesto' => $impuesto,
+                'total' => $total,
+                'observaciones' => trim((string) ($this->request->getPost('observaciones') ?? '')),
+                'productos' => json_encode($cleanLines, JSON_UNESCAPED_UNICODE),
+                'updated_by' => (int) user()->id,
             ];
 
             if ($existing) {
                 $diffs = $this->computeInvoiceDiff($existing, $data);
                 $this->invoicesModel->update($id, $data);
-                $savedId   = $id;
+                $savedId = $id;
                 $savedUuid = (string) $existing['UUID'];
-                $folioWeb  = (int) $existing['codigo'];
+                $folioWeb = (int) $existing['codigo'];
 
                 $this->invoiceLogModel->record([
-                    'idInvoice'   => $savedId,
+                    'idInvoice' => $savedId,
                     'uuidInvoice' => $savedUuid,
-                    'sapObjType'  => $meta['sapObjType'],
-                    'action'      => 'UPDATE',
+                    'sapObjType' => $meta['sapObjType'],
+                    'action' => 'UPDATE',
                     'description' => "Borrador {$meta['shortLabel']} #{$folioWeb} actualizado (" . count($diffs) . ' cambio(s)).',
-                    'changes'     => $diffs,
+                    'changes' => $diffs,
                 ]);
             } else {
-                $folioWeb               = $this->invoicesModel->getNextFolio($idEmpresa, $idSucursal, $meta['docCategory']);
-                $savedUuid              = $this->generateUuidV4();
-                $data['codigo']         = $folioWeb;
-                $data['UUID']           = $savedUuid;
-                $data['status']         = 'BOR';
-                $data['sapSynced']      = 0;
-                $data['idVendedor']     = (int) user()->id;
+                $folioWeb = $this->invoicesModel->getNextFolio($idEmpresa, $idSucursal, $meta['docCategory']);
+                $savedUuid = $this->generateUuidV4();
+                $data['codigo'] = $folioWeb;
+                $data['UUID'] = $savedUuid;
+                $data['status'] = 'BOR';
+                $data['sapSynced'] = 0;
+                $data['idVendedor'] = (int) user()->id;
                 $data['nombreVendedor'] = $nombreVendedor;
-                $data['created_by']     = (int) user()->id;
+                $data['created_by'] = (int) user()->id;
 
                 $savedId = (int) $this->invoicesModel->insert($data, true);
 
                 $this->invoiceLogModel->record([
-                    'idInvoice'   => $savedId,
+                    'idInvoice' => $savedId,
                     'uuidInvoice' => $savedUuid,
-                    'sapObjType'  => $meta['sapObjType'],
-                    'action'      => 'CREATE',
+                    'sapObjType' => $meta['sapObjType'],
+                    'action' => 'CREATE',
                     'description' => "Borrador {$meta['label']} #{$folioWeb} creado para {$cardCode} (C.P. Fiscal: {$billZipCode}, Total: \${$total}).",
                 ]);
             }
 
             return $this->response->setJSON([
-                'error'   => false,
-                'message' => "Borrador de {$meta['label']} #{$folioWeb} guardado correctamente.",
-                'id'      => $savedId,
-                'UUID'    => $savedUuid,
-                'codigo'  => $folioWeb,
-                'token'   => csrf_hash(),
+                        'error' => false,
+                        'message' => "Borrador de {$meta['label']} #{$folioWeb} guardado correctamente.",
+                        'id' => $savedId,
+                        'UUID' => $savedUuid,
+                        'codigo' => $folioWeb,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function showInvoiceDetails()
-    {
+    public function showInvoiceDetails() {
         try {
             $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
-            $invoice   = $this->invoicesModel->find($idInvoice);
+            $invoice = $this->invoicesModel->find($idInvoice);
 
             if (!$invoice) {
                 throw new Exception('Documento no encontrado.');
@@ -2240,30 +2198,29 @@ class InvoicesSAPController extends BaseController
             $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
 
             return $this->response->setJSON([
-                'error'        => false,
-                'invoice'      => $invoice,
-                'docMeta'      => $meta,
-                'productos'    => json_decode((string) ($invoice['productos'] ?? '[]'), true) ?: [],
-                'downPayments' => json_decode((string) ($invoice['downPaymentsJson'] ?? '[]'), true) ?: [],
-                'token'        => csrf_hash(),
+                        'error' => false,
+                        'invoice' => $invoice,
+                        'docMeta' => $meta,
+                        'productos' => json_decode((string) ($invoice['productos'] ?? '[]'), true) ?: [],
+                        'downPayments' => json_decode((string) ($invoice['downPaymentsJson'] ?? '[]'), true) ?: [],
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function delete(int $id)
-    {
+    public function delete(int $id) {
         try {
             $authEmpIds = array_map('intval', array_column($this->getAuthorizedEmpresas((int) user()->id), 'id'));
-            $invoice    = $this->invoicesModel
-                ->whereIn('idEmpresa', count($authEmpIds) === 0 ? [0] : $authEmpIds)
-                ->where('id', $id)
-                ->first();
+            $invoice = $this->invoicesModel
+                    ->whereIn('idEmpresa', count($authEmpIds) === 0 ? [0] : $authEmpIds)
+                    ->where('id', $id)
+                    ->first();
 
             if (!$invoice) {
                 throw new Exception('Documento no encontrado o sin acceso.');
@@ -2275,23 +2232,23 @@ class InvoicesSAPController extends BaseController
             $this->invoicesModel->delete($id);
 
             $this->invoiceLogModel->record([
-                'idInvoice'   => $id,
+                'idInvoice' => $id,
                 'uuidInvoice' => $invoice['UUID'] ?? null,
-                'sapObjType'  => (int) ($invoice['sapObjType'] ?? 13),
-                'action'      => 'DELETE',
+                'sapObjType' => (int) ($invoice['sapObjType'] ?? 13),
+                'action' => 'DELETE',
                 'description' => "Borrador #{$invoice['codigo']} eliminado por " . user()->username,
             ]);
 
             return $this->response->setJSON([
-                'error'   => false,
-                'message' => 'Borrador eliminado correctamente.',
-                'token'   => csrf_hash(),
+                        'error' => false,
+                        'message' => 'Borrador eliminado correctamente.',
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
@@ -2300,11 +2257,10 @@ class InvoicesSAPController extends BaseController
     // 9. ENVÍO A SAP SERVICE LAYER (OINV / RESERVA / ODPI / ORIN + C.P. LOGÍSTICA)
     // =========================================================================
 
-    public function sendToSAP()
-    {
+    public function sendToSAP() {
         try {
             $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
-            $invoice   = $this->invoicesModel->find($idInvoice);
+            $invoice = $this->invoicesModel->find($idInvoice);
 
             if (!$invoice) {
                 throw new Exception('No se encontró el documento de facturación.');
@@ -2313,16 +2269,16 @@ class InvoicesSAPController extends BaseController
                 throw new Exception("Este documento ya fue enviado a SAP (DocNum: {$invoice['sapDocNum']}).");
             }
 
-            $meta      = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+            $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
             $productos = json_decode((string) ($invoice['productos'] ?? '[]'), true);
             if (empty($productos) || !is_array($productos)) {
                 throw new Exception('El documento no tiene partidas para enviar a SAP.');
             }
 
-            $idEmpresa  = (int) ($invoice['idEmpresa'] ?? 0);
+            $idEmpresa = (int) ($invoice['idEmpresa'] ?? 0);
             $idSucursal = (int) ($invoice['idSucursal'] ?? 0);
             $idVendedor = (int) ($invoice['idVendedor'] ?? user()->id);
-            $bplIdSAP   = (int) ($invoice['bplIdSAP'] ?? 0);
+            $bplIdSAP = (int) ($invoice['bplIdSAP'] ?? 0);
 
             if ($bplIdSAP <= 0) {
                 $bplIdSAP = $this->resolveBplIdSAP($idEmpresa, $idSucursal);
@@ -2331,13 +2287,13 @@ class InvoicesSAPController extends BaseController
                 throw new Exception('La sucursal seleccionada no está vinculada con SAP (BPLId). Configúrela en Enlace de Sucursales SAP.');
             }
 
-            $whsCode    = trim((string) ($invoice['whsCode'] ?? ''));
-            $seriesSAP  = (int) ($invoice['seriesSAP'] ?? 0);
-            $porcIva    = (float) ($invoice['porcIva'] ?? 16);
+            $whsCode = trim((string) ($invoice['whsCode'] ?? ''));
+            $seriesSAP = (int) ($invoice['seriesSAP'] ?? 0);
+            $porcIva = (float) ($invoice['porcIva'] ?? 16);
             $defaultTax = $porcIva == 8 ? 'V8' : ($porcIva == 0 ? 'V0' : 'V16');
 
-            $empInfo   = $this->resolveLinkedEmployeeInfo($idEmpresa, $idVendedor);
-            $slpCode   = !empty($invoice['slpCodeSAP']) ? (int) $invoice['slpCodeSAP'] : ($empInfo['slpCode'] ?? null);
+            $empInfo = $this->resolveLinkedEmployeeInfo($idEmpresa, $idVendedor);
+            $slpCode = !empty($invoice['slpCodeSAP']) ? (int) $invoice['slpCodeSAP'] : ($empInfo['slpCode'] ?? null);
             $ownerCode = !empty($invoice['ownerCodeSAP']) ? (int) $invoice['ownerCodeSAP'] : ($empInfo['ownerCode'] ?? null);
 
             if ($slpCode === null || $slpCode <= 0) {
@@ -2353,7 +2309,7 @@ class InvoicesSAPController extends BaseController
             try {
                 // 0) Validar asignación cliente -> sucursal (CRD8)
                 $cardEsc = str_replace("'", "''", (string) $invoice['cardCode']);
-                $rsCrd8  = @odbc_exec($conn, "
+                $rsCrd8 = @odbc_exec($conn, "
                     SELECT COUNT(*) AS \"Asignado\"
                     FROM \"CRD8\"
                     WHERE \"CardCode\" = '{$cardEsc}'
@@ -2371,7 +2327,7 @@ class InvoicesSAPController extends BaseController
                 // 1) Serie por defecto si no se eligió (ObjectCode: 13, 14 o 203)
                 if ($seriesSAP <= 0) {
                     $objStr = (string) $meta['sapObjType'];
-                    $rsSer  = @odbc_exec($conn, "SELECT \"Series\" FROM \"NNM1\" WHERE \"ObjectCode\" = '{$objStr}' AND \"BPLId\" = {$bplIdSAP} AND \"Locked\" = 'N' ORDER BY \"Series\" ASC LIMIT 1");
+                    $rsSer = @odbc_exec($conn, "SELECT \"Series\" FROM \"NNM1\" WHERE \"ObjectCode\" = '{$objStr}' AND \"BPLId\" = {$bplIdSAP} AND \"Locked\" = 'N' ORDER BY \"Series\" ASC LIMIT 1");
                     if ($rsSer && ($rSer = odbc_fetch_array($rsSer))) {
                         $seriesSAP = (int) $rSer['Series'];
                         odbc_free_result($rsSer);
@@ -2425,12 +2381,12 @@ class InvoicesSAPController extends BaseController
 
                 foreach ($baseChecks as $bc) {
                     $tMeta = $this->resolveBaseTableMeta($bc['type']);
-                    $hdr   = $tMeta['header'];
-                    $lin   = $tMeta['lines'];
-                    $be    = (int) $bc['entry'];
+                    $hdr = $tMeta['header'];
+                    $lin = $tMeta['lines'];
+                    $be = (int) $bc['entry'];
 
                     $rsH = @odbc_exec($conn, "SELECT \"DocNum\", \"DocStatus\", \"CANCELED\" FROM \"{$hdr}\" WHERE \"DocEntry\" = {$be} LIMIT 1");
-                    $rH  = $rsH ? odbc_fetch_array($rsH) : null;
+                    $rH = $rsH ? odbc_fetch_array($rsH) : null;
                     if ($rsH) {
                         odbc_free_result($rsH);
                     }
@@ -2447,14 +2403,14 @@ class InvoicesSAPController extends BaseController
 
                     if (!empty($bc['lines'])) {
                         $inLines = implode(',', array_map('intval', array_keys($bc['lines'])));
-                        $rsL     = @odbc_exec($conn, "SELECT \"LineNum\", \"ItemCode\", \"LineStatus\", IFNULL(\"OpenQty\", 0) AS \"OpenQty\" FROM \"{$lin}\" WHERE \"DocEntry\" = {$be} AND \"LineNum\" IN ({$inLines})");
+                        $rsL = @odbc_exec($conn, "SELECT \"LineNum\", \"ItemCode\", \"LineStatus\", IFNULL(\"OpenQty\", 0) AS \"OpenQty\" FROM \"{$lin}\" WHERE \"DocEntry\" = {$be} AND \"LineNum\" IN ({$inLines})");
                         $openMap = [];
                         if ($rsL) {
                             while ($rl = odbc_fetch_array($rsL)) {
                                 $openMap[(int) $rl['LineNum']] = [
-                                    'item'   => trim($this->toUtf8($rl['ItemCode'] ?? '')),
+                                    'item' => trim($this->toUtf8($rl['ItemCode'] ?? '')),
                                     'status' => trim((string) ($rl['LineStatus'] ?? 'C')),
-                                    'open'   => (float) ($rl['OpenQty'] ?? 0),
+                                    'open' => (float) ($rl['OpenQty'] ?? 0),
                                 ];
                             }
                             odbc_free_result($rsL);
@@ -2479,7 +2435,7 @@ class InvoicesSAPController extends BaseController
                 if (in_array($meta['docCategory'], ['INV', 'RES'], true) && !empty($downPayments)) {
                     foreach ($downPayments as $dp) {
                         $dpEntry = (int) ($dp['docEntry'] ?? 0);
-                        $amtG    = round((float) ($dp['amountGross'] ?? 0), 2);
+                        $amtG = round((float) ($dp['amountGross'] ?? 0), 2);
                         if ($dpEntry <= 0 || $amtG <= 0) {
                             continue;
                         }
@@ -2508,7 +2464,7 @@ class InvoicesSAPController extends BaseController
                         }
 
                         $dpmToDrawPayload[] = [
-                            'DocEntry'          => $dpEntry,
+                            'DocEntry' => $dpEntry,
                             'GrossAmountToDraw' => $amtG,
                         ];
                     }
@@ -2524,12 +2480,12 @@ class InvoicesSAPController extends BaseController
                 $lineTax = trim((string) ($prod['taxCode'] ?? '')) ?: $defaultTax;
 
                 $line = [
-                    'ItemCode'        => (string) $prod['clave'],
+                    'ItemCode' => (string) $prod['clave'],
                     'ItemDescription' => mb_substr((string) ($prod['descripcion'] ?? ''), 0, 100),
-                    'Quantity'        => (float) ($prod['cantidad'] ?? 0),
-                    'UnitPrice'       => (float) ($prod['precio'] ?? 0),
+                    'Quantity' => (float) ($prod['cantidad'] ?? 0),
+                    'UnitPrice' => (float) ($prod['precio'] ?? 0),
                     'DiscountPercent' => (float) ($prod['descuento'] ?? 0),
-                    'TaxCode'         => $lineTax,
+                    'TaxCode' => $lineTax,
                     'SalesPersonCode' => $slpCode,
                 ];
 
@@ -2549,9 +2505,9 @@ class InvoicesSAPController extends BaseController
                     $line['CostingCode3'] = trim((string) $prod['ocrCode3']);
                 }
                 if (!empty($prod['baseType']) && !empty($prod['baseEntry']) && isset($prod['baseLine']) && $prod['baseLine'] !== '') {
-                    $line['BaseType']  = (int) $prod['baseType'];
+                    $line['BaseType'] = (int) $prod['baseType'];
                     $line['BaseEntry'] = (int) $prod['baseEntry'];
-                    $line['BaseLine']  = (int) $prod['baseLine'];
+                    $line['BaseLine'] = (int) $prod['baseLine'];
                 }
 
                 $docLines[] = $line;
@@ -2561,23 +2517,23 @@ class InvoicesSAPController extends BaseController
             $usoCFDI = trim((string) ($invoice['usoCFDI'] ?? 'G01'));
 
             $payload = [
-                'CardCode'                => (string) $invoice['cardCode'],
-                'DocDate'                 => substr((string) $invoice['fecha'], 0, 10),
-                'DocDueDate'              => substr((string) $invoice['fechaVencimiento'], 0, 10),
-                'TaxDate'                 => substr((string) $invoice['fechaDocumento'], 0, 10),
+                'CardCode' => (string) $invoice['cardCode'],
+                'DocDate' => substr((string) $invoice['fecha'], 0, 10),
+                'DocDueDate' => substr((string) $invoice['fechaVencimiento'], 0, 10),
+                'TaxDate' => substr((string) $invoice['fechaDocumento'], 0, 10),
                 'BPL_IDAssignedToInvoice' => $bplIdSAP,
-                'SalesPersonCode'         => $slpCode,
-                'Comments'                => mb_substr((string) ($invoice['observaciones'] ?: "{$meta['shortLabel']} Web #{$invoice['codigo']}"), 0, 254),
-                'U_TipoVenta'             => (string) ($invoice['tipoVenta'] ?: 'C'),
-                'U_RegimenFiscal'         => (string) ($invoice['regimenFiscal'] ?? ''),
-                'U_Timbrar'               => (($invoice['timbrar'] ?? 'Y') === 'N') ? 'N' : 'Y',
-                'U_UsoCFDI'               => $usoCFDI,
-                'U_B1SYS_MainUsage'       => $usoCFDI,
-                'U_CFDIVersion'           => (string) ($invoice['cfdiVersion'] ?: '4.0'),
-                'U_MetodoPago'            => (string) ($invoice['metodoPago'] ?: 'PUE'),
-                'U_Refund'                => (($invoice['reembolso'] ?? 'N') === 'Y') ? 'Y' : 'N',
-                'U_userName'              => mb_substr((string) user()->username, 0, 50),
-                'DocumentLines'           => $docLines,
+                'SalesPersonCode' => $slpCode,
+                'Comments' => mb_substr((string) ($invoice['observaciones'] ?: "{$meta['shortLabel']} Web #{$invoice['codigo']}"), 0, 254),
+                'U_TipoVenta' => (string) ($invoice['tipoVenta'] ?: 'C'),
+                'U_RegimenFiscal' => (string) ($invoice['regimenFiscal'] ?? ''),
+                'U_Timbrar' => (($invoice['timbrar'] ?? 'Y') === 'N') ? 'N' : 'Y',
+                'U_UsoCFDI' => $usoCFDI,
+                'U_B1SYS_MainUsage' => $usoCFDI,
+                'U_CFDIVersion' => (string) ($invoice['cfdiVersion'] ?: '4.0'),
+                'U_MetodoPago' => (string) ($invoice['metodoPago'] ?: 'PUE'),
+                'U_Refund' => (($invoice['reembolso'] ?? 'N') === 'Y') ? 'Y' : 'N',
+                'U_userName' => mb_substr((string) user()->username, 0, 50),
+                'DocumentLines' => $docLines,
             ];
 
             // Reglas específicas por tipo de documento
@@ -2586,7 +2542,7 @@ class InvoicesSAPController extends BaseController
             } elseif ($meta['docCategory'] === 'INV') {
                 $payload['ReserveInvoice'] = 'tNO';
             } elseif ($meta['docCategory'] === 'DPM') {
-                $payload['DownPaymentType']       = 'dptInvoice';
+                $payload['DownPaymentType'] = 'dptInvoice';
                 $payload['DownPaymentPercentage'] = (float) ($invoice['dpmPrcnt'] ?: 100);
             }
 
@@ -2651,14 +2607,14 @@ class InvoicesSAPController extends BaseController
 
             $addrExt = [];
             $addrMap = [
-                'billStreet'   => 'BillToStreet',
+                'billStreet' => 'BillToStreet',
                 'billStreetNo' => 'BillToStreetNo',
-                'billBlock'    => 'BillToBlock',
-                'billCity'     => 'BillToCity',
-                'billZipCode'  => 'BillToZipCode',
-                'billCounty'   => 'BillToCounty',
-                'billState'    => 'BillToState',
-                'billCountry'  => 'BillToCountry',
+                'billBlock' => 'BillToBlock',
+                'billCity' => 'BillToCity',
+                'billZipCode' => 'BillToZipCode',
+                'billCounty' => 'BillToCounty',
+                'billState' => 'BillToState',
+                'billCountry' => 'BillToCountry',
                 'billBuilding' => 'BillToBuilding',
             ];
             foreach ($addrMap as $localCol => $slProp) {
@@ -2677,53 +2633,53 @@ class InvoicesSAPController extends BaseController
             }
 
             // 8) Enviar a SAP Service Layer (Invoices / DownPayments / CreditNotes)
-            $sapRes   = $this->requestServiceLayer($idEmpresa, 'POST', $meta['slEndpoint'], $payload);
+            $sapRes = $this->requestServiceLayer($idEmpresa, 'POST', $meta['slEndpoint'], $payload);
             $docEntry = (int) ($sapRes['DocEntry'] ?? 0);
-            $docNum   = (int) ($sapRes['DocNum'] ?? $docEntry);
+            $docNum = (int) ($sapRes['DocNum'] ?? $docEntry);
 
             $this->invoicesModel->update($idInvoice, [
-                'bplIdSAP'     => $bplIdSAP,
-                'seriesSAP'    => $seriesSAP ?: ($invoice['seriesSAP'] ?? null),
-                'whsCode'      => $whsCode,
-                'slpCodeSAP'   => $slpCode,
+                'bplIdSAP' => $bplIdSAP,
+                'seriesSAP' => $seriesSAP ?: ($invoice['seriesSAP'] ?? null),
+                'whsCode' => $whsCode,
+                'slpCodeSAP' => $slpCode,
                 'ownerCodeSAP' => $ownerCode,
-                'sapDocEntry'  => $docEntry,
-                'sapDocNum'    => $docNum,
-                'sapSynced'    => 1,
-                'status'       => 'ABI',
-                'updated_by'   => (int) user()->id,
+                'sapDocEntry' => $docEntry,
+                'sapDocNum' => $docNum,
+                'sapSynced' => 1,
+                'status' => 'ABI',
+                'updated_by' => (int) user()->id,
             ]);
 
             $this->invoiceLogModel->record([
-                'idInvoice'   => $idInvoice,
+                'idInvoice' => $idInvoice,
                 'uuidInvoice' => $invoice['UUID'] ?? null,
-                'sapObjType'  => $meta['sapObjType'],
+                'sapObjType' => $meta['sapObjType'],
                 'sapDocEntry' => $docEntry,
-                'sapDocNum'   => $docNum,
-                'action'      => 'SEND_SAP',
+                'sapDocNum' => $docNum,
+                'action' => 'SEND_SAP',
                 'description' => "{$meta['label']} creada en SAP ({$meta['slEndpoint']} DocNum: {$docNum}, DocEntry: {$docEntry}, C.P.: {$invoice['billZipCode']})",
-                'payload'     => $payload,
+                'payload' => $payload,
             ]);
 
             $this->registrarBitacora(
-                "{$meta['label']} #{$invoice['codigo']} enviada a SAP -> DocNum {$docNum}",
-                (string) user()->username,
-                'INVOICES_SAP',
-                $idInvoice
+                    "{$meta['label']} #{$invoice['codigo']} enviada a SAP -> DocNum {$docNum}",
+                    (string) user()->username,
+                    'INVOICES_SAP',
+                    $idInvoice
             );
 
             return $this->response->setJSON([
-                'error'    => false,
-                'message'  => "{$meta['label']} creada en SAP exitosamente (DocNum: {$docNum}).",
-                'docEntry' => $docEntry,
-                'docNum'   => $docNum,
-                'token'    => csrf_hash(),
+                        'error' => false,
+                        'message' => "{$meta['label']} creada en SAP exitosamente (DocNum: {$docNum}).",
+                        'docEntry' => $docEntry,
+                        'docNum' => $docNum,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
@@ -2732,11 +2688,10 @@ class InvoicesSAPController extends BaseController
     // 10. REFRESCO DE TIMBRADO SAT EN VIVO, LOG DE MODIFICACIONES Y MAPA RELACIONES
     // =========================================================================
 
-    public function refreshTimbradoAjax()
-    {
+    public function refreshTimbradoAjax() {
         try {
             $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
-            $invoice   = $this->invoicesModel->find($idInvoice);
+            $invoice = $this->invoicesModel->find($idInvoice);
 
             if (!$invoice) {
                 throw new Exception('Documento no encontrado.');
@@ -2745,11 +2700,11 @@ class InvoicesSAPController extends BaseController
                 throw new Exception('Este documento aún es borrador local y no ha sido enviado a SAP.');
             }
 
-            $meta      = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+            $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
             $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
-            $docEntry  = (int) $invoice['sapDocEntry'];
-            $tbl       = $meta['sapTable'];
-            $addrTbl   = substr($tbl, 1) . '12'; // INV12, DPI12, RIN12
+            $docEntry = (int) $invoice['sapDocEntry'];
+            $tbl = $meta['sapTable'];
+            $addrTbl = substr($tbl, 1) . '12'; // INV12, DPI12, RIN12
 
             $live = null;
             $conn = $this->connectODBC($idEmpresa);
@@ -2776,17 +2731,17 @@ class InvoicesSAPController extends BaseController
                 $rs = odbc_exec($conn, $sql);
                 if ($rs && ($row = odbc_fetch_array($rs))) {
                     $live = [
-                        'docNum'        => (int) ($row['DocNum'] ?? $invoice['sapDocNum']),
-                        'docStatus'     => trim((string) ($row['DocStatus'] ?? 'O')),
-                        'canceled'      => strtoupper(trim((string) ($row['CANCELED'] ?? 'N'))),
-                        'docTotal'      => (float) ($row['DocTotal'] ?? 0),
-                        'paidToDate'    => (float) ($row['PaidToDate'] ?? 0),
-                        'sapUStatus'    => trim($this->toUtf8($row['U_Status'] ?? '')),
-                        'folioFiscal'   => trim($this->toUtf8($row['U_FolioFiscal'] ?? '')),
-                        'archivoXML'    => trim($this->toUtf8($row['U_ArchivoXML'] ?? '')),
-                        'archivoPDF'    => trim($this->toUtf8($row['U_ArchivoPDF'] ?? '')),
+                        'docNum' => (int) ($row['DocNum'] ?? $invoice['sapDocNum']),
+                        'docStatus' => trim((string) ($row['DocStatus'] ?? 'O')),
+                        'canceled' => strtoupper(trim((string) ($row['CANCELED'] ?? 'N'))),
+                        'docTotal' => (float) ($row['DocTotal'] ?? 0),
+                        'paidToDate' => (float) ($row['PaidToDate'] ?? 0),
+                        'sapUStatus' => trim($this->toUtf8($row['U_Status'] ?? '')),
+                        'folioFiscal' => trim($this->toUtf8($row['U_FolioFiscal'] ?? '')),
+                        'archivoXML' => trim($this->toUtf8($row['U_ArchivoXML'] ?? '')),
+                        'archivoPDF' => trim($this->toUtf8($row['U_ArchivoPDF'] ?? '')),
                         'errorTimbrado' => trim($this->toUtf8($row['U_Error'] ?? '')),
-                        'zipCodeSAP'    => trim($this->toUtf8($row['ZipCodeB'] ?? '')),
+                        'zipCodeSAP' => trim($this->toUtf8($row['ZipCodeB'] ?? '')),
                     ];
                     odbc_free_result($rs);
                 }
@@ -2813,10 +2768,10 @@ class InvoicesSAPController extends BaseController
             $prevError = trim((string) ($invoice['errorTimbrado'] ?? ''));
 
             $updateData = [
-                'status'        => $newStatus,
-                'folioFiscal'   => $live['folioFiscal'] !== '' ? $live['folioFiscal'] : null,
-                'archivoXML'    => $live['archivoXML'] !== '' ? $live['archivoXML'] : null,
-                'archivoPDF'    => $live['archivoPDF'] !== '' ? $live['archivoPDF'] : null,
+                'status' => $newStatus,
+                'folioFiscal' => $live['folioFiscal'] !== '' ? $live['folioFiscal'] : null,
+                'archivoXML' => $live['archivoXML'] !== '' ? $live['archivoXML'] : null,
+                'archivoPDF' => $live['archivoPDF'] !== '' ? $live['archivoPDF'] : null,
                 'errorTimbrado' => $live['errorTimbrado'] !== '' ? $live['errorTimbrado'] : null,
             ];
             if ($live['zipCodeSAP'] !== '') {
@@ -2827,43 +2782,42 @@ class InvoicesSAPController extends BaseController
 
             if ($live['folioFiscal'] !== '' && $live['folioFiscal'] !== $prevFolio) {
                 $this->invoiceLogModel->record([
-                    'idInvoice'   => $idInvoice,
+                    'idInvoice' => $idInvoice,
                     'uuidInvoice' => $invoice['UUID'] ?? null,
-                    'sapObjType'  => $meta['sapObjType'],
+                    'sapObjType' => $meta['sapObjType'],
                     'sapDocEntry' => $docEntry,
-                    'sapDocNum'   => $live['docNum'],
-                    'action'      => 'TIMBRADO_OK',
+                    'sapDocNum' => $live['docNum'],
+                    'action' => 'TIMBRADO_OK',
                     'description' => "CFDI timbrado en SAP. UUID: {$live['folioFiscal']}",
                 ]);
             } elseif ($live['errorTimbrado'] !== '' && $live['errorTimbrado'] !== $prevError) {
                 $this->invoiceLogModel->record([
-                    'idInvoice'   => $idInvoice,
+                    'idInvoice' => $idInvoice,
                     'uuidInvoice' => $invoice['UUID'] ?? null,
-                    'sapObjType'  => $meta['sapObjType'],
+                    'sapObjType' => $meta['sapObjType'],
                     'sapDocEntry' => $docEntry,
-                    'sapDocNum'   => $live['docNum'],
-                    'action'      => 'TIMBRADO_ERR',
+                    'sapDocNum' => $live['docNum'],
+                    'action' => 'TIMBRADO_ERR',
                     'description' => "Error de timbrado reportado por SAP/PAC: {$live['errorTimbrado']}",
                 ]);
             }
 
             return $this->response->setJSON([
-                'error'  => false,
-                'status' => $newStatus,
-                'live'   => $live,
-                'token'  => csrf_hash(),
+                        'error' => false,
+                        'status' => $newStatus,
+                        'live' => $live,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function getInvoiceLogsAjax()
-    {
+    public function getInvoiceLogsAjax() {
         try {
             $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
             if ($idInvoice <= 0) {
@@ -2871,111 +2825,110 @@ class InvoicesSAPController extends BaseController
             }
 
             $rows = $this->invoiceLogModel
-                ->where('idInvoice', $idInvoice)
-                ->orderBy('id', 'DESC')
-                ->findAll(100);
+                    ->where('idInvoice', $idInvoice)
+                    ->orderBy('id', 'DESC')
+                    ->findAll(100);
 
             $logs = [];
             foreach ($rows as $r) {
                 $logs[] = [
-                    'id'          => (int) $r['id'],
-                    'action'      => (string) ($r['action'] ?? ''),
+                    'id' => (int) $r['id'],
+                    'action' => (string) ($r['action'] ?? ''),
                     'description' => (string) ($r['description'] ?? ''),
-                    'changes'     => !empty($r['changes_json']) ? (json_decode((string) $r['changes_json'], true) ?: []) : [],
-                    'username'    => (string) ($r['username'] ?? ''),
-                    'ip_address'  => (string) ($r['ip_address'] ?? ''),
-                    'created_at'  => (string) ($r['created_at'] ?? ''),
+                    'changes' => !empty($r['changes_json']) ? (json_decode((string) $r['changes_json'], true) ?: []) : [],
+                    'username' => (string) ($r['username'] ?? ''),
+                    'ip_address' => (string) ($r['ip_address'] ?? ''),
+                    'created_at' => (string) ($r['created_at'] ?? ''),
                 ];
             }
 
             return $this->response->setJSON([
-                'error' => false,
-                'logs'  => $logs,
-                'token' => csrf_hash(),
+                        'error' => false,
+                        'logs' => $logs,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'logs'    => [],
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'logs' => [],
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    public function getRelationshipMapAjax()
-    {
+    public function getRelationshipMapAjax() {
         try {
             $idInvoice = (int) ($this->request->getPost('idInvoice') ?? 0);
-            $invoice   = $this->invoicesModel->find($idInvoice);
+            $invoice = $this->invoicesModel->find($idInvoice);
 
             if (!$invoice) {
                 throw new Exception('Documento no encontrado.');
             }
 
-            $meta     = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
-            $objType  = (int) $meta['sapObjType'];
+            $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+            $objType = (int) $meta['sapObjType'];
             $docEntry = (int) ($invoice['sapDocEntry'] ?? 0);
 
             $map = [
-                'upstream'     => [],
+                'upstream' => [],
                 'downPayments' => [],
-                'current'      => [
-                    'objType'     => $objType,
-                    'label'       => $meta['label'],
-                    'docEntry'    => $docEntry,
-                    'docNum'      => (int) ($invoice['sapDocNum'] ?: $invoice['codigo']),
-                    'seriesName'  => (string) ($invoice['seriesName'] ?? ''),
-                    'docDate'     => substr((string) ($invoice['fecha'] ?? ''), 0, 10),
-                    'docTotal'    => (float) ($invoice['total'] ?? 0),
-                    'paidToDate'  => 0.0,
-                    'status'      => (string) ($invoice['status'] ?? 'BOR'),
+                'current' => [
+                    'objType' => $objType,
+                    'label' => $meta['label'],
+                    'docEntry' => $docEntry,
+                    'docNum' => (int) ($invoice['sapDocNum'] ?: $invoice['codigo']),
+                    'seriesName' => (string) ($invoice['seriesName'] ?? ''),
+                    'docDate' => substr((string) ($invoice['fecha'] ?? ''), 0, 10),
+                    'docTotal' => (float) ($invoice['total'] ?? 0),
+                    'paidToDate' => 0.0,
+                    'status' => (string) ($invoice['status'] ?? 'BOR'),
                     'folioFiscal' => (string) ($invoice['folioFiscal'] ?? ''),
-                    'sapSynced'   => (int) ($invoice['sapSynced'] ?? 0),
+                    'sapSynced' => (int) ($invoice['sapSynced'] ?? 0),
                 ],
-                'downstream'   => [],
-                'payments'     => [],
+                'downstream' => [],
+                'payments' => [],
             ];
 
             if ((int) ($invoice['sapSynced'] ?? 0) !== 1 || $docEntry <= 0) {
                 if (!empty($invoice['baseType']) && !empty($invoice['baseEntry'])) {
-                    $bMeta             = $this->resolveSapDocMeta((int) $invoice['baseType']);
+                    $bMeta = $this->resolveSapDocMeta((int) $invoice['baseType']);
                     $map['upstream'][] = [
-                        'objType'  => (int) $invoice['baseType'],
-                        'label'    => $bMeta ? $bMeta['label'] : 'Documento Base',
+                        'objType' => (int) $invoice['baseType'],
+                        'label' => $bMeta ? $bMeta['label'] : 'Documento Base',
                         'docEntry' => (int) $invoice['baseEntry'],
-                        'docNum'   => (string) ($invoice['baseDocNum'] ?? ''),
-                        'docDate'  => '',
+                        'docNum' => (string) ($invoice['baseDocNum'] ?? ''),
+                        'docDate' => '',
                         'docTotal' => 0.0,
-                        'status'   => 'O',
+                        'status' => 'O',
                         'canceled' => 'N',
                     ];
                 }
 
                 return $this->response->setJSON([
-                    'error' => false,
-                    'map'   => $map,
-                    'token' => csrf_hash(),
+                            'error' => false,
+                            'map' => $map,
+                            'token' => csrf_hash(),
                 ]);
             }
 
             $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
-            $conn      = $this->connectODBC($idEmpresa);
+            $conn = $this->connectODBC($idEmpresa);
             try {
                 // 1) Cabecera actual desde SAP
                 $curRow = $this->fetchSingleSapHeader($conn, $objType, $docEntry);
                 if ($curRow) {
-                    $map['current']['docNum']      = $curRow['docNum'];
-                    $map['current']['docDate']     = $curRow['docDate'];
-                    $map['current']['docTotal']    = $curRow['docTotal'];
-                    $map['current']['paidToDate']  = $curRow['paidToDate'];
-                    $map['current']['status']      = $curRow['canceled'] === 'Y' ? 'CAN' : ($curRow['status'] === 'C' ? 'CER' : 'ABI');
+                    $map['current']['docNum'] = $curRow['docNum'];
+                    $map['current']['docDate'] = $curRow['docDate'];
+                    $map['current']['docTotal'] = $curRow['docTotal'];
+                    $map['current']['paidToDate'] = $curRow['paidToDate'];
+                    $map['current']['status'] = $curRow['canceled'] === 'Y' ? 'CAN' : ($curRow['status'] === 'C' ? 'CER' : 'ABI');
                     $map['current']['folioFiscal'] = $curRow['folioFiscal'];
                 }
 
                 // 2) Documentos BASE hacia atrás (hasta 3 niveles)
                 $visitedUp = ["{$objType}:{$docEntry}" => true];
-                $queue     = [['objType' => $objType, 'docEntry' => $docEntry, 'depth' => 0]];
+                $queue = [['objType' => $objType, 'docEntry' => $docEntry, 'depth' => 0]];
 
                 while (!empty($queue)) {
                     $node = array_shift($queue);
@@ -2996,16 +2949,16 @@ class InvoicesSAPController extends BaseController
                     ");
                     if ($rsBase) {
                         while ($rb = odbc_fetch_array($rsBase)) {
-                            $bt  = (int) ($rb['BaseType'] ?? 0);
-                            $be  = (int) ($rb['BaseEntry'] ?? 0);
+                            $bt = (int) ($rb['BaseType'] ?? 0);
+                            $be = (int) ($rb['BaseEntry'] ?? 0);
                             $key = "{$bt}:{$be}";
                             if ($bt > 0 && $be > 0 && !isset($visitedUp[$key])) {
                                 $visitedUp[$key] = true;
-                                $hdrBase         = $this->fetchSingleSapHeader($conn, $bt, $be);
+                                $hdrBase = $this->fetchSingleSapHeader($conn, $bt, $be);
                                 if ($hdrBase) {
-                                    $hdrBase['depth']  = $node['depth'] + 1;
+                                    $hdrBase['depth'] = $node['depth'] + 1;
                                     $map['upstream'][] = $hdrBase;
-                                    $queue[]           = ['objType' => $bt, 'docEntry' => $be, 'depth' => $node['depth'] + 1];
+                                    $queue[] = ['objType' => $bt, 'docEntry' => $be, 'depth' => $node['depth'] + 1];
                                 }
                             }
                         }
@@ -3030,7 +2983,7 @@ class InvoicesSAPController extends BaseController
                                 $dpHdr = $this->fetchSingleSapHeader($conn, 203, $dpEntry);
                                 if ($dpHdr) {
                                     $dpHdr['appliedAmount'] = round((float) ($r9['AppliedGross'] ?? 0), 2);
-                                    $map['downPayments'][]  = $dpHdr;
+                                    $map['downPayments'][] = $dpHdr;
                                 }
                             }
                         }
@@ -3062,7 +3015,7 @@ class InvoicesSAPController extends BaseController
                                 $invHdr = $this->fetchSingleSapHeader($conn, 13, $invDe);
                                 if ($invHdr) {
                                     $invHdr['relationNote'] = 'Anticipo aplicado';
-                                    $map['downstream'][]    = $invHdr;
+                                    $map['downstream'][] = $invHdr;
                                 }
                             }
                         }
@@ -3111,14 +3064,14 @@ class InvoicesSAPController extends BaseController
                 if ($rsPay) {
                     while ($rp = odbc_fetch_array($rsPay)) {
                         $map['payments'][] = [
-                            'objType'     => 24,
-                            'label'       => 'Pago Recibido (REP)',
-                            'docEntry'    => (int) ($rp['DocEntry'] ?? 0),
-                            'docNum'      => (int) ($rp['DocNum'] ?? 0),
-                            'docDate'     => trim((string) ($rp['DocDate'] ?? '')),
-                            'currency'    => trim($this->toUtf8($rp['DocCurr'] ?? 'MXP')),
-                            'sumApplied'  => round((float) ($rp['SumApplied'] ?? 0), 2),
-                            'canceled'    => strtoupper(trim((string) ($rp['Canceled'] ?? 'N'))),
+                            'objType' => 24,
+                            'label' => 'Pago Recibido (REP)',
+                            'docEntry' => (int) ($rp['DocEntry'] ?? 0),
+                            'docNum' => (int) ($rp['DocNum'] ?? 0),
+                            'docDate' => trim((string) ($rp['DocDate'] ?? '')),
+                            'currency' => trim($this->toUtf8($rp['DocCurr'] ?? 'MXP')),
+                            'sumApplied' => round((float) ($rp['SumApplied'] ?? 0), 2),
+                            'canceled' => strtoupper(trim((string) ($rp['Canceled'] ?? 'N'))),
                             'folioFiscal' => trim($this->toUtf8($rp['FolioFiscal'] ?? '')),
                         ];
                     }
@@ -3129,44 +3082,40 @@ class InvoicesSAPController extends BaseController
             }
 
             return $this->response->setJSON([
-                'error' => false,
-                'map'   => $map,
-                'token' => csrf_hash(),
+                        'error' => false,
+                        'map' => $map,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'error'   => true,
-                'message' => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'error' => true,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
 
-    protected function resolveSapDocMeta(int $objType): ?array
-    {
+    protected function resolveSapDocMeta(int $objType): ?array {
         $defs = [
-            23  => ['header' => 'OQUT', 'lines' => 'QUT1', 'label' => 'Oferta de Venta',     'hasFiscal' => false],
-            17  => ['header' => 'ORDR', 'lines' => 'RDR1', 'label' => 'Orden de Venta',      'hasFiscal' => false],
-            15  => ['header' => 'ODLN', 'lines' => 'DLN1', 'label' => 'Entrega',             'hasFiscal' => false],
-            13  => ['header' => 'OINV', 'lines' => 'INV1', 'label' => 'Factura de Deudores', 'hasFiscal' => true],
+            23 => ['header' => 'OQUT', 'lines' => 'QUT1', 'label' => 'Oferta de Venta', 'hasFiscal' => false],
+            17 => ['header' => 'ORDR', 'lines' => 'RDR1', 'label' => 'Orden de Venta', 'hasFiscal' => false],
+            15 => ['header' => 'ODLN', 'lines' => 'DLN1', 'label' => 'Entrega', 'hasFiscal' => false],
+            13 => ['header' => 'OINV', 'lines' => 'INV1', 'label' => 'Factura de Deudores', 'hasFiscal' => true],
             203 => ['header' => 'ODPI', 'lines' => 'DPI1', 'label' => 'Factura de Anticipo', 'hasFiscal' => true],
-            14  => ['header' => 'ORIN', 'lines' => 'RIN1', 'label' => 'Nota de Crédito',     'hasFiscal' => true],
+            14 => ['header' => 'ORIN', 'lines' => 'RIN1', 'label' => 'Nota de Crédito', 'hasFiscal' => true],
         ];
 
         return $defs[$objType] ?? null;
     }
 
-    protected function fetchSingleSapHeader($conn, int $objType, int $docEntry): ?array
-    {
+    protected function fetchSingleSapHeader($conn, int $objType, int $docEntry): ?array {
         $meta = $this->resolveSapDocMeta($objType);
         if (!$meta) {
             return null;
         }
 
-        $hdr        = $meta['header'];
-        $fiscalCols = $meta['hasFiscal']
-            ? ", IFNULL(T0.\"PaidToDate\", 0) AS \"PaidToDate\", IFNULL(T0.\"U_FolioFiscal\", '') AS \"FolioFiscal\" "
-            : ", 0 AS \"PaidToDate\", '' AS \"FolioFiscal\" ";
+        $hdr = $meta['header'];
+        $fiscalCols = $meta['hasFiscal'] ? ", IFNULL(T0.\"PaidToDate\", 0) AS \"PaidToDate\", IFNULL(T0.\"U_FolioFiscal\", '') AS \"FolioFiscal\" " : ", 0 AS \"PaidToDate\", '' AS \"FolioFiscal\" ";
         $reserveCol = ($objType === 13) ? ", IFNULL(T0.\"isIns\", 'N') AS \"isIns\" " : ", 'N' AS \"isIns\" ";
 
         $rs = @odbc_exec($conn, "
@@ -3200,104 +3149,238 @@ class InvoicesSAPController extends BaseController
         }
 
         return [
-            'objType'     => $objType,
-            'label'       => $label,
-            'docEntry'    => (int) ($r['DocEntry'] ?? $docEntry),
-            'docNum'      => (int) ($r['DocNum'] ?? 0),
-            'seriesName'  => trim($this->toUtf8($r['SeriesName'] ?? '')),
-            'docDate'     => trim((string) ($r['DocDate'] ?? '')),
-            'status'      => trim((string) ($r['DocStatus'] ?? 'O')),
-            'canceled'    => strtoupper(trim((string) ($r['CANCELED'] ?? 'N'))),
-            'docTotal'    => round((float) ($r['DocTotal'] ?? 0), 2),
-            'paidToDate'  => round((float) ($r['PaidToDate'] ?? 0), 2),
+            'objType' => $objType,
+            'label' => $label,
+            'docEntry' => (int) ($r['DocEntry'] ?? $docEntry),
+            'docNum' => (int) ($r['DocNum'] ?? 0),
+            'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+            'docDate' => trim((string) ($r['DocDate'] ?? '')),
+            'status' => trim((string) ($r['DocStatus'] ?? 'O')),
+            'canceled' => strtoupper(trim((string) ($r['CANCELED'] ?? 'N'))),
+            'docTotal' => round((float) ($r['DocTotal'] ?? 0), 2),
+            'paidToDate' => round((float) ($r['PaidToDate'] ?? 0), 2),
             'folioFiscal' => trim($this->toUtf8($r['FolioFiscal'] ?? '')),
         ];
     }
-    
+
+    /**
+     * Convierte una ruta local o data URI en cadena '@base64' compatible con TCPDF.
+     * Si GD está disponible, aplana canales alfa sobre fondo blanco para evitar fallos en PNG.
+     */
+    private function imagenParaTcpdf(string $path): string {
+        $path = trim($path);
+        if ($path === '') {
+            return '';
+        }
+
+        if (str_starts_with($path, '@')) {
+            return $path;
+        }
+
+        if (preg_match('/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/s', $path, $m)) {
+            return '@' . trim($m[1]);
+        }
+
+        $rel = ltrim($path, '/\\');
+        $candidatos = [
+            $path,
+            rtrim(ROOTPATH, '/\\') . DIRECTORY_SEPARATOR . $rel,
+            rtrim(FCPATH, '/\\') . DIRECTORY_SEPARATOR . $rel,
+            rtrim(WRITEPATH, '/\\') . DIRECTORY_SEPARATOR . $rel,
+        ];
+
+        $archivoValido = '';
+        foreach ($candidatos as $candidato) {
+            if (is_file($candidato) && is_readable($candidato)) {
+                $archivoValido = $candidato;
+                break;
+            }
+        }
+
+        if ($archivoValido === '') {
+            return '';
+        }
+
+        $bin = @file_get_contents($archivoValido);
+        if ($bin === false || $bin === '') {
+            return '';
+        }
+
+        // Aplanar imagen con GD sobre fondo blanco para máxima compatibilidad con TCPDF
+        if (function_exists('imagecreatefromstring') && function_exists('imagejpeg')) {
+            $img = @imagecreatefromstring($bin);
+            if ($img !== false) {
+                $w = imagesx($img);
+                $h = imagesy($img);
+                $flat = imagecreatetruecolor($w, $h);
+                if ($flat !== false) {
+                    $blanco = imagecolorallocate($flat, 255, 255, 255);
+                    imagefilledrectangle($flat, 0, 0, $w, $h, $blanco);
+                    imagecopy($flat, $img, 0, 0, 0, 0, $w, $h);
+
+                    ob_start();
+                    imagejpeg($flat, null, 92);
+                    $jpgBin = ob_get_clean();
+
+                    imagedestroy($flat);
+                    imagedestroy($img);
+
+                    if (is_string($jpgBin) && $jpgBin !== '') {
+                        return '@' . base64_encode($jpgBin);
+                    }
+                } else {
+                    imagedestroy($img);
+                }
+            }
+        }
+
+        return '@' . base64_encode($bin);
+    }
+
+    /**
+     * Genera la etiqueta <img> del QR oficial SAT CFDI 4.0 en memoria usando TCPDF2DBarcode.
+     * Incluye respaldo con generarQrSatTemp() por si existiera alguna restricción de extensión.
+     */
+    private function generarQrSatHtml(
+            string $uuid,
+            string $rfcEmisor,
+            string $rfcReceptor,
+            float $total,
+            string $selloCFD,
+            string $cacheKey
+    ): string {
+        $urlSat = sprintf(
+                'https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx?id=%s&re=%s&rr=%s&tt=%s&fe=%s',
+                rawurlencode(trim($uuid)),
+                rawurlencode(trim($rfcEmisor)),
+                rawurlencode(trim($rfcReceptor)),
+                number_format($total, 6, '.', ''),
+                rawurlencode(substr(trim($selloCFD), -8))
+        );
+
+        try {
+            if (class_exists('\TCPDF2DBarcode')) {
+                $barcode = new \TCPDF2DBarcode($urlSat, 'QRCODE,M');
+                $pngData = $barcode->getBarcodePngData(4, 4, [0, 0, 0]);
+
+                if ($pngData instanceof \Imagick) {
+                    $pngData = $pngData->getImageBlob();
+                }
+
+                if (is_string($pngData) && $pngData !== '') {
+                    return '<img src="@' . base64_encode($pngData) . '" width="96" height="96">';
+                }
+            }
+        } catch (Throwable $e) {
+            log_message('error', 'Error generando QR con TCPDF2DBarcode: ' . $e->getMessage());
+        }
+
+        // Respaldo con tu generador previo convertido a '@base64'
+        if (method_exists($this, 'generarQrSatTemp')) {
+            $qrPath = (string) $this->generarQrSatTemp($uuid, $rfcEmisor, $rfcReceptor, $total, $selloCFD, $cacheKey);
+            $qrSrc = $this->imagenParaTcpdf($qrPath);
+            if ($qrSrc !== '') {
+                return '<img src="' . $qrSrc . '" width="96" height="96">';
+            }
+        }
+
+        return '';
+    }
+
     // =========================================================================
     // 11. IMPRESIÓN PDF CFDI (TCPDF + PLANTILLA EN WRITABLE)
     // =========================================================================
 
-    public function printInvoice(int $idInvoice)
-    {
+    public function printInvoice(int $idInvoice) {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $uid        = (int) user()->id;
-        $empresas   = $this->getAuthorizedEmpresas($uid);
+        $uid = (int) user()->id;
+        $empresas = $this->getAuthorizedEmpresas($uid);
         $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
 
         $invoice = $this->invoicesModel
-            ->whereIn('idEmpresa', $empresasID)
-            ->where('id', $idInvoice)
-            ->first();
+                ->whereIn('idEmpresa', $empresasID)
+                ->where('id', $idInvoice)
+                ->first();
 
         if (!$invoice || (int) ($invoice['sapSynced'] ?? 0) !== 1 || (int) ($invoice['sapDocEntry'] ?? 0) <= 0) {
             return $this->response
-                ->setStatusCode(404)
-                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                ->setBody('Documento no encontrado o aún no sincronizado en SAP.');
+                            ->setStatusCode(404)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Documento no encontrado o aún no sincronizado en SAP.');
         }
 
         $templateHtml = $this->cargarPlantillaFactura('factura_cfdi.html');
         if ($templateHtml === '') {
             return $this->response
-                ->setStatusCode(500)
-                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                ->setBody('No se encontró writable/templates/invoices_sap/factura_cfdi.html.');
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('No se encontró writable/templates/invoices_sap/factura_cfdi.html.');
         }
 
         $idEmpresa = (int) ($invoice['idEmpresa'] ?? 1);
-        $docEntry  = (int) $invoice['sapDocEntry'];
-        $meta      = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
+        $docEntry = (int) $invoice['sapDocEntry'];
+        $meta = $this->normalizeDocCategory($invoice['docCategory'] ?? 'INV');
 
         try {
             $printData = $this->fetchInvoicePrintData($idEmpresa, $docEntry, $meta);
         } catch (Throwable $e) {
             return $this->response
-                ->setStatusCode(500)
-                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                ->setBody('Error consultando datos fiscales en SAP: ' . $e->getMessage());
+                            ->setStatusCode(500)
+                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                            ->setBody('Error consultando datos fiscales en SAP: ' . $e->getMessage());
         }
 
-        $hdr    = $printData['header'];
-        $lines  = $printData['lines'];
+        $hdr = $printData['header'];
+        $lines = $printData['lines'];
         $emisor = $printData['emisor'];
 
-        // Logo corporativo compatible con TCPDF
+        // Logo corporativo compatible con TCPDF (resuelto con ROOTPATH y Base64 nativo '@')
         $datosEmpresa = $this->empresa->find($idEmpresa) ?: $this->empresa->first();
-        $rutasLogo    = [
-            'writable/templates/invoices_sap/logoReportes.png',
-            'writable/templates/vales/logoReportes.png',
-            'writable/templates/quotes/logoReportes.png',
-            'public/img/logoReportes.png',
-            'public/images/logoReportes.png',
+        $rutasLogo = [
+            ROOTPATH . 'writable/templates/invoices_sap/logoReportes.png',
+            ROOTPATH . 'writable/templates/vales/logoReportes.png',
+            ROOTPATH . 'writable/templates/quotes/logoReportes.png',
+            ROOTPATH . 'public/img/logoReportes.png',
+            ROOTPATH . 'public/images/logoReportes.png',
         ];
         if (!empty($datosEmpresa['logo'])) {
-            array_unshift($rutasLogo, 'public/images/logo/' . $datosEmpresa['logo']);
+            array_unshift($rutasLogo, ROOTPATH . 'public/images/logo/' . ltrim((string) $datosEmpresa['logo'], '/\\'));
         }
+
         $logoPath = $this->prepararImagenFacturaTCPDF($rutasLogo, 'pdf_inv_logo_' . $idEmpresa);
-        $logoHtml = $logoPath ? '<img src="' . $logoPath . '" style="width:120px;">' : '';
+        $logoSrc = $this->imagenParaTcpdf((string) $logoPath);
+
+        if ($logoSrc === '') {
+            foreach ($rutasLogo as $rutaCandidata) {
+                $logoSrc = $this->imagenParaTcpdf($rutaCandidata);
+                if ($logoSrc !== '') {
+                    break;
+                }
+            }
+        }
+        $logoHtml = $logoSrc !== '' ? '<img src="' . $logoSrc . '" width="120">' : '';
 
         // Determinar moneda y montos (local vs extranjera)
-        $isForeign  = ($hdr['curSource'] === 'C' && strtoupper($hdr['docCur']) !== strtoupper($emisor['mainCurrency']));
-        $monedaIso  = $hdr['isoCurr'] ?: ($hdr['docCur'] ?: 'MXN');
-        $docTotal   = $isForeign ? $hdr['docTotalFC'] : $hdr['docTotal'];
-        $wtSum      = $hdr['wtSum'];
+        $isForeign = ($hdr['curSource'] === 'C' && strtoupper($hdr['docCur']) !== strtoupper($emisor['mainCurrency']));
+        $monedaIso = $hdr['isoCurr'] ?: ($hdr['docCur'] ?: 'MXN');
+        $docTotal = $isForeign ? $hdr['docTotalFC'] : $hdr['docTotal'];
+        $wtSum = $hdr['wtSum'];
 
-        // Construir filas de partidas y acumular subtotal / IVA
+        // Construir filas de partidas (con anchos alineados al <thead> de la plantilla)
         $filasPartidas = '';
-        $subTotalSum   = 0.0;
-        $ivaSum        = 0.0;
-        $proyectos     = [];
+        $subTotalSum = 0.0;
+        $ivaSum = 0.0;
+        $proyectos = [];
 
         foreach ($lines as $ln) {
             $importeLinea = $isForeign ? $ln['totalFrgn'] : $ln['lineTotal'];
-            $ivaLinea     = $isForeign ? $ln['vatSumFrgn'] : $ln['vatSum'];
+            $ivaLinea = $isForeign ? $ln['vatSumFrgn'] : $ln['vatSum'];
             $subTotalSum += $importeLinea;
-            $ivaSum      += $ivaLinea;
+            $ivaSum += $ivaLinea;
 
             if ($ln['project'] !== '' && !in_array($ln['project'], $proyectos, true)) {
                 $proyectos[] = $ln['project'];
@@ -3306,19 +3389,19 @@ class InvoicesSAPController extends BaseController
             $descExtra = $ln['text'] !== '' ? '<br><span style="font-size:6.8pt; color:#444444;">' . nl2br(esc($ln['text'])) . '</span>' : '';
 
             $filasPartidas .= '<tr>'
-                . '<td style="text-align:center;">' . esc($ln['ncmCode'] ?: $ln['itemCode']) . '</td>'
-                . '<td style="text-align:right;">' . number_format($ln['quantity'], 2) . '</td>'
-                . '<td style="text-align:center;">' . esc($ln['uomCode'] ?: 'PZA') . '</td>'
-                . '<td>' . esc($ln['dscription']) . $descExtra . '</td>'
-                . '<td style="text-align:right;">' . number_format($ln['vatPrcnt'], 0) . '%</td>'
-                . '<td style="text-align:right;">$' . number_format($ln['price'], 2) . '</td>'
-                . '<td style="text-align:right;">$' . number_format($importeLinea, 2) . '</td>'
-                . '</tr>';
+                    . '<td style="width:11%; text-align:center;">' . esc($ln['ncmCode'] ?: $ln['itemCode']) . '</td>'
+                    . '<td style="width:8%; text-align:right;">' . number_format($ln['quantity'], 2) . '</td>'
+                    . '<td style="width:9%; text-align:center;">' . esc($ln['uomCode'] ?: 'PZA') . '</td>'
+                    . '<td style="width:41%;">' . esc($ln['dscription']) . $descExtra . '</td>'
+                    . '<td style="width:7%; text-align:right;">' . number_format($ln['vatPrcnt'], 0) . '%</td>'
+                    . '<td style="width:11%; text-align:right;">$' . number_format($ln['price'], 2) . '</td>'
+                    . '<td style="width:13%; text-align:right;">$' . number_format($importeLinea, 2) . '</td>'
+                    . '</tr>';
         }
 
         // Totales
         $filasTotales = '<tr><td class="tot-label">Subtotal:</td><td class="text-right">$' . number_format($subTotalSum, 2) . '</td></tr>'
-            . '<tr><td class="tot-label">I.V.A.:</td><td class="text-right">$' . number_format($ivaSum, 2) . '</td></tr>';
+                . '<tr><td class="tot-label">I.V.A.:</td><td class="text-right">$' . number_format($ivaSum, 2) . '</td></tr>';
 
         if ($wtSum > 0) {
             $filasTotales .= '<tr><td class="tot-label">Retención:</td><td class="text-right">-$' . number_format($wtSum, 2) . '</td></tr>';
@@ -3329,26 +3412,23 @@ class InvoicesSAPController extends BaseController
         $bloqueDocsRel = '';
         if ($hdr['cfdiRelUUID'] !== '' || $hdr['cfdiTipoRel'] !== '') {
             $bloqueDocsRel = '<div class="docs-rel-box">'
-                . '<strong>CFDI Relacionados</strong> &nbsp;|&nbsp; '
-                . '<strong>Tipo Relación:</strong> ' . esc($hdr['cfdiTipoRel'] ?: '-')
-                . ' &nbsp;|&nbsp; <strong>UUID:</strong> ' . esc($hdr['cfdiRelUUID'] ?: '-')
-                . '</div>';
+                    . '<strong>CFDI Relacionados</strong> &nbsp;|&nbsp; '
+                    . '<strong>Tipo Relación:</strong> ' . esc($hdr['cfdiTipoRel'] ?: '-')
+                    . ' &nbsp;|&nbsp; <strong>UUID:</strong> ' . esc($hdr['cfdiRelUUID'] ?: '-')
+                    . '</div>';
         }
 
-        // Código QR SAT CFDI 4.0
+        // Código QR SAT CFDI 4.0 (nativo con TCPDF2DBarcode en memoria)
         $qrHtml = '';
         if ($hdr['folioFiscal'] !== '') {
-            $qrPath = $this->generarQrSatTemp(
-                $hdr['folioFiscal'],
-                $emisor['rfc'],
-                $hdr['rfcReceptor'],
-                $docTotal,
-                $hdr['selloCFD'],
-                'qr_inv_' . $idEmpresa . '_' . $docEntry
+            $qrHtml = $this->generarQrSatHtml(
+                    (string) $hdr['folioFiscal'],
+                    (string) $emisor['rfc'],
+                    (string) $hdr['rfcReceptor'],
+                    (float) $docTotal,
+                    (string) $hdr['selloCFD'],
+                    'qr_inv_' . $idEmpresa . '_' . $docEntry
             );
-            if ($qrPath !== '') {
-                $qrHtml = '<img src="' . $qrPath . '" style="width:96px; height:96px;">';
-            }
         }
 
         $tituloDoc = strtoupper($meta['label']);
@@ -3365,48 +3445,48 @@ class InvoicesSAPController extends BaseController
         $serieFolio = ($hdr['seriesName'] !== '' ? ($hdr['seriesName'] . '-') : '') . $hdr['docNum'];
 
         $reemplazos = [
-            '{{TOOLBAR_IMPRESION}}'   => '',
-            '{{LOGO_IMG}}'            => $logoHtml,
-            '{{EMISOR_NOMBRE}}'       => esc($emisor['nombre']),
-            '{{EMISOR_RFC}}'          => esc($emisor['rfc']),
-            '{{EMISOR_CALLE}}'        => esc(trim($emisor['street'] . ' ' . $emisor['streetNo'])),
+            '{{TOOLBAR_IMPRESION}}' => '',
+            '{{LOGO_IMG}}' => $logoHtml,
+            '{{EMISOR_NOMBRE}}' => esc($emisor['nombre']),
+            '{{EMISOR_RFC}}' => esc($emisor['rfc']),
+            '{{EMISOR_CALLE}}' => esc(trim($emisor['street'] . ' ' . $emisor['streetNo'])),
             '{{EMISOR_CIUDAD_LINEA}}' => esc(trim($emisor['city'] . ', C.P. ' . $emisor['zipCode'] . ', ' . $emisor['state'] . ', ' . $emisor['country'])),
-            '{{EMISOR_TEL}}'          => esc($emisor['phone']),
-            '{{LUGAR_EXPEDICION}}'    => esc(trim($hdr['bplCity'] . ', C.P. ' . $hdr['bplZipCode'])),
-            '{{TITULO_DOC}}'          => esc($tituloDoc),
-            '{{FOLIO_FISCAL}}'        => esc($hdr['folioFiscal'] ?: 'SIN TIMBRAR'),
-            '{{FECHA_EMISION}}'       => esc($hdr['taxDate']),
-            '{{ETIQUETA_FOLIO}}'      => esc($tituloDoc),
-            '{{SERIE_FOLIO}}'         => esc($serieFolio),
-            '{{FECHA_VENCIMIENTO}}'   => esc($hdr['docDueDate']),
-            '{{RECEPTOR_CODIGO}}'     => esc($hdr['cardCode']),
-            '{{RECEPTOR_NOMBRE}}'     => esc($hdr['cardName']),
-            '{{RECEPTOR_RFC}}'        => esc($hdr['rfcReceptor']),
-            '{{RECEPTOR_CALLE}}'      => esc(trim($hdr['streetB'] . ' ' . $hdr['streetNoB'])),
-            '{{RECEPTOR_COLONIA}}'    => esc($hdr['blockB']),
-            '{{RECEPTOR_CIUDAD}}'     => esc($hdr['cityB']),
-            '{{RECEPTOR_ESTADO}}'     => esc($hdr['stateNameB']),
-            '{{RECEPTOR_CP}}'         => esc($hdr['zipCodeB']),
-            '{{USO_CFDI}}'            => esc($hdr['usoCFDI']),
-            '{{REGIMEN_FISCAL}}'      => esc(trim($hdr['regimenFiscal'] . ($hdr['regimenNombre'] !== '' ? ' - ' . $hdr['regimenNombre'] : ''))),
-            '{{FORMA_PAGO}}'          => esc($hdr['peyMethod']),
-            '{{METODO_PAGO}}'         => esc($hdr['metodoPago'] ?: ($invoice['metodoPago'] ?? 'PUE')),
-            '{{CONDICION_PAGO}}'      => esc($hdr['pymntGroup']),
-            '{{CERT_SAT}}'            => esc($hdr['certSAT']),
-            '{{CERT_EMISOR}}'         => esc($hdr['certEmisor']),
-            '{{FECHA_TIMBRADO}}'      => esc($hdr['fechaTimbrado']),
-            '{{PROYECTO}}'            => esc(!empty($proyectos) ? implode(', ', $proyectos) : ($invoice['proyecto'] ?? '-')),
-            '{{FILAS_PARTIDAS}}'      => $filasPartidas,
-            '{{OBSERVACIONES}}'       => nl2br(esc($hdr['comments'])),
-            '{{FILAS_TOTALES}}'       => $filasTotales,
-            '{{BLOQUE_DOCS_REL}}'     => $bloqueDocsRel,
-            '{{IMPORTE_LETRA}}'       => esc($this->montoALetra($docTotal, $monedaIso)),
-            '{{MONEDA_ISO}}'          => esc($monedaIso),
-            '{{QR_IMG}}'              => $qrHtml,
-            '{{SELLO_CFD}}'           => esc($hdr['selloCFD']),
-            '{{SELLO_SAT}}'           => esc($hdr['selloSAT']),
-            '{{CADENA_ORIGINAL}}'     => esc($hdr['cadenaOriginal']),
-            '{{LEYENDA_LEGAL}}'       => 'Este documento es una representación impresa de un CFDI.',
+            '{{EMISOR_TEL}}' => esc($emisor['phone']),
+            '{{LUGAR_EXPEDICION}}' => esc(trim($hdr['bplCity'] . ', C.P. ' . $hdr['bplZipCode'])),
+            '{{TITULO_DOC}}' => esc($tituloDoc),
+            '{{FOLIO_FISCAL}}' => esc($hdr['folioFiscal'] ?: 'SIN TIMBRAR'),
+            '{{FECHA_EMISION}}' => esc($hdr['taxDate']),
+            '{{ETIQUETA_FOLIO}}' => esc($tituloDoc),
+            '{{SERIE_FOLIO}}' => esc($serieFolio),
+            '{{FECHA_VENCIMIENTO}}' => esc($hdr['docDueDate']),
+            '{{RECEPTOR_CODIGO}}' => esc($hdr['cardCode']),
+            '{{RECEPTOR_NOMBRE}}' => esc($hdr['cardName']),
+            '{{RECEPTOR_RFC}}' => esc($hdr['rfcReceptor']),
+            '{{RECEPTOR_CALLE}}' => esc(trim($hdr['streetB'] . ' ' . $hdr['streetNoB'])),
+            '{{RECEPTOR_COLONIA}}' => esc($hdr['blockB']),
+            '{{RECEPTOR_CIUDAD}}' => esc($hdr['cityB']),
+            '{{RECEPTOR_ESTADO}}' => esc($hdr['stateNameB']),
+            '{{RECEPTOR_CP}}' => esc($hdr['zipCodeB']),
+            '{{USO_CFDI}}' => esc($hdr['usoCFDI']),
+            '{{REGIMEN_FISCAL}}' => esc(trim($hdr['regimenFiscal'] . ($hdr['regimenNombre'] !== '' ? ' - ' . $hdr['regimenNombre'] : ''))),
+            '{{FORMA_PAGO}}' => esc($hdr['peyMethod']),
+            '{{METODO_PAGO}}' => esc($hdr['metodoPago'] ?: ($invoice['metodoPago'] ?? 'PUE')),
+            '{{CONDICION_PAGO}}' => esc($hdr['pymntGroup']),
+            '{{CERT_SAT}}' => esc($hdr['certSAT']),
+            '{{CERT_EMISOR}}' => esc($hdr['certEmisor']),
+            '{{FECHA_TIMBRADO}}' => esc($hdr['fechaTimbrado']),
+            '{{PROYECTO}}' => esc(!empty($proyectos) ? implode(', ', $proyectos) : ($invoice['proyecto'] ?? '-')),
+            '{{FILAS_PARTIDAS}}' => $filasPartidas,
+            '{{OBSERVACIONES}}' => nl2br(esc($hdr['comments'])),
+            '{{FILAS_TOTALES}}' => $filasTotales,
+            '{{BLOQUE_DOCS_REL}}' => $bloqueDocsRel,
+            '{{IMPORTE_LETRA}}' => esc($this->montoALetra($docTotal, $monedaIso)),
+            '{{MONEDA_ISO}}' => esc($monedaIso),
+            '{{QR_IMG}}' => $qrHtml,
+            '{{SELLO_CFD}}' => esc($hdr['selloCFD']),
+            '{{SELLO_SAT}}' => esc($hdr['selloSAT']),
+            '{{CADENA_ORIGINAL}}' => esc($hdr['cadenaOriginal']),
+            '{{LEYENDA_LEGAL}}' => 'Este documento es una representación impresa de un CFDI.',
         ];
 
         $htmlFinal = strtr($templateHtml, $reemplazos);
@@ -3424,39 +3504,38 @@ class InvoicesSAPController extends BaseController
             ob_end_clean();
         }
 
-        $fileName    = preg_replace('/[^A-Za-z0-9_\-]/', '_', $meta['docCategory'] . '_' . $serieFolio) . '.pdf';
-        $pdfBinary   = $pdf->Output($fileName, 'S');
+        $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '_', $meta['docCategory'] . '_' . $serieFolio) . '.pdf';
+        $pdfBinary = $pdf->Output($fileName, 'S');
         $disposition = $this->request->getGet('download') ? 'attachment' : 'inline';
 
         return $this->response
-            ->setStatusCode(200)
-            ->setHeader('Content-Type', 'application/pdf')
-            ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
-            ->setHeader('Content-Length', (string) strlen($pdfBinary))
-            ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-            ->setBody($pdfBinary);
+                        ->setStatusCode(200)
+                        ->setHeader('Content-Type', 'application/pdf')
+                        ->setHeader('Content-Disposition', $disposition . '; filename="' . $fileName . '"')
+                        ->setHeader('Content-Length', (string) strlen($pdfBinary))
+                        ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                        ->setBody($pdfBinary);
     }
 
-    protected function fetchInvoicePrintData(int $idEmpresa, int $docEntry, array $meta): array
-    {
-        $hdrTbl  = $meta['sapTable'];               // OINV, ODPI, ORIN
-        $prefix  = substr($hdrTbl, 1);              // INV, DPI, RIN
-        $linTbl  = $prefix . '1';                   // INV1, DPI1, RIN1
+    protected function fetchInvoicePrintData(int $idEmpresa, int $docEntry, array $meta): array {
+        $hdrTbl = $meta['sapTable'];               // OINV, ODPI, ORIN
+        $prefix = substr($hdrTbl, 1);              // INV, DPI, RIN
+        $linTbl = $prefix . '1';                   // INV1, DPI1, RIN1
         $addrTbl = $prefix . '12';                  // INV12, DPI12, RIN12
 
         $header = null;
-        $lines  = [];
+        $lines = [];
         $emisor = [
-            'nombre'       => '',
-            'rfc'          => '',
-            'phone'        => '',
+            'nombre' => '',
+            'rfc' => '',
+            'phone' => '',
             'mainCurrency' => 'MXP',
-            'street'       => '',
-            'streetNo'     => '',
-            'city'         => '',
-            'zipCode'      => '',
-            'state'        => '',
-            'country'      => 'MX',
+            'street' => '',
+            'streetNo' => '',
+            'city' => '',
+            'zipCode' => '',
+            'state' => '',
+            'country' => 'MX',
         ];
 
         $conn = $this->connectODBC($idEmpresa);
@@ -3464,21 +3543,21 @@ class InvoicesSAPController extends BaseController
             // 1) Emisor (OADM + ADM1)
             $rsOadm = @odbc_exec($conn, 'SELECT "CompnyName", "TaxIdNum", "Phone1", "MainCurncy" FROM "OADM" LIMIT 1');
             if ($rsOadm && ($r = odbc_fetch_array($rsOadm))) {
-                $emisor['nombre']       = trim($this->toUtf8($r['CompnyName'] ?? ''));
-                $emisor['rfc']          = trim($this->toUtf8($r['TaxIdNum'] ?? ''));
-                $emisor['phone']        = trim($this->toUtf8($r['Phone1'] ?? ''));
+                $emisor['nombre'] = trim($this->toUtf8($r['CompnyName'] ?? ''));
+                $emisor['rfc'] = trim($this->toUtf8($r['TaxIdNum'] ?? ''));
+                $emisor['phone'] = trim($this->toUtf8($r['Phone1'] ?? ''));
                 $emisor['mainCurrency'] = trim($this->toUtf8($r['MainCurncy'] ?? 'MXP'));
                 odbc_free_result($rsOadm);
             }
 
             $rsAdm1 = @odbc_exec($conn, 'SELECT "ZipCode", "Street", "State", "Country", "StreetNo", "City" FROM "ADM1" LIMIT 1');
             if ($rsAdm1 && ($r = odbc_fetch_array($rsAdm1))) {
-                $emisor['zipCode']  = trim($this->toUtf8($r['ZipCode'] ?? ''));
-                $emisor['street']   = trim($this->toUtf8($r['Street'] ?? ''));
-                $emisor['state']    = trim($this->toUtf8($r['State'] ?? ''));
-                $emisor['country']  = trim($this->toUtf8($r['Country'] ?? 'MX'));
+                $emisor['zipCode'] = trim($this->toUtf8($r['ZipCode'] ?? ''));
+                $emisor['street'] = trim($this->toUtf8($r['Street'] ?? ''));
+                $emisor['state'] = trim($this->toUtf8($r['State'] ?? ''));
+                $emisor['country'] = trim($this->toUtf8($r['Country'] ?? 'MX'));
                 $emisor['streetNo'] = trim($this->toUtf8($r['StreetNo'] ?? ''));
-                $emisor['city']     = trim($this->toUtf8($r['City'] ?? ''));
+                $emisor['city'] = trim($this->toUtf8($r['City'] ?? ''));
                 odbc_free_result($rsAdm1);
             }
 
@@ -3550,62 +3629,62 @@ class InvoicesSAPController extends BaseController
             while ($r = odbc_fetch_array($rs)) {
                 if ($header === null) {
                     $header = [
-                        'docEntry'       => (int) $r['DocEntry'],
-                        'docNum'         => (int) $r['DocNum'],
-                        'seriesName'     => trim($this->toUtf8($r['SeriesName'] ?? '')),
-                        'cardCode'       => trim($this->toUtf8($r['CardCode'] ?? '')),
-                        'cardName'       => trim($this->toUtf8($r['CardName'] ?? '')),
-                        'rfcReceptor'    => trim($this->toUtf8($r['LicTradNum'] ?? '')),
-                        'docCur'         => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
-                        'isoCurr'        => trim($this->toUtf8($r['ISOCurrCod'] ?? 'MXN')),
-                        'curSource'      => trim((string) ($r['CurSource'] ?? 'L')),
-                        'docTotal'       => (float) ($r['DocTotal'] ?? 0),
-                        'docTotalFC'     => (float) ($r['DocTotalFC'] ?? 0),
-                        'wtSum'          => (float) ($r['WTSum'] ?? 0),
-                        'taxDate'        => trim((string) ($r['TaxDate'] ?? '')),
-                        'docDueDate'     => trim((string) ($r['DocDueDate'] ?? '')),
-                        'comments'       => trim($this->toUtf8($r['Comments'] ?? '')),
-                        'peyMethod'      => trim($this->toUtf8($r['PeyMethod'] ?? '')),
-                        'pymntGroup'     => trim($this->toUtf8($r['PymntGroup'] ?? '')),
-                        'folioFiscal'    => trim($this->toUtf8($r['U_FolioFiscal'] ?? '')),
-                        'cfdiTipoRel'    => trim($this->toUtf8($r['U_CFDI_TipoRel'] ?? '')),
-                        'cfdiRelUUID'    => trim($this->toUtf8($r['U_CFDI_RelUUID'] ?? '')),
-                        'certEmisor'     => trim($this->toUtf8($r['U_CertEmisor'] ?? '')),
-                        'certSAT'        => trim($this->toUtf8($r['U_CertSAT'] ?? '')),
-                        'fechaTimbrado'  => trim($this->toUtf8($r['U_FechaTimbrado'] ?? '')),
-                        'usoCFDI'        => trim($this->toUtf8($r['U_UsoCFDI'] ?? '')),
-                        'regimenFiscal'  => trim($this->toUtf8($r['U_RegimenFiscal'] ?? '')),
-                        'regimenNombre'  => trim($this->toUtf8($r['RegimenNombre'] ?? '')),
-                        'metodoPago'     => trim($this->toUtf8($r['U_MetodoPago'] ?? '')),
-                        'selloCFD'       => trim($this->toUtf8($r['U_SelloCFD'] ?? '')),
-                        'selloSAT'       => trim($this->toUtf8($r['U_SelloSAT'] ?? '')),
+                        'docEntry' => (int) $r['DocEntry'],
+                        'docNum' => (int) $r['DocNum'],
+                        'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                        'cardCode' => trim($this->toUtf8($r['CardCode'] ?? '')),
+                        'cardName' => trim($this->toUtf8($r['CardName'] ?? '')),
+                        'rfcReceptor' => trim($this->toUtf8($r['LicTradNum'] ?? '')),
+                        'docCur' => trim($this->toUtf8($r['DocCur'] ?? 'MXP')),
+                        'isoCurr' => trim($this->toUtf8($r['ISOCurrCod'] ?? 'MXN')),
+                        'curSource' => trim((string) ($r['CurSource'] ?? 'L')),
+                        'docTotal' => (float) ($r['DocTotal'] ?? 0),
+                        'docTotalFC' => (float) ($r['DocTotalFC'] ?? 0),
+                        'wtSum' => (float) ($r['WTSum'] ?? 0),
+                        'taxDate' => trim((string) ($r['TaxDate'] ?? '')),
+                        'docDueDate' => trim((string) ($r['DocDueDate'] ?? '')),
+                        'comments' => trim($this->toUtf8($r['Comments'] ?? '')),
+                        'peyMethod' => trim($this->toUtf8($r['PeyMethod'] ?? '')),
+                        'pymntGroup' => trim($this->toUtf8($r['PymntGroup'] ?? '')),
+                        'folioFiscal' => trim($this->toUtf8($r['U_FolioFiscal'] ?? '')),
+                        'cfdiTipoRel' => trim($this->toUtf8($r['U_CFDI_TipoRel'] ?? '')),
+                        'cfdiRelUUID' => trim($this->toUtf8($r['U_CFDI_RelUUID'] ?? '')),
+                        'certEmisor' => trim($this->toUtf8($r['U_CertEmisor'] ?? '')),
+                        'certSAT' => trim($this->toUtf8($r['U_CertSAT'] ?? '')),
+                        'fechaTimbrado' => trim($this->toUtf8($r['U_FechaTimbrado'] ?? '')),
+                        'usoCFDI' => trim($this->toUtf8($r['U_UsoCFDI'] ?? '')),
+                        'regimenFiscal' => trim($this->toUtf8($r['U_RegimenFiscal'] ?? '')),
+                        'regimenNombre' => trim($this->toUtf8($r['RegimenNombre'] ?? '')),
+                        'metodoPago' => trim($this->toUtf8($r['U_MetodoPago'] ?? '')),
+                        'selloCFD' => trim($this->toUtf8($r['U_SelloCFD'] ?? '')),
+                        'selloSAT' => trim($this->toUtf8($r['U_SelloSAT'] ?? '')),
                         'cadenaOriginal' => trim($this->toUtf8($r['U_CadenaOriginal'] ?? '')),
-                        'bplCity'        => trim($this->toUtf8($r['BplCity'] ?? '')),
-                        'bplZipCode'     => trim($this->toUtf8($r['BplZipCode'] ?? '')),
-                        'streetB'        => trim($this->toUtf8($r['StreetB'] ?? '')),
-                        'streetNoB'      => trim($this->toUtf8($r['StreetNoB'] ?? '')),
-                        'blockB'         => trim($this->toUtf8($r['BlockB'] ?? '')),
-                        'cityB'          => trim($this->toUtf8($r['CityB'] ?? '')),
-                        'zipCodeB'       => trim($this->toUtf8($r['ZipCodeB'] ?? '')),
-                        'stateNameB'     => trim($this->toUtf8($r['StateNameB'] ?? '')),
+                        'bplCity' => trim($this->toUtf8($r['BplCity'] ?? '')),
+                        'bplZipCode' => trim($this->toUtf8($r['BplZipCode'] ?? '')),
+                        'streetB' => trim($this->toUtf8($r['StreetB'] ?? '')),
+                        'streetNoB' => trim($this->toUtf8($r['StreetNoB'] ?? '')),
+                        'blockB' => trim($this->toUtf8($r['BlockB'] ?? '')),
+                        'cityB' => trim($this->toUtf8($r['CityB'] ?? '')),
+                        'zipCodeB' => trim($this->toUtf8($r['ZipCodeB'] ?? '')),
+                        'stateNameB' => trim($this->toUtf8($r['StateNameB'] ?? '')),
                     ];
                 }
 
                 $lines[] = [
-                    'lineNum'    => (int) ($r['LineNum'] ?? 0),
-                    'itemCode'   => trim($this->toUtf8($r['ItemCode'] ?? '')),
-                    'quantity'   => (float) ($r['Quantity'] ?? 0),
+                    'lineNum' => (int) ($r['LineNum'] ?? 0),
+                    'itemCode' => trim($this->toUtf8($r['ItemCode'] ?? '')),
+                    'quantity' => (float) ($r['Quantity'] ?? 0),
                     'dscription' => trim($this->toUtf8($r['Dscription'] ?? '')),
-                    'price'      => (float) ($r['Price'] ?? 0),
-                    'vatPrcnt'   => (float) ($r['VatPrcnt'] ?? 0),
-                    'lineTotal'  => (float) ($r['LineTotal'] ?? 0),
-                    'totalFrgn'  => (float) ($r['TotalFrgn'] ?? 0),
-                    'vatSum'     => (float) ($r['VatSum'] ?? 0),
+                    'price' => (float) ($r['Price'] ?? 0),
+                    'vatPrcnt' => (float) ($r['VatPrcnt'] ?? 0),
+                    'lineTotal' => (float) ($r['LineTotal'] ?? 0),
+                    'totalFrgn' => (float) ($r['TotalFrgn'] ?? 0),
+                    'vatSum' => (float) ($r['VatSum'] ?? 0),
                     'vatSumFrgn' => (float) ($r['VatSumFrgn'] ?? 0),
-                    'uomCode'    => trim($this->toUtf8($r['UomCode'] ?? 'PZA')),
-                    'project'    => trim($this->toUtf8($r['Project'] ?? '')),
-                    'text'       => trim($this->toUtf8($r['LineText'] ?? '')),
-                    'ncmCode'    => trim($this->toUtf8($r['NcmCode'] ?? '')),
+                    'uomCode' => trim($this->toUtf8($r['UomCode'] ?? 'PZA')),
+                    'project' => trim($this->toUtf8($r['Project'] ?? '')),
+                    'text' => trim($this->toUtf8($r['LineText'] ?? '')),
+                    'ncmCode' => trim($this->toUtf8($r['NcmCode'] ?? '')),
                 ];
             }
             odbc_free_result($rs);
@@ -3620,12 +3699,11 @@ class InvoicesSAPController extends BaseController
         return [
             'emisor' => $emisor,
             'header' => $header,
-            'lines'  => $lines,
+            'lines' => $lines,
         ];
     }
 
-    protected function cargarPlantillaFactura(string $fileName): string
-    {
+    protected function cargarPlantillaFactura(string $fileName): string {
         $safeName = basename($fileName);
         $fullPath = WRITEPATH . 'templates/invoices_sap/' . $safeName;
 
@@ -3641,8 +3719,7 @@ class InvoicesSAPController extends BaseController
         return $content;
     }
 
-    protected function prepararImagenFacturaTCPDF(array $rutasRelativas, string $cacheKey): string
-    {
+    protected function prepararImagenFacturaTCPDF(array $rutasRelativas, string $cacheKey): string {
         $source = '';
         foreach ($rutasRelativas as $rel) {
             $candidate = ROOTPATH . ltrim($rel, '/');
@@ -3662,10 +3739,10 @@ class InvoicesSAPController extends BaseController
                 @mkdir($cacheDir, 0775, true);
             }
             $outFile = $cacheDir . $cacheKey . '.jpg';
-            $img     = @imagecreatefrompng($source);
+            $img = @imagecreatefrompng($source);
             if ($img) {
-                $w  = imagesx($img);
-                $h  = imagesy($img);
+                $w = imagesx($img);
+                $h = imagesy($img);
                 $bg = imagecreatetruecolor($w, $h);
                 imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255));
                 imagecopy($bg, $img, 0, 0, 0, 0, $w, $h);
@@ -3680,25 +3757,25 @@ class InvoicesSAPController extends BaseController
     }
 
     protected function generarQrSatTemp(
-        string $uuid,
-        string $rfcEmisor,
-        string $rfcReceptor,
-        float $total,
-        string $selloCfd,
-        string $cacheKey
+            string $uuid,
+            string $rfcEmisor,
+            string $rfcReceptor,
+            float $total,
+            string $selloCfd,
+            string $cacheKey
     ): string {
         if ($uuid === '' || !class_exists('\TCPDF2DBarcode')) {
             return '';
         }
 
-        $fe    = substr(trim($selloCfd), -8);
-        $tt    = number_format($total, 6, '.', '');
+        $fe = substr(trim($selloCfd), -8);
+        $tt = number_format($total, 6, '.', '');
         $qrUrl = 'https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx'
-            . '?id=' . rawurlencode($uuid)
-            . '&re=' . rawurlencode($rfcEmisor)
-            . '&rr=' . rawurlencode($rfcReceptor)
-            . '&tt=' . $tt
-            . '&fe=' . rawurlencode($fe);
+                . '?id=' . rawurlencode($uuid)
+                . '&re=' . rawurlencode($rfcEmisor)
+                . '&rr=' . rawurlencode($rfcReceptor)
+                . '&tt=' . $tt
+                . '&fe=' . rawurlencode($fe);
 
         try {
             $barcode = new \TCPDF2DBarcode($qrUrl, 'QRCODE,M');
@@ -3719,62 +3796,60 @@ class InvoicesSAPController extends BaseController
         }
     }
 
-    protected function montoALetra(float $monto, string $monedaIso = 'MXN'): string
-    {
-        $entero   = (int) floor($monto);
+    protected function montoALetra(float $monto, string $monedaIso = 'MXN'): string {
+        $entero = (int) floor($monto);
         $centavos = str_pad((string) round(($monto - $entero) * 100), 2, '0', STR_PAD_LEFT);
-        $moneda   = strtoupper(trim($monedaIso));
+        $moneda = strtoupper(trim($monedaIso));
 
         $nombreMoneda = ($moneda === 'USD') ? 'DÓLARES' : 'PESOS';
-        $sufijo       = ($moneda === 'USD') ? 'USD' : 'M.N.';
+        $sufijo = ($moneda === 'USD') ? 'USD' : 'M.N.';
 
         if (class_exists('\NumberFormatter')) {
-            $fmt   = new \NumberFormatter('es_MX', \NumberFormatter::SPELLOUT);
+            $fmt = new \NumberFormatter('es_MX', \NumberFormatter::SPELLOUT);
             $texto = mb_strtoupper((string) $fmt->format($entero), 'UTF-8');
             return "{$texto} {$nombreMoneda} {$centavos}/100 {$sufijo}";
         }
 
         return number_format($monto, 2) . " {$nombreMoneda} {$sufijo}";
     }
-    
-    public function getBranchesAjax()
-    {
-        try {
-            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 0);
-            $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
-            $allowAll   = ((int) ($this->request->getPost('allowAll') ?? 0)) === 1;
 
-            $uid        = (int) user()->id;
-            $authEmps   = $this->getAuthorizedEmpresas($uid);
+    public function getBranchesAjax() {
+        try {
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $searchTerm = trim((string) ($this->request->getPost('searchTerm') ?? ''));
+            $allowAll = ((int) ($this->request->getPost('allowAll') ?? 0)) === 1;
+
+            $uid = (int) user()->id;
+            $authEmps = $this->getAuthorizedEmpresas($uid);
             $authEmpIds = array_map('intval', array_column($authEmps, 'id'));
 
             if (empty($authEmpIds)) {
                 return $this->response->setJSON([
-                    'results' => [],
-                    'data'    => [],
-                    'token'   => csrf_hash(),
+                            'results' => [],
+                            'data' => [],
+                            'token' => csrf_hash(),
                 ]);
             }
 
             // En formularios de alta/edición (allowAll = 0), exigir empresa seleccionada
             if ($idEmpresa <= 0 && !$allowAll) {
                 return $this->response->setJSON([
-                    'results' => [],
-                    'data'    => [],
-                    'token'   => csrf_hash(),
+                            'results' => [],
+                            'data' => [],
+                            'token' => csrf_hash(),
                 ]);
             }
 
             if ($idEmpresa > 0 && !in_array($idEmpresa, $authEmpIds, true)) {
                 return $this->response->setJSON([
-                    'results' => [],
-                    'data'    => [],
-                    'token'   => csrf_hash(),
+                            'results' => [],
+                            'data' => [],
+                            'token' => csrf_hash(),
                 ]);
             }
 
-            $table   = $this->sucursales->table;
-            $fields  = $this->sucursales->db->getFieldNames($table);
+            $table = $this->sucursales->table;
+            $fields = $this->sucursales->db->getFieldNames($table);
             $compCol = null;
 
             foreach (['compania', 'idEmpresa', 'id_empresa', 'empresa_id'] as $candidate) {
@@ -3799,7 +3874,7 @@ class InvoicesSAPController extends BaseController
 
             if ($searchTerm !== '') {
                 $builder->groupStart()
-                    ->like('name', $searchTerm);
+                        ->like('name', $searchTerm);
                 if (in_array('key', $fields, true)) {
                     $builder->orLike('key', $searchTerm);
                 }
@@ -3807,13 +3882,13 @@ class InvoicesSAPController extends BaseController
             }
 
             $rows = $builder
-                ->orderBy('name', 'ASC')
-                ->limit(100)
-                ->get()
-                ->getResultArray();
+                    ->orderBy('name', 'ASC')
+                    ->limit(100)
+                    ->get()
+                    ->getResultArray();
 
             // Mapa de BPLId enlazados en SAP para la empresa seleccionada
-            $bplMap    = [];
+            $bplMap = [];
             $linkQuery = $this->linkSapBranchOffice->where('deleted_at', null);
             if ($idEmpresa > 0) {
                 $linkQuery->where('idEmpresa', $idEmpresa);
@@ -3826,7 +3901,7 @@ class InvoicesSAPController extends BaseController
 
             $results = [];
             foreach ($rows as $r) {
-                $bid   = (int) $r['id'];
+                $bid = (int) $r['id'];
                 $label = trim((string) (($r['key'] ?? '') . ' ' . ($r['name'] ?? '')));
                 if ($label === '') {
                     $label = 'Sucursal #' . $bid;
@@ -3835,23 +3910,23 @@ class InvoicesSAPController extends BaseController
                     $label .= ' [BPL ' . $bplMap[$bid] . ']';
                 }
                 $results[] = [
-                    'id'       => (string) $bid,
-                    'text'     => $label,
+                    'id' => (string) $bid,
+                    'text' => $label,
                     'bplIdSAP' => $bplMap[$bid] ?? 0,
                 ];
             }
 
             return $this->response->setJSON([
-                'results' => $results,
-                'data'    => $results,
-                'token'   => csrf_hash(),
+                        'results' => $results,
+                        'data' => $results,
+                        'token' => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                'results' => [],
-                'data'    => [],
-                'error'   => $e->getMessage(),
-                'token'   => csrf_hash(),
+                        'results' => [],
+                        'data' => [],
+                        'error' => $e->getMessage(),
+                        'token' => csrf_hash(),
             ]);
         }
     }
