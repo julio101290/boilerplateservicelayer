@@ -315,6 +315,8 @@
 
             <div class="modal-body">
                 <input type="hidden" id="xmlEditIndex" value="-1">
+                <input type="hidden" id="xmlBranchAssigned" value="1">
+                <input type="hidden" id="xmlBranchWarning" value="">
 
                 <div class="row bg-light p-2 mb-2 border rounded align-items-end">
                     <div class="col-md-5 form-group mb-1">
@@ -358,6 +360,14 @@
                     <div class="col-md-6 form-group mb-0">
                         <label>Razón Social Proveedor</label>
                         <input type="text" id="xmlNombreEmisor" class="form-control form-control-sm" readonly>
+                    </div>
+
+                    <!-- Alerta de validación de Proveedor / Sucursal SAP -->
+                    <div class="col-12 mt-2" id="xmlBranchWarningBox" style="display: none;">
+                        <div class="alert alert-warning py-1 px-2 mb-0 small">
+                            <i class="fas fa-exclamation-triangle mr-1"></i>
+                            <span id="xmlBranchWarningText"></span>
+                        </div>
                     </div>
                 </div>
 
@@ -700,7 +710,6 @@
 </div>
 
 <?= $this->endSection() ?>
-
 <?= $this->section('js') ?>
 <script>
     var refundLines        = <?= json_encode($listProducts ?? [], JSON_UNESCAPED_UNICODE) ?>;
@@ -733,6 +742,14 @@
                     return { results: response.data };
                 },
                 cache: true
+            }
+        }).on('change', function () {
+            var tieneXml = refundLines.some(function (l) { return l.U_Type === 'XML'; });
+            if (tieneXml) {
+                Toast.fire({
+                    icon: 'info',
+                    title: 'Cambió la sucursal: verifique que los proveedores de los XML cargados estén asignados a la nueva sucursal en SAP.'
+                });
             }
         });
 
@@ -870,6 +887,8 @@
 
             $.post("<?= site_url('admin/refunds/getXmlDataAjax') ?>", {
                 uuid: uuid,
+                idEmpresa: $('#idEmpresaRefunds').val(),
+                idSucursal: $('#idSucursal').val(),
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             }, function (res) {
                 if (res.token) $('.txt_csrfname').val(res.token);
@@ -887,6 +906,19 @@
                 $('#xmlRetIVA').val(parseFloat(res.retIVA || 0).toFixed(2));
                 $('#xmlRetISR').val(parseFloat(res.retISR || 0).toFixed(2));
                 $('#xmlTotal').val(parseFloat(res.total || 0).toFixed(2));
+
+                // Validar existencia del proveedor y asignación a la sucursal SAP (CRD8)
+                if (!res.cardCode) {
+                    var msgNoBp = `El proveedor con RFC '${res.rfcEmisor}' (${res.nombreEmisor}) no existe o está inactivo en SAP (OCRD).`;
+                    mostrarAlertaSucursalXML(false, msgNoBp);
+                    Swal.fire('Proveedor no encontrado en SAP', msgNoBp, 'warning');
+                } else if (res.branchAssigned === false) {
+                    var msgBranch = res.branchWarning || `El proveedor '${res.cardCode}' no está asignado a la sucursal seleccionada en SAP.`;
+                    mostrarAlertaSucursalXML(false, msgBranch);
+                    Swal.fire('Sucursal no asignada en SAP', msgBranch, 'warning');
+                } else {
+                    mostrarAlertaSucursalXML(true, '');
+                }
 
                 if (!$('#xmlComments').val()) {
                     $('#xmlComments').val(res.descripcionConceptos || '');
@@ -959,10 +991,12 @@
                 return;
             }
 
-            var editIdx = parseInt($('#xmlEditIndex').val());
-            var total   = parseFloat($('#xmlTotal').val()) || 0;
-            var rawArea = $('#U_Area').val();
-            var areaVal = (rawArea && rawArea !== '0') ? rawArea : '';
+            var editIdx        = parseInt($('#xmlEditIndex').val());
+            var total          = parseFloat($('#xmlTotal').val()) || 0;
+            var rawArea        = $('#U_Area').val();
+            var areaVal        = (rawArea && rawArea !== '0') ? rawArea : '';
+            var branchAssigned = $('#xmlBranchAssigned').val() === '1';
+            var branchWarning  = $('#xmlBranchWarning').val() || '';
 
             var lineObj = {
                 U_NA: 'N',
@@ -972,6 +1006,8 @@
                 UUID: uuid,
                 U_Provider: $('#xmlCardCode').val() || $('#xmlRfcEmisor').val(),
                 providerName: $('#xmlNombreEmisor').val(),
+                branchAssigned: branchAssigned,
+                branchWarning: branchWarning,
                 codeProduct: currentXmlConcepts[0].itemCode,
                 itemCode: currentXmlConcepts[0].itemCode,
                 description: $('#xmlComments').val(),
@@ -1250,26 +1286,51 @@
     // FUNCIONES DE MATRIZ MULTILÍNEA XML Y MATRIZ MULTILÍNEA NOTAS
     // =========================================================================
 
+    function escapeHtmlAttr(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    function mostrarAlertaSucursalXML(assigned, warningMsg) {
+        if (assigned === false && warningMsg) {
+            $('#xmlBranchAssigned').val('0');
+            $('#xmlBranchWarning').val(warningMsg);
+            $('#xmlBranchWarningText').text(warningMsg);
+            $('#xmlBranchWarningBox').show();
+            $('#xmlCardCode').addClass('border-warning bg-warning');
+        } else {
+            $('#xmlBranchAssigned').val('1');
+            $('#xmlBranchWarning').val('');
+            $('#xmlBranchWarningText').text('');
+            $('#xmlBranchWarningBox').hide();
+            $('#xmlCardCode').removeClass('border-warning bg-warning');
+        }
+    }
+
     function renderXmlMatrix(preserveHeaderTotal = false) {
         var html = '';
         currentXmlConcepts.forEach(function (c, i) {
             html += `<tr>
                 <td class="text-center">${i + 1}</td>
-                <td><small>${c.claveProdServ || ''}</small></td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.description || ''}" onchange="updateXmlConcept(${i}, 'description', this.value)"></td>
-                <td><input type="text" class="form-control form-control-sm font-weight-bold" value="${c.itemCode || ''}" placeholder="ItemCode SAP" onchange="updateXmlConcept(${i}, 'itemCode', this.value)"></td>
+                <td><small>${escapeHtmlAttr(c.claveProdServ || '')}</small></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.description || '')}" onchange="updateXmlConcept(${i}, 'description', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm font-weight-bold" value="${escapeHtmlAttr(c.itemCode || '')}" placeholder="ItemCode SAP" onchange="updateXmlConcept(${i}, 'itemCode', this.value)"></td>
                 <td>
                     <select class="form-control form-control-sm" onchange="updateXmlConcept(${i}, 'adminOper', this.value)">
                         <option value="A" ${c.adminOper === 'A' ? 'selected' : ''}>A</option>
                         <option value="O" ${c.adminOper === 'O' ? 'selected' : ''}>O</option>
                     </select>
                 </td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.whsCode || ''}" placeholder="Auto Sucursal" onchange="updateXmlConcept(${i}, 'whsCode', this.value)"></td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.account || ''}" onchange="updateXmlConcept(${i}, 'account', this.value)"></td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.project || ''}" onchange="updateXmlConcept(${i}, 'project', this.value)"></td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.dim1 || ''}" onchange="updateXmlConcept(${i}, 'dim1', this.value)"></td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.dim2 || ''}" onchange="updateXmlConcept(${i}, 'dim2', this.value)"></td>
-                <td><input type="text" class="form-control form-control-sm" value="${c.dim3 || ''}" onchange="updateXmlConcept(${i}, 'dim3', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.whsCode || '')}" placeholder="Auto Sucursal" onchange="updateXmlConcept(${i}, 'whsCode', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.account || '')}" onchange="updateXmlConcept(${i}, 'account', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.project || '')}" onchange="updateXmlConcept(${i}, 'project', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.dim1 || '')}" onchange="updateXmlConcept(${i}, 'dim1', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.dim2 || '')}" onchange="updateXmlConcept(${i}, 'dim2', this.value)"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtmlAttr(c.dim3 || '')}" onchange="updateXmlConcept(${i}, 'dim3', this.value)"></td>
                 <td><input type="number" step="0.01" class="form-control form-control-sm text-right" value="${c.cant}" onchange="updateXmlConceptQtyPrice(${i}, 'cant', this.value)"></td>
                 <td><input type="number" step="0.01" class="form-control form-control-sm text-right" value="${c.price}" onchange="updateXmlConceptQtyPrice(${i}, 'price', this.value)"></td>
                 <td><input type="number" step="0.01" class="form-control form-control-sm text-right" value="${c.porcentTax}" onchange="updateXmlConceptTaxRate(${i}, this.value)"></td>
@@ -1401,21 +1462,21 @@
             var imp = parseFloat(r.U_Total || 0);
             sum += imp;
             var badgePdf = r.pdfFile
-                ? `<span class="badge badge-success" title="${r.pdfFile}"><i class="fas fa-paperclip"></i> ${r.pdfOriginalName || 'PDF Adjunto'}</span>`
+                ? `<span class="badge badge-success" title="${escapeHtmlAttr(r.pdfFile)}"><i class="fas fa-paperclip"></i> ${escapeHtmlAttr(r.pdfOriginalName || 'PDF Adjunto')}</span>`
                 : '<span class="text-muted">Sin anexo</span>';
 
             html += `<tr>
                 <td class="text-center">${i + 1}</td>
-                <td>${r.docFolio}</td>
-                <td>${r.U_Provider}</td>
-                <td>${r.account}</td>
-                <td>${r.affectable}</td>
-                <td>${r.project || ''}</td>
-                <td>${r.dim1 || ''}</td>
-                <td>${r.dim2 || ''}</td>
-                <td>${r.dim3 || ''}</td>
+                <td>${escapeHtmlAttr(r.docFolio)}</td>
+                <td>${escapeHtmlAttr(r.U_Provider)}</td>
+                <td>${escapeHtmlAttr(r.account)}</td>
+                <td>${escapeHtmlAttr(r.affectable)}</td>
+                <td>${escapeHtmlAttr(r.project || '')}</td>
+                <td>${escapeHtmlAttr(r.dim1 || '')}</td>
+                <td>${escapeHtmlAttr(r.dim2 || '')}</td>
+                <td>${escapeHtmlAttr(r.dim3 || '')}</td>
                 <td class="text-center">${badgePdf}</td>
-                <td><small>${r.U_Coments || ''}</small></td>
+                <td><small>${escapeHtmlAttr(r.U_Coments || '')}</small></td>
                 <td class="text-right font-weight-bold">${imp.toFixed(2)}</td>
                 <td class="text-center">
                     <button type="button" class="btn btn-danger btn-xs" onclick="removeNotaMatrixRow(${i})"><i class="fas fa-trash"></i></button>
@@ -1461,13 +1522,17 @@
                 ? `${(item.conceptLines ? item.conceptLines.length : 1)} concepto(s)`
                 : `${(item.noteLines ? item.noteLines.length : 1)} renglón(es) de póliza`;
 
+            var branchBadge = (item.U_Type === 'XML' && item.branchAssigned === false)
+                ? `<br><span class="badge badge-warning" title="${escapeHtmlAttr(item.branchWarning || 'Proveedor sin sucursal asignada en SAP')}"><i class="fas fa-exclamation-triangle"></i> Revisar sucursal SAP</span>`
+                : '';
+
             html += `<tr>
                 <td class="text-center">${idx + 1}</td>
                 <td class="text-center"><input type="checkbox" onchange="toggleLineNA(${idx}, this.checked)" ${item.U_NA === 'Y' ? 'checked' : ''} ${isSynced ? 'disabled' : ''}></td>
-                <td class="text-center">${item.U_Date || ''}</td>
+                <td class="text-center">${escapeHtmlAttr(item.U_Date || '')}</td>
                 <td class="text-center">${badgeType}</td>
-                <td>${item.docFolio || ''}</td>
-                <td>${item.U_Provider || ''}</td>
+                <td>${escapeHtmlAttr(item.docFolio || '')}</td>
+                <td>${escapeHtmlAttr(item.U_Provider || '')}${branchBadge}</td>
                 <td class="text-center"><span class="badge badge-light border">${cantPartidas}</span></td>
                 <td class="text-right">${sub.toFixed(2)}</td>
                 <td class="text-right">${iva.toFixed(2)}</td>
@@ -1475,9 +1540,9 @@
                 <td class="text-right text-danger">${retIsr.toFixed(2)}</td>
                 <td class="text-right">${ieps.toFixed(2)}</td>
                 <td class="text-right font-weight-bold">${tot.toFixed(2)}</td>
-                <td><small>${item.U_Coments || ''}</small></td>
-                <td class="text-center"><span class="badge badge-secondary">${item.U_Status || 'Abierto'}</span></td>
-                <td class="text-center font-weight-bold">${item.U_DocEntry || '-'}</td>
+                <td><small>${escapeHtmlAttr(item.U_Coments || '')}</small></td>
+                <td class="text-center"><span class="badge badge-secondary">${escapeHtmlAttr(item.U_Status || 'Abierto')}</span></td>
+                <td class="text-center font-weight-bold">${escapeHtmlAttr(item.U_DocEntry || '-')}</td>
                 <td class="text-center">
                     ${!isSynced ? `
                         <button type="button" class="btn btn-warning btn-xs" onclick="editRefundLine(${idx})"><i class="fas fa-pencil-alt"></i></button>
@@ -1527,6 +1592,13 @@
             $('#xmlRetIVA').val(parseFloat(ln.U_RetIVA || 0).toFixed(2));
             $('#xmlRetISR').val(parseFloat(ln.U_ISR || 0).toFixed(2));
             $('#xmlTotal').val(parseFloat(ln.U_Total || 0).toFixed(2));
+
+            if (ln.branchAssigned === false) {
+                mostrarAlertaSucursalXML(false, ln.branchWarning || 'El proveedor no está asignado a la sucursal seleccionada en SAP.');
+            } else {
+                mostrarAlertaSucursalXML(true, '');
+            }
+
             currentXmlConcepts = ln.conceptLines ? JSON.parse(JSON.stringify(ln.conceptLines)) : [];
             renderXmlMatrix(true);
             $('#modalAddXML').modal('show');
@@ -1550,6 +1622,7 @@
         $('#xmlUUID, #xmlFolio, #xmlRfcEmisor, #xmlCardCode, #xmlNombreEmisor').val('');
         $('#xmlSubtotal, #xmlIVA, #xmlIEPS, #xmlRetIVA, #xmlRetISR, #xmlTotal').val('0.00');
         $('#xmlComments').val($('#copyComments').is(':checked') ? $('#generalObservations').val() : '');
+        mostrarAlertaSucursalXML(true, '');
         $('#tbodyXmlMatrix').html('<tr><td colspan="17" class="text-center text-muted">Busque un UUID y presione "Cargar Conceptos".</td></tr>');
     }
 
@@ -1616,6 +1689,7 @@
         }).then((result) => {
             if (result.isConfirmed || result.value) {
                 var postData = {
+                    idRefund: $('#idRefund').val(),
                     code: $('#codeSAP').val(),
                     folio: $('#U_Folio').val()
                 };

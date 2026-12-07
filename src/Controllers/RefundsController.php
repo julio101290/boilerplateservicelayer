@@ -785,7 +785,16 @@ class RefundsController extends BaseController {
                 $prep['payload']['U_GLO_ObjTUG'] = 'frmReceipts';
                 $prep['payload']['Comments'] = mb_substr((string) ($line['U_Coments'] ?: "Reembolso {$folioFinal}"), 0, 254);
 
-                $sapInvoice = $this->requestServiceLayer('POST', 'PurchaseInvoices', $prep['payload']);
+                try {
+                    $sapInvoice = $this->requestServiceLayer('POST', 'PurchaseInvoices', $prep['payload']);
+                } catch (Throwable $invEx) {
+                    throw new Exception(
+                                    "Error en línea #{$lineNum} (UUID: {$prep['uuid']}, Proveedor: {$prep['cardCode']}): " . $invEx->getMessage(),
+                                    0,
+                                    $invEx
+                            );
+                }
+
                 $docEntry = (int) ($sapInvoice['DocEntry'] ?? 0);
                 $docNum = (int) ($sapInvoice['DocNum'] ?? $docEntry);
 
@@ -1591,12 +1600,20 @@ class RefundsController extends BaseController {
         }
 
         $rfcClean = str_replace("'", "''", strtoupper($rfcEmisor));
+
+        // 1. Buscar proveedor activo con ese RFC asignado a la sucursal del documento (CRD8)
         $sqlSocio = "
-            SELECT \"CardCode\"
-            FROM OCRD
-            WHERE UPPER(TRIM(\"LicTradNum\")) = '{$rfcClean}'
-              AND \"CardType\" = 'S' AND \"validFor\" = 'Y' AND \"frozenFor\" = 'N'
-            ORDER BY \"CardCode\" ASC LIMIT 1
+            SELECT T0.\"CardCode\"
+            FROM OCRD T0
+            INNER JOIN CRD8 T1 ON T0.\"CardCode\" = T1.\"CardCode\"
+            WHERE UPPER(TRIM(T0.\"LicTradNum\")) = '{$rfcClean}'
+              AND T0.\"CardType\" = 'S'
+              AND T0.\"validFor\" = 'Y'
+              AND T0.\"frozenFor\" = 'N'
+              AND T1.\"BPLId\" = {$bplIdSAP}
+              AND COALESCE(T1.\"DisabledBP\", 'N') = 'N'
+            ORDER BY T0.\"CardCode\" ASC
+            LIMIT 1
         ";
         $rsSocio = odbc_exec($conn, $sqlSocio);
         $rowSocio = $rsSocio ? odbc_fetch_array($rsSocio) : null;
@@ -1605,8 +1622,45 @@ class RefundsController extends BaseController {
         }
 
         if (!$rowSocio || empty($rowSocio['CardCode'])) {
-            throw new Exception("El proveedor con RFC '{$rfcEmisor}' (Línea #{$lineNum}) no existe o está inactivo en SAP (OCRD).");
+            // 2. Distinguir si el proveedor no existe/está inactivo o solo le falta la sucursal
+            $sqlSocioSinSuc = "
+                SELECT \"CardCode\", \"CardName\"
+                FROM OCRD
+                WHERE UPPER(TRIM(\"LicTradNum\")) = '{$rfcClean}'
+                  AND \"CardType\" = 'S'
+                  AND \"validFor\" = 'Y'
+                  AND \"frozenFor\" = 'N'
+                ORDER BY \"CardCode\" ASC
+                LIMIT 1
+            ";
+            $rsSinSuc = odbc_exec($conn, $sqlSocioSinSuc);
+            $rowSinSuc = $rsSinSuc ? odbc_fetch_array($rsSinSuc) : null;
+            if ($rsSinSuc) {
+                odbc_free_result($rsSinSuc);
+            }
+
+            if ($rowSinSuc && !empty($rowSinSuc['CardCode'])) {
+                $cardFound = trim($this->toUtf8($rowSinSuc['CardCode']));
+                $nameFound = trim($this->toUtf8($rowSinSuc['CardName'] ?? ''));
+
+                $branchName = "BPLId {$bplIdSAP}";
+                $rsBpl = @odbc_exec($conn, "SELECT \"BPLName\" FROM OBPL WHERE \"BPLId\" = {$bplIdSAP} LIMIT 1");
+                if ($rsBpl) {
+                    $rowBpl = odbc_fetch_array($rsBpl);
+                    odbc_free_result($rsBpl);
+                    if ($rowBpl && !empty($rowBpl['BPLName'])) {
+                        $branchName = trim($this->toUtf8($rowBpl['BPLName']));
+                    }
+                }
+
+                throw new Exception(
+                                "Línea #{$lineNum} (UUID: {$uuid}): El proveedor '{$cardFound} - {$nameFound}' (RFC: {$rfcEmisor}) existe en SAP pero NO está asignado a la sucursal '{$branchName}'."
+                        );
+            }
+
+            throw new Exception("Línea #{$lineNum} (UUID: {$uuid}): El proveedor con RFC '{$rfcEmisor}' no existe o está inactivo en SAP (OCRD).");
         }
+
         $cardCodeSAP = trim($this->toUtf8($rowSocio['CardCode']));
 
         $rawOriginalList = !empty($refund['list']) ? json_decode($refund['list'], true) : [];
@@ -2067,7 +2121,6 @@ class RefundsController extends BaseController {
 
         throw new Exception("No se encontró ningún almacén activo en SAP (OWHS) asignado a la sucursal BPLId {$bplIdSAP}.");
     }
-
     // =========================================================================
     // 7. BÓVEDA XML, SUBIDA DE PDF DE NOTAS Y LECTURA DE DETALLES
     // =========================================================================
@@ -2148,6 +2201,9 @@ class RefundsController extends BaseController {
         $conn = null;
         try {
             $uuid = trim((string) $this->request->getPost('uuid'));
+            $idEmpresa = (int) ($this->request->getPost('idEmpresa') ?? 0);
+            $idSucursal = (int) ($this->request->getPost('idSucursal') ?? 0);
+
             $datosXML = $this->xml->where('uuidTimbre', $uuid)->first();
 
             if (!$datosXML || empty($datosXML['archivoXML'])) {
@@ -2261,19 +2317,80 @@ class RefundsController extends BaseController {
             }
 
             $cardCode = '';
+            $branchAssigned = true;
+            $branchWarning = '';
+
+            $bplIdSAP = 0;
+            if ($idEmpresa > 0 && $idSucursal > 0) {
+                $enlace = $this->linkSapBranchOffice
+                        ->where('idEmpresa', $idEmpresa)
+                        ->where('idBranchOffice', $idSucursal)
+                        ->where('deleted_at', null)
+                        ->first();
+                if ($enlace && $enlace['idBranchOfficeSAP'] !== null && $enlace['idBranchOfficeSAP'] !== '') {
+                    $bplIdSAP = (int) $enlace['idBranchOfficeSAP'];
+                }
+            }
+
             try {
                 $conn = $this->connectODBC();
                 $rfcClean = str_replace("'", "''", strtoupper($rfcEmisor));
-                $sql = "SELECT \"CardCode\" FROM OCRD WHERE UPPER(TRIM(\"LicTradNum\")) = '{$rfcClean}' AND \"CardType\" = 'S' LIMIT 1";
-                $rs = @odbc_exec($conn, $sql);
-                if ($rs && ($row = odbc_fetch_array($rs))) {
-                    $cardCode = trim($this->toUtf8($row['CardCode']));
-                    odbc_free_result($rs);
+
+                if ($bplIdSAP > 0) {
+                    $sqlBranch = "
+                        SELECT T0.\"CardCode\"
+                        FROM OCRD T0
+                        INNER JOIN CRD8 T1 ON T0.\"CardCode\" = T1.\"CardCode\"
+                        WHERE UPPER(TRIM(T0.\"LicTradNum\")) = '{$rfcClean}'
+                          AND T0.\"CardType\" = 'S'
+                          AND T0.\"validFor\" = 'Y'
+                          AND T0.\"frozenFor\" = 'N'
+                          AND T1.\"BPLId\" = {$bplIdSAP}
+                          AND COALESCE(T1.\"DisabledBP\", 'N') = 'N'
+                        ORDER BY T0.\"CardCode\" ASC
+                        LIMIT 1
+                    ";
+                    $rsBranch = @odbc_exec($conn, $sqlBranch);
+                    if ($rsBranch && ($rowBranch = odbc_fetch_array($rsBranch))) {
+                        $cardCode = trim($this->toUtf8($rowBranch['CardCode']));
+                        odbc_free_result($rsBranch);
+                    } elseif ($rsBranch) {
+                        odbc_free_result($rsBranch);
+                    }
                 }
+
+                if ($cardCode === '') {
+                    $sql = "
+                        SELECT \"CardCode\"
+                        FROM OCRD
+                        WHERE UPPER(TRIM(\"LicTradNum\")) = '{$rfcClean}'
+                          AND \"CardType\" = 'S'
+                          AND \"validFor\" = 'Y'
+                          AND \"frozenFor\" = 'N'
+                        ORDER BY \"CardCode\" ASC
+                        LIMIT 1
+                    ";
+                    $rs = @odbc_exec($conn, $sql);
+                    if ($rs && ($row = odbc_fetch_array($rs))) {
+                        $cardCode = trim($this->toUtf8($row['CardCode']));
+                        odbc_free_result($rs);
+
+                        if ($bplIdSAP > 0) {
+                            $branchAssigned = false;
+                            $branchWarning = "El proveedor '{$cardCode}' (RFC: {$rfcEmisor}) no está asignado a la sucursal seleccionada en SAP (BPLId: {$bplIdSAP}).";
+                        }
+                    } elseif ($rs) {
+                        odbc_free_result($rs);
+                    }
+                }
+
                 odbc_close($conn);
                 $conn = null;
             } catch (Throwable $e) {
-                
+                if ($conn) {
+                    @odbc_close($conn);
+                    $conn = null;
+                }
             }
 
             return $this->response->setJSON([
@@ -2285,6 +2402,8 @@ class RefundsController extends BaseController {
                         'rfcEmisor' => $rfcEmisor,
                         'nombreEmisor' => $nombreEmisor,
                         'cardCode' => $cardCode,
+                        'branchAssigned' => $branchAssigned,
+                        'branchWarning' => $branchWarning,
                         'subTotal' => round($subTotal - $descuento, 2),
                         'iva' => round($ivaGlobal, 2),
                         'ieps' => round($iepsGlobal, 2),
