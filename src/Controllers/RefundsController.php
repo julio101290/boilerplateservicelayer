@@ -205,6 +205,8 @@ class RefundsController extends BaseController {
         $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
         $titulos["canPay"] = has_permission('refundspay-permission');
+        $titulos["canChangeAccountCredit"] = has_permission('refundsaccountcredit-permission');
+        $titulos["canChangeXmlAccount"] = has_permission('refundsxmlaccount-permission');
 
         return view('julio101290\boilerplateservicelayer\Views\refunds', $titulos);
     }
@@ -245,11 +247,14 @@ class RefundsController extends BaseController {
         $titulos["totalExento"] = "0.00";
         $titulos["listProducts"] = [];
         $titulos["sapSynced"] = 0;
+        $titulos["isReadOnly"] = false;
         $titulos["uuid"] = generaUUID();
         $titulos["canSendSAP"] = has_permission('refundssendsap-permission');
         $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
         $titulos["canPay"] = has_permission('refundspay-permission');
+        $titulos["canChangeAccountCredit"] = has_permission('refundsaccountcredit-permission');
+        $titulos["canChangeXmlAccount"] = has_permission('refundsxmlaccount-permission');
         $titulos["title"] = "Nuevo Reembolso / Comprobación";
         $titulos["subtitle"] = "Captura de Comprobantes (XML y Notas)";
 
@@ -292,6 +297,15 @@ class RefundsController extends BaseController {
                     $itemJson['U_DocEntry'] = $details[$idx]['U_DocEntry'] ?? ($itemJson['U_DocEntry'] ?? '');
                     $itemJson['U_DocNum'] = $details[$idx]['U_DocNum'] ?? ($itemJson['U_DocNum'] ?? '');
                     $itemJson['U_Status'] = $details[$idx]['U_Status'] ?? ($itemJson['U_Status'] ?? 'Abierto');
+                    if (empty($itemJson['U_Provider']) && !empty($details[$idx]['U_Provider'])) {
+                        $itemJson['U_Provider'] = $details[$idx]['U_Provider'];
+                    }
+                    if (empty($itemJson['xmlFile']) && !empty($details[$idx]['xmlFile'])) {
+                        $itemJson['xmlFile'] = $details[$idx]['xmlFile'];
+                    }
+                    if (empty($itemJson['pdfFile']) && !empty($details[$idx]['pdfFile'])) {
+                        $itemJson['pdfFile'] = $details[$idx]['pdfFile'];
+                    }
                 }
             }
             unset($itemJson);
@@ -301,6 +315,7 @@ class RefundsController extends BaseController {
         }
 
         $sucursal = $this->sucursales->find($refund["idSucursal"]);
+        $isReadOnly = ((int) ($refund["sapSynced"] ?? 0) === 1) || ((int) ($refund["U_Status"] ?? 1) === 5);
 
         $titulos["idRefund"] = $refund["id"];
         $titulos["idEmpresa"] = $refund["idEmpresa"];
@@ -328,11 +343,14 @@ class RefundsController extends BaseController {
         $titulos["totalExento"] = number_format((float) ($refund["tasaCero"] ?? 0), 2, ".", "");
         $titulos["uuid"] = $refund["UUID"];
         $titulos["sapSynced"] = $refund["sapSynced"] ?? 0;
+        $titulos["isReadOnly"] = $isReadOnly;
         $titulos["canSendSAP"] = has_permission('refundssendsap-permission');
         $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
         $titulos["canPay"] = has_permission('refundspay-permission');
-        $titulos["title"] = "Editar Reembolso / Comprobación";
+        $titulos["canChangeAccountCredit"] = has_permission('refundsaccountcredit-permission');
+        $titulos["canChangeXmlAccount"] = has_permission('refundsxmlaccount-permission');
+        $titulos["title"] = $isReadOnly ? "Detalle de Reembolso / Comprobación (Solo Lectura)" : "Editar Reembolso / Comprobación";
         $titulos["subtitle"] = "Folio: " . $refund["U_Folio"];
 
         return view('julio101290\boilerplateservicelayer\Views\newRefund', $titulos);
@@ -392,9 +410,49 @@ class RefundsController extends BaseController {
 
             $existingRefund = $this->refundsModel->where('UUID', $uuid)->first();
 
-            if ($existingRefund && (int) ($existingRefund['sapSynced'] ?? 0) === 1) {
-                throw new Exception('Este reembolso ya fue sincronizado con SAP Business One y no puede modificarse localmente.');
+            if ($existingRefund && ((int) ($existingRefund['sapSynced'] ?? 0) === 1 || (int) ($existingRefund['U_Status'] ?? 1) === 5)) {
+                throw new Exception('Este reembolso ya fue sincronizado con SAP Business One o se encuentra cerrado y no puede modificarse localmente.');
             }
+
+            // Permisos de campos automáticos (si no tiene permiso, se fuerzan vacíos = automático)
+            $canChangeAccountCredit = has_permission('refundsaccountcredit-permission');
+            $canChangeXmlAccount = has_permission('refundsxmlaccount-permission');
+
+            $accountCredit = $canChangeAccountCredit ? trim((string) ($datos['accountCredit'] ?? '')) : '';
+            if ($accountCredit === '0') {
+                $accountCredit = '';
+            }
+
+            foreach ($listItems as &$itemSan) {
+                $tipoSan = strtoupper(trim((string) ($itemSan['U_Type'] ?? 'XML'))) === 'NOTA' ? 'Nota' : 'XML';
+
+                if ($tipoSan === 'XML') {
+                    if (!$canChangeXmlAccount) {
+                        $itemSan['account'] = '';
+                    }
+                    if (!empty($itemSan['conceptLines']) && is_array($itemSan['conceptLines'])) {
+                        foreach ($itemSan['conceptLines'] as &$cLineSan) {
+                            if (!$canChangeXmlAccount) {
+                                $cLineSan['account'] = '';
+                            }
+                        }
+                        unset($cLineSan);
+                    }
+                } else {
+                    if (!$canChangeAccountCredit) {
+                        $itemSan['affectable'] = '';
+                    }
+                    if (!empty($itemSan['noteLines']) && is_array($itemSan['noteLines'])) {
+                        foreach ($itemSan['noteLines'] as &$nLineSan) {
+                            if (!$canChangeAccountCredit) {
+                                $nLineSan['affectable'] = '';
+                            }
+                        }
+                        unset($nLineSan);
+                    }
+                }
+            }
+            unset($itemSan);
 
             $folio = trim((string) ($datos['U_Folio'] ?? ''));
             if (empty($folio) || $folio === '0') {
@@ -424,7 +482,7 @@ class RefundsController extends BaseController {
                 'U_CodeMov' => $codeMov,
                 'U_TypeVoucher' => $typeVoucher,
                 'U_Branch' => (string) $idSucursal,
-                'accountCredit' => trim((string) ($datos['accountCredit'] ?? '')),
+                'accountCredit' => $accountCredit,
                 'copyComments' => !empty($datos['copyComments']) ? 'Y' : 'N',
                 'list' => json_encode($listItems, JSON_UNESCAPED_UNICODE),
                 'taxes' => (float) ($datos['taxes'] ?? 0),
@@ -468,6 +526,9 @@ class RefundsController extends BaseController {
                     $dim1Item = '';
                 }
 
+                $accountItem = ($tipoItem === 'XML' && !$canChangeXmlAccount) ? '' : trim((string) ($item['account'] ?? ''));
+                $affectableItem = !$canChangeAccountCredit ? '' : trim((string) ($item['affectable'] ?? ''));
+
                 $detailData = [
                     'idRefund' => $idRefund,
                     'U_NA' => !empty($item['U_NA']) && $item['U_NA'] === 'Y' ? 'Y' : 'N',
@@ -488,8 +549,8 @@ class RefundsController extends BaseController {
                     'docFolio' => trim((string) ($item['docFolio'] ?? '')),
                     'UUID' => trim((string) ($item['UUID'] ?? '')),
                     'accountType' => trim((string) ($item['accountType'] ?? 'Gastos/Costos')),
-                    'account' => trim((string) ($item['account'] ?? '')),
-                    'affectable' => trim((string) ($item['affectable'] ?? '')),
+                    'account' => $accountItem,
+                    'affectable' => $affectableItem,
                     'auxEmployee' => trim((string) ($item['auxEmployee'] ?? $datos['U_Employee'])),
                     'auxAffectable' => trim((string) ($item['auxAffectable'] ?? $datos['U_Employee'])),
                     'codeMovLine' => trim((string) ($item['codeMovLine'] ?? $codeMov)),
@@ -569,8 +630,8 @@ class RefundsController extends BaseController {
             return $this->failNotFound('Reembolso no encontrado o sin permisos.');
         }
 
-        if ((int) ($registro['sapSynced'] ?? 0) === 1) {
-            return $this->failValidationErrors('El reembolso ya fue enviado a SAP y no puede eliminarse localmente.');
+        if ((int) ($registro['sapSynced'] ?? 0) === 1 || (int) ($registro['U_Status'] ?? 1) === 5) {
+            return $this->failValidationErrors('El reembolso ya fue enviado a SAP o está cerrado y no puede eliminarse localmente.');
         }
 
         $this->refundsModel->db->transBegin();
