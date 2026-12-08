@@ -205,6 +205,7 @@ class RefundsController extends BaseController {
         $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
         $titulos["canPay"] = has_permission('refundspay-permission');
+        $titulos["canCancelSAP"] = has_permission('refundscancelsap-permission');
         $titulos["canChangeAccountCredit"] = has_permission('refundsaccountcredit-permission');
         $titulos["canChangeXmlAccount"] = has_permission('refundsxmlaccount-permission');
 
@@ -253,6 +254,7 @@ class RefundsController extends BaseController {
         $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
         $titulos["canPay"] = has_permission('refundspay-permission');
+        $titulos["canCancelSAP"] = has_permission('refundscancelsap-permission');
         $titulos["canChangeAccountCredit"] = has_permission('refundsaccountcredit-permission');
         $titulos["canChangeXmlAccount"] = has_permission('refundsxmlaccount-permission');
         $titulos["title"] = "Nuevo Reembolso / Comprobación";
@@ -315,7 +317,8 @@ class RefundsController extends BaseController {
         }
 
         $sucursal = $this->sucursales->find($refund["idSucursal"]);
-        $isReadOnly = ((int) ($refund["sapSynced"] ?? 0) === 1) || ((int) ($refund["U_Status"] ?? 1) === 5);
+        $statusActual = (int) ($refund["U_Status"] ?? 1);
+        $isReadOnly = ((int) ($refund["sapSynced"] ?? 0) === 1) || in_array($statusActual, [5, 6], true);
 
         $titulos["idRefund"] = $refund["id"];
         $titulos["idEmpresa"] = $refund["idEmpresa"];
@@ -348,6 +351,7 @@ class RefundsController extends BaseController {
         $titulos["canNotify"] = has_permission('refundsnotify-permission');
         $titulos["canAuthorize"] = has_permission('refundsauth-permission');
         $titulos["canPay"] = has_permission('refundspay-permission');
+        $titulos["canCancelSAP"] = has_permission('refundscancelsap-permission');
         $titulos["canChangeAccountCredit"] = has_permission('refundsaccountcredit-permission');
         $titulos["canChangeXmlAccount"] = has_permission('refundsxmlaccount-permission');
         $titulos["title"] = $isReadOnly ? "Detalle de Reembolso / Comprobación (Solo Lectura)" : "Editar Reembolso / Comprobación";
@@ -410,8 +414,8 @@ class RefundsController extends BaseController {
 
             $existingRefund = $this->refundsModel->where('UUID', $uuid)->first();
 
-            if ($existingRefund && ((int) ($existingRefund['sapSynced'] ?? 0) === 1 || (int) ($existingRefund['U_Status'] ?? 1) === 5)) {
-                throw new Exception('Este reembolso ya fue sincronizado con SAP Business One o se encuentra cerrado y no puede modificarse localmente.');
+            if ($existingRefund && ((int) ($existingRefund['sapSynced'] ?? 0) === 1 || in_array((int) ($existingRefund['U_Status'] ?? 1), [5, 6], true))) {
+                throw new Exception('Este reembolso ya fue sincronizado con SAP Business One, está cerrado o cancelado y no puede modificarse localmente.');
             }
 
             // Permisos de campos automáticos (si no tiene permiso, se fuerzan vacíos = automático)
@@ -630,8 +634,8 @@ class RefundsController extends BaseController {
             return $this->failNotFound('Reembolso no encontrado o sin permisos.');
         }
 
-        if ((int) ($registro['sapSynced'] ?? 0) === 1 || (int) ($registro['U_Status'] ?? 1) === 5) {
-            return $this->failValidationErrors('El reembolso ya fue enviado a SAP o está cerrado y no puede eliminarse localmente.');
+        if ((int) ($registro['sapSynced'] ?? 0) === 1 || in_array((int) ($registro['U_Status'] ?? 1), [5, 6], true)) {
+            return $this->failValidationErrors('El reembolso ya fue enviado a SAP, está cerrado o cancelado y no puede eliminarse localmente.');
         }
 
         $this->refundsModel->db->transBegin();
@@ -1391,6 +1395,10 @@ class RefundsController extends BaseController {
                 throw new Exception('El reembolso debe estar sincronizado con SAP antes de generar los pagos de sus facturas.');
             }
 
+            if ((int) ($refund['U_Status'] ?? 1) === 6) {
+                throw new Exception('No se pueden generar pagos para un reembolso cancelado.');
+            }
+
             $xmlLines = $this->refundsDetailsModel
                     ->where('idRefund', $idRefund)
                     ->where('U_Type', 'XML')
@@ -1618,6 +1626,423 @@ class RefundsController extends BaseController {
         }
     }
 
+    // =========================================================================
+    // 5B. CANCELACIÓN COMPLETA DEL REEMBOLSO EN SAP (SERVICE LAYER)
+    //     Valida en ODBC que no existan pagos activos en facturas ni al empleado,
+    //     cancela facturas de proveedor (OPCH), pólizas de notas (OJDT),
+    //     @QSYS_GLO_VODE y @QSYS_GLO_VOUC, y actualiza MariaDB.
+    // =========================================================================
+
+    public function cancelRefundSAP() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                        'error' => true,
+                        'success' => false,
+                        'message' => 'Sesión expirada.',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        if (!has_permission('refundscancelsap-permission')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                        'error' => true,
+                        'success' => false,
+                        'message' => 'No tiene permiso para cancelar reembolsos en SAP (refundscancelsap-permission).',
+                        'token' => csrf_hash()
+            ]);
+        }
+
+        $conn = null;
+        try {
+            $userName = user()->username;
+            $idUser = user()->id;
+            $input = $this->getSafeInput();
+
+            $idRefund = (int) ($input['idRefund'] ?? 0);
+            $uuid = trim((string) ($input['UUID'] ?? ''));
+
+            $empresas = $this->empresa->mdlEmpresasPorUsuario($idUser);
+            $empresasID = count($empresas) === 0 ? [0] : array_column($empresas, 'id');
+
+            $builderRefund = $this->refundsModel->whereIn('idEmpresa', $empresasID);
+            $refund = $idRefund > 0
+                    ? $builderRefund->where('id', $idRefund)->first()
+                    : $builderRefund->where('UUID', $uuid)->first();
+
+            if (!$refund) {
+                throw new Exception('Reembolso no encontrado o sin permisos sobre la empresa.');
+            }
+
+            $idRefund = (int) $refund['id'];
+            $codeVoucher = trim((string) ($refund['code'] ?? ''));
+            $folio = trim((string) ($refund['U_Folio'] ?? ''));
+
+            if ((int) ($refund['U_Status'] ?? 1) === 6) {
+                throw new Exception("El reembolso {$folio} ya se encuentra cancelado.");
+            }
+
+            if ((int) ($refund['sapSynced'] ?? 0) !== 1 && $codeVoucher === '') {
+                throw new Exception("El reembolso {$folio} aún no ha sido enviado a SAP. Puede editarlo o eliminarlo localmente.");
+            }
+
+            $details = $this->refundsDetailsModel
+                    ->where('idRefund', $idRefund)
+                    ->where('deleted_at', null)
+                    ->orderBy('id', 'ASC')
+                    ->findAll();
+
+            // =================================================================
+            // FASE 1: VALIDACIÓN EN SECO VÍA ODBC (SOLO LECTURA)
+            // =================================================================
+            $conn = $this->connectODBC();
+
+            $bloqueosPagos = [];
+            $xmlDocEntries = [];
+            $notaJdtNums = [];
+            $vodeCodes = [];
+
+            // 1A. Verificar pago directo al empleado registrado en MariaDB (OVPM)
+            $empPaymentDocEntry = (int) ($refund['sapPaymentDocEntry'] ?? 0);
+            if ($empPaymentDocEntry > 0) {
+                $rsEmpPay = @odbc_exec($conn, "SELECT \"DocEntry\", \"DocNum\", \"Canceled\" FROM OVPM WHERE \"DocEntry\" = {$empPaymentDocEntry} LIMIT 1");
+                if ($rsEmpPay) {
+                    $rowEmpPay = odbc_fetch_array($rsEmpPay);
+                    odbc_free_result($rsEmpPay);
+                    if ($rowEmpPay && strtoupper(trim($this->toUtf8($rowEmpPay['Canceled'] ?? 'N'))) === 'N') {
+                        $docNumPay = trim($this->toUtf8($rowEmpPay['DocNum'] ?? $empPaymentDocEntry));
+                        $bloqueosPagos[] = "Pago al empleado activo en SAP (OVPM DocNum: {$docNumPay}, DocEntry: {$empPaymentDocEntry}). Debe cancelarlo primero en SAP.";
+                    }
+                }
+            }
+
+            // 1B. Verificar cualquier pago efectuado activo en OVPM vinculado al folio (U_GLO_CodeMov)
+            if ($folio !== '') {
+                $folioClean = str_replace("'", "''", $folio);
+                $sqlFolioPay = "
+                    SELECT \"DocEntry\", \"DocNum\", \"DocType\", \"CardCode\", \"CardName\"
+                    FROM OVPM
+                    WHERE \"U_GLO_CodeMov\" = '{$folioClean}'
+                      AND \"Canceled\" = 'N'
+                ";
+                $rsFolioPay = @odbc_exec($conn, $sqlFolioPay);
+                if ($rsFolioPay) {
+                    while ($rowFP = odbc_fetch_array($rsFolioPay)) {
+                        $fpEntry = (int) ($rowFP['DocEntry'] ?? 0);
+                        $fpNum = trim($this->toUtf8($rowFP['DocNum'] ?? $fpEntry));
+                        $fpType = strtoupper(trim($this->toUtf8($rowFP['DocType'] ?? '')));
+                        $fpCard = trim($this->toUtf8($rowFP['CardName'] ?? $rowFP['CardCode'] ?? ''));
+
+                        if ($fpEntry > 0 && $fpEntry !== $empPaymentDocEntry) {
+                            $tipoDesc = ($fpType === 'A') ? 'Pago a cuenta/empleado' : 'Pago a proveedor';
+                            $bloqueosPagos[] = "{$tipoDesc} activo en SAP para el folio {$folio} (OVPM DocNum: {$fpNum}, {$fpCard}). Debe cancelarlo primero en SAP.";
+                        }
+                    }
+                    odbc_free_result($rsFolioPay);
+                }
+            }
+
+            // 1C. Recopilar documentos desde MariaDB (refundsdetails)
+            foreach ($details as $det) {
+                $docEntry = (int) ($det['U_DocEntry'] ?? 0);
+                $vCode = trim((string) ($det['code'] ?? ''));
+                $tipoDet = strtoupper(trim((string) ($det['U_Type'] ?? '')));
+
+                if ($vCode !== '') {
+                    $vodeCodes[$vCode] = $vCode;
+                }
+                if ($docEntry > 0) {
+                    if ($tipoDet === 'XML') {
+                        $xmlDocEntries[$docEntry] = $docEntry;
+                    } elseif ($tipoDet === 'NOTA') {
+                        $notaJdtNums[$docEntry] = $docEntry;
+                    }
+                }
+            }
+
+            // 1D. Complementar con lo registrado en SAP (@QSYS_GLO_VODE)
+            if ($codeVoucher !== '') {
+                $codeClean = str_replace("'", "''", $codeVoucher);
+                $sqlVode = "
+                    SELECT \"Code\", \"U_Type\", \"U_DocEntry\"
+                    FROM \"@QSYS_GLO_VODE\"
+                    WHERE \"U_CodeVoucher\" = '{$codeClean}'
+                ";
+                $rsVode = @odbc_exec($conn, $sqlVode);
+                if ($rsVode) {
+                    while ($rowV = odbc_fetch_array($rsVode)) {
+                        $vCodeSap = trim($this->toUtf8($rowV['Code'] ?? ''));
+                        $vTypeSap = strtoupper(trim($this->toUtf8($rowV['U_Type'] ?? '')));
+                        $vEntrySap = (int) ($rowV['U_DocEntry'] ?? 0);
+
+                        if ($vCodeSap !== '') {
+                            $vodeCodes[$vCodeSap] = $vCodeSap;
+                        }
+                        if ($vEntrySap > 0) {
+                            if ($vTypeSap === 'XML') {
+                                $xmlDocEntries[$vEntrySap] = $vEntrySap;
+                            } elseif ($vTypeSap === 'NOTA') {
+                                $notaJdtNums[$vEntrySap] = $vEntrySap;
+                            }
+                        }
+                    }
+                    odbc_free_result($rsVode);
+                }
+            }
+
+            // 1E. Validar CADA factura de proveedor (OPCH) contra pagos activos (VPM2/OVPM) y PaidToDate
+            $facturasPorCancelar = [];
+            foreach ($xmlDocEntries as $docEntry) {
+                $sqlOpch = "
+                    SELECT \"DocEntry\", \"DocNum\", \"CardCode\", \"CANCELED\", \"DocStatus\",
+                           COALESCE(\"PaidToDate\", 0) AS \"PaidToDate\",
+                           COALESCE(\"PaidFC\", 0) AS \"PaidFC\"
+                    FROM OPCH
+                    WHERE \"DocEntry\" = {$docEntry}
+                    LIMIT 1
+                ";
+                $rsOpch = odbc_exec($conn, $sqlOpch);
+                if (!$rsOpch) {
+                    throw new Exception("Error al consultar factura OPCH DocEntry {$docEntry}: " . odbc_errormsg($conn));
+                }
+                $rowOpch = odbc_fetch_array($rsOpch);
+                odbc_free_result($rsOpch);
+
+                if (!$rowOpch) {
+                    continue;
+                }
+
+                $docNumInv = trim($this->toUtf8($rowOpch['DocNum'] ?? $docEntry));
+                $cardCodeInv = trim($this->toUtf8($rowOpch['CardCode'] ?? ''));
+                $canceledInv = strtoupper(trim($this->toUtf8($rowOpch['CANCELED'] ?? 'N')));
+                $paidToDate = (float) ($rowOpch['PaidToDate'] ?? 0);
+                $paidFC = (float) ($rowOpch['PaidFC'] ?? 0);
+
+                // Si ya está cancelada en SAP, no se vuelve a cancelar
+                if ($canceledInv !== 'N') {
+                    continue;
+                }
+
+                // Buscar pagos efectuados activos aplicados a esta factura de proveedor (InvType = '18')
+                $sqlPagosInv = "
+                    SELECT DISTINCT T1.\"DocEntry\", T1.\"DocNum\", T0.\"SumApplied\"
+                    FROM VPM2 T0
+                    INNER JOIN OVPM T1 ON T0.\"DocNum\" = T1.\"DocEntry\"
+                    WHERE T0.\"DocEntry\" = {$docEntry}
+                      AND CAST(T0.\"InvType\" AS VARCHAR) = '18'
+                      AND T1.\"Canceled\" = 'N'
+                ";
+                $rsPagosInv = odbc_exec($conn, $sqlPagosInv);
+                $pagosActivosInv = [];
+                if ($rsPagosInv) {
+                    while ($rowP = odbc_fetch_array($rsPagosInv)) {
+                        $pagosActivosInv[] = 'OVPM DocNum ' . trim($this->toUtf8($rowP['DocNum'] ?? $rowP['DocEntry']));
+                    }
+                    odbc_free_result($rsPagosInv);
+                }
+
+                if (!empty($pagosActivosInv)) {
+                    $bloqueosPagos[] = "Factura de proveedor DocNum {$docNumInv} ({$cardCodeInv}) tiene pagos activos: " . implode(', ', $pagosActivosInv) . '. Cancele primero dichos pagos en SAP.';
+                    continue;
+                }
+
+                if ($paidToDate > 0.001 || $paidFC > 0.001) {
+                    $montoPagado = number_format(max($paidToDate, $paidFC), 2);
+                    $bloqueosPagos[] = "Factura de proveedor DocNum {$docNumInv} ({$cardCodeInv}) tiene un saldo aplicado/reconciliado de \${$montoPagado} en SAP. Debe cancelar los pagos o reconciliaciones primero.";
+                    continue;
+                }
+
+                $facturasPorCancelar[$docEntry] = [
+                    'DocEntry' => $docEntry,
+                    'DocNum' => $docNumInv,
+                    'CardCode' => $cardCodeInv
+                ];
+            }
+
+            // Si existe al menos un pago o saldo aplicado, detener todo SIN cancelar nada en SAP
+            if (!empty($bloqueosPagos)) {
+                odbc_close($conn);
+                $conn = null;
+                $bloqueosUnicos = array_values(array_unique($bloqueosPagos));
+                throw new Exception(
+                                "No se puede cancelar el reembolso {$folio} porque existen pagos activos o saldos aplicados en SAP:\n- " . implode("\n- ", $bloqueosUnicos)
+                        );
+            }
+
+            // 1F. Verificar qué pólizas de notas (OJDT) siguen activas sin asiento de anulación
+            $polizasPorCancelar = [];
+            foreach ($notaJdtNums as $jdtNum) {
+                $sqlOjdt = "
+                    SELECT T0.\"TransId\", T0.\"Number\", COALESCE(T0.\"StornoToTr\", 0) AS \"StornoToTr\",
+                           (SELECT COUNT(*) FROM OJDT T1 WHERE T1.\"StornoToTr\" = T0.\"TransId\") AS \"ReversalsCount\"
+                    FROM OJDT T0
+                    WHERE T0.\"TransId\" = {$jdtNum}
+                    LIMIT 1
+                ";
+                $rsOjdt = @odbc_exec($conn, $sqlOjdt);
+                if (!$rsOjdt) {
+                    continue;
+                }
+                $rowOjdt = odbc_fetch_array($rsOjdt);
+                odbc_free_result($rsOjdt);
+
+                if (!$rowOjdt) {
+                    continue;
+                }
+
+                $stornoTo = (int) ($rowOjdt['StornoToTr'] ?? 0);
+                $revCount = (int) ($rowOjdt['ReversalsCount'] ?? 0);
+
+                if ($stornoTo === 0 && $revCount === 0) {
+                    $polizasPorCancelar[$jdtNum] = [
+                        'TransId' => $jdtNum,
+                        'Number' => trim($this->toUtf8($rowOjdt['Number'] ?? $jdtNum))
+                    ];
+                }
+            }
+
+            // Resolver el valor válido para U_Status cancelado en @QSYS_GLO_VOUC (default 6)
+            $sapCancelStatus = $this->resolveSapCancelStatusValue($conn);
+
+            odbc_close($conn);
+            $conn = null;
+
+            // =================================================================
+            // FASE 2: EJECUCIÓN DE CANCELACIONES EN SAP (100% SERVICE LAYER)
+            // =================================================================
+            $resumenCancelacion = [];
+
+            // 2A. Cancelar Facturas de Proveedor (PurchaseInvoices)
+            foreach ($facturasPorCancelar as $inv) {
+                try {
+                    $this->requestServiceLayer('POST', "PurchaseInvoices({$inv['DocEntry']})/Cancel", []);
+                    $resumenCancelacion[] = "Factura DocNum {$inv['DocNum']} cancelada";
+                } catch (Throwable $exInv) {
+                    throw new Exception(
+                                    "Error al cancelar la factura de proveedor DocNum {$inv['DocNum']} (DocEntry {$inv['DocEntry']}) en SAP: " . $exInv->getMessage(),
+                                    0,
+                                    $exInv
+                            );
+                }
+            }
+
+            // 2B. Cancelar Pólizas de Notas (JournalEntries)
+            foreach ($polizasPorCancelar as $pol) {
+                try {
+                    $this->requestServiceLayer('POST', "JournalEntries({$pol['TransId']})/Cancel", []);
+                    $resumenCancelacion[] = "Póliza #{$pol['Number']} cancelada";
+                } catch (Throwable $exPol) {
+                    throw new Exception(
+                                    "Error al cancelar la póliza de notas TransId {$pol['TransId']} en SAP: " . $exPol->getMessage(),
+                                    0,
+                                    $exPol
+                            );
+                }
+            }
+
+            // 2C. Marcar líneas en @QSYS_GLO_VODE como Cancelado
+            foreach ($vodeCodes as $vCode) {
+                $this->requestUdtByKey('PATCH', 'U_QSYS_GLO_VODE', $vCode, [
+                    'U_Status' => 'Cancelado'
+                ]);
+            }
+
+            // 2D. Marcar encabezado en @QSYS_GLO_VOUC como Cancelado
+            if ($codeVoucher !== '') {
+                $this->requestUdtByKey('PATCH', 'U_QSYS_GLO_VOUC', $codeVoucher, [
+                    'U_Status' => $sapCancelStatus
+                ]);
+                $resumenCancelacion[] = "Reembolso VOUC Code {$codeVoucher} cancelado";
+            }
+
+            // =================================================================
+            // FASE 3: ACTUALIZAR MARIADB (ENCABEZADO, DETALLES Y JSON LIST)
+            // =================================================================
+            $this->refundsModel->db->transBegin();
+
+            $listJsonActual = !empty($refund['list']) ? json_decode($refund['list'], true) : [];
+            if (is_array($listJsonActual)) {
+                foreach ($listJsonActual as &$itemJson) {
+                    $itemJson['U_Status'] = 'Cancelado';
+                }
+                unset($itemJson);
+            }
+
+            $this->refundsDetailsModel
+                    ->where('idRefund', $idRefund)
+                    ->set(['U_Status' => 'Cancelado'])
+                    ->update();
+
+            $this->refundsModel->update($idRefund, [
+                'U_Status' => 6,
+                'list' => json_encode($listJsonActual, JSON_UNESCAPED_UNICODE)
+            ]);
+
+            $this->refundsModel->db->transCommit();
+
+            $detalleResumen = !empty($resumenCancelacion) ? implode(', ', $resumenCancelacion) : 'Sin documentos abiertos adicionales';
+
+            $this->registrarBitacora(
+                    "Usuario {$userName} canceló en SAP el reembolso {$folio} (Code: {$codeVoucher}). {$detalleResumen}",
+                    $userName,
+                    'REFUNDS_CANCEL_SAP',
+                    $idRefund
+            );
+
+            return $this->response->setJSON([
+                        'error' => false,
+                        'success' => true,
+                        'message' => "Reembolso {$folio} cancelado correctamente en SAP y MariaDB ({$detalleResumen}).",
+                        'token' => csrf_hash()
+            ]);
+        } catch (Throwable $e) {
+            if ($conn) {
+                @odbc_close($conn);
+            }
+            if ($this->refundsModel->db->transStatus() === false) {
+                $this->refundsModel->db->transRollback();
+            }
+
+            return $this->response->setJSON([
+                        'error' => true,
+                        'success' => false,
+                        'message' => $e->getMessage(),
+                        'token' => csrf_hash()
+            ]);
+        }
+    }
+
+    /**
+     * Consulta los valores válidos de @QSYS_GLO_VOUC.U_Status en CUFD/UFD1 (solo lectura)
+     * para obtener el código de estatus "Cancelado" si existe; de lo contrario usa 6.
+     */
+    private function resolveSapCancelStatusValue($conn) {
+        $sql = "
+            SELECT T1.\"FldValue\", T1.\"Descr\"
+            FROM CUFD T0
+            INNER JOIN UFD1 T1 ON T0.\"TableID\" = T1.\"TableID\" AND T0.\"FieldID\" = T1.\"FieldID\"
+            WHERE T0.\"TableID\" = '@QSYS_GLO_VOUC'
+              AND UPPER(T0.\"AliasID\") = 'STATUS'
+        ";
+        $rs = @odbc_exec($conn, $sql);
+        if (!$rs) {
+            return 6;
+        }
+
+        $cancelVal = null;
+        while ($row = odbc_fetch_array($rs)) {
+            $val = trim($this->toUtf8($row['FldValue'] ?? ''));
+            $descr = mb_strtoupper(trim($this->toUtf8($row['Descr'] ?? '')));
+            if (strpos($descr, 'CANCEL') !== false || strpos($descr, 'ANUL') !== false) {
+                $cancelVal = is_numeric($val) ? (int) $val : $val;
+                break;
+            }
+        }
+        odbc_free_result($rs);
+
+        return $cancelVal !== null ? $cancelVal : 6;
+    }
+    
     // =========================================================================
     // 6. PREPARACIÓN Y VALIDACIÓN EN SECO DE FACTURAS XML Y PÓLIZAS DE NOTAS
     // =========================================================================

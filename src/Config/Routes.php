@@ -276,6 +276,11 @@ $routes->group('admin', function ($routes) {
             , ['namespace' => 'julio101290\boilerplateservicelayer\Controllers']
     );
 
+    $routes->post('refunds/cancelSAP', 'RefundsController::cancelRefundSAP'
+            , ['namespace' => 'julio101290\boilerplateservicelayer\Controllers'
+        , 'filter' => 'permission:refundscancelsap-permission'
+    ]);
+
     // ==========================================
     // REEMBOLSOS / COMPROBANTES (REFUNDSAUTH)
     // ==========================================

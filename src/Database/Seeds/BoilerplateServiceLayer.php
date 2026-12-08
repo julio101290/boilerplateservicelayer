@@ -150,8 +150,8 @@ class BoilerplateServiceLayer extends Seeder {
             'refundsnotify-permission' => 'Notificar reembolsos al area (Estatus 2)',
             'refundsauth-permission' => 'Autorizar y rechazar reembolsos (Estatus 4)',
             'refundspay-permission' => 'Generar pagos de reembolsos en SAP (OVPM)',
+            'refundscancelsap-permission' => 'Cancelar reembolsos, facturas de proveedor y polizas en SAP Service Layer',
             'refundsaccountcredit-permission' => 'Modificar Cuenta Acreedora / Puente (OACT) en reembolsos y notas',
-            'refundsxmlwhs-permission' => 'Modificar Almacen (WhsCode) en captura de facturas XML de reembolsos',
             'refundsxmlaccount-permission' => 'Modificar Cuenta contable (txtAcc) en captura de facturas XML de reembolsos',
         ];
 

@@ -8,7 +8,8 @@
 <?php
 $statusActual           = (int) ($U_Status ?? 1);
 $isSynced               = !empty($sapSynced) && (int) $sapSynced === 1;
-$isReadOnly             = isset($isReadOnly) ? (bool) $isReadOnly : ($isSynced || $statusActual === 5);
+$isCanceled             = ($statusActual === 6);
+$isReadOnly             = isset($isReadOnly) ? (bool) $isReadOnly : ($isSynced || in_array($statusActual, [5, 6], true));
 
 $canChangeAccountCredit = !empty($canChangeAccountCredit);
 $canChangeXmlAccount    = !empty($canChangeXmlAccount);
@@ -17,6 +18,7 @@ $canSendSAP             = !isset($canSendSAP) || !empty($canSendSAP);
 $canNotify              = !isset($canNotify) || !empty($canNotify);
 $canAuthorize           = !isset($canAuthorize) || !empty($canAuthorize);
 $canPay                 = !isset($canPay) || !empty($canPay);
+$canCancelSAP           = !empty($canCancelSAP);
 
 $badgeClass = 'badge-secondary';
 $statusText = '1 - Pendiente';
@@ -29,6 +31,9 @@ if ($statusActual === 2) {
 } elseif ($statusActual === 5) {
     $badgeClass = 'badge-info';
     $statusText = '5 - Cerrado / Pagado';
+} elseif ($statusActual === 6) {
+    $badgeClass = 'badge-danger';
+    $statusText = '6 - Cancelado';
 }
 ?>
 
@@ -39,7 +44,7 @@ if ($statusActual === 2) {
         <!-- =================================================================
              1. ENCABEZADO DEL REEMBOLSO / COMPROBACIÓN (frmReceipts.cs)
              ================================================================= -->
-        <div class="card card-primary card-outline">
+        <div class="card <?= $isCanceled ? 'card-danger' : 'card-primary' ?> card-outline">
             <div class="card-header">
                 <h3 class="card-title">
                     <i class="fas fa-file-invoice-dollar mr-1"></i>
@@ -246,10 +251,13 @@ if ($statusActual === 2) {
             <div class="card-footer">
                 <div class="row">
                     <div class="col-md-7">
-                        <div class="callout callout-info py-2 mb-2">
+                        <div class="callout <?= $isCanceled ? 'callout-danger' : 'callout-info' ?> py-2 mb-2">
                             <small>
-                                <i class="fas fa-info-circle"></i>
-                                <?php if ($isReadOnly): ?>
+                                <i class="fas <?= $isCanceled ? 'fa-ban' : 'fa-info-circle' ?>"></i>
+                                <?php if ($isCanceled): ?>
+                                    <strong>Comprobante Cancelado:</strong>
+                                    Este reembolso y sus documentos asociados (facturas de proveedor y pólizas de notas) fueron cancelados en SAP. Solo está disponible para consulta.
+                                <?php elseif ($isReadOnly): ?>
                                     <strong>Modo Solo Lectura:</strong>
                                     Este comprobante ya fue enviado a SAP o cerrado. Puede inspeccionar el detalle de cada factura XML o póliza de notas con el botón <b>Ver</b>.
                                 <?php else: ?>
@@ -261,14 +269,14 @@ if ($statusActual === 2) {
                             </small>
                         </div>
 
-                        <?php if (!empty($code)): ?>
+                        <?php if ((!empty($code) || $isSynced) && !$isCanceled): ?>
                             <div class="btn-group mt-2 flex-wrap">
-                                <?php if ($canNotify): ?>
+                                <?php if (!empty($code) && $canNotify): ?>
                                     <button type="button" class="btn btn-warning btn-sm" id="btnNotifySAP">
                                         <i class="fas fa-bell"></i> Notificar Área (Estatus 2)
                                     </button>
                                 <?php endif; ?>
-                                <?php if ($canAuthorize): ?>
+                                <?php if (!empty($code) && $canAuthorize): ?>
                                     <button type="button" class="btn btn-success btn-sm" id="btnAuthorizeSAP">
                                         <i class="fas fa-check-circle"></i> Autorizar (Estatus 4)
                                     </button>
@@ -276,9 +284,14 @@ if ($statusActual === 2) {
                                         <i class="fas fa-times-circle"></i> Rechazar (Estatus 1)
                                     </button>
                                 <?php endif; ?>
-                                <?php if ($canPay): ?>
+                                <?php if (!empty($code) && $canPay): ?>
                                     <button type="button" class="btn btn-purple bg-purple btn-sm" id="btnPayInvoicesSAP">
                                         <i class="fas fa-money-check-alt"></i> Saldar Facturas XML (`DoPayments`)
+                                    </button>
+                                <?php endif; ?>
+                                <?php if ($canCancelSAP): ?>
+                                    <button type="button" class="btn btn-dark btn-sm" id="btnCancelSAP">
+                                        <i class="fas fa-ban"></i> Cancelar en SAP
                                     </button>
                                 <?php endif; ?>
                             </div>
@@ -792,11 +805,11 @@ if ($statusActual === 2) {
 </div>
 
 <?= $this->endSection() ?>
-
 <?= $this->section('js') ?>
 <script>
     var refundLines            = <?= json_encode($listProducts ?? [], JSON_UNESCAPED_UNICODE) ?>;
     var isPageReadOnly         = <?= $isReadOnly ? 'true' : 'false' ?>;
+    var isPageCanceled         = <?= $isCanceled ? 'true' : 'false' ?>;
     var canChangeAccountCredit = <?= $canChangeAccountCredit ? 'true' : 'false' ?>;
     var canChangeXmlAccount    = <?= $canChangeXmlAccount ? 'true' : 'false' ?>;
 
@@ -1295,7 +1308,7 @@ if ($statusActual === 2) {
         });
 
         // =====================================================================
-        // 5. GUARDAR EN MARIADB Y ENVIAR A SAP SERVICE LAYER
+        // 5. GUARDAR EN MARIADB, ENVIAR, AUTORIZAR, PAGAR Y CANCELAR EN SAP
         // =====================================================================
         $('.btnSaveRefunds').on('click', function () {
             if (isPageReadOnly) return;
@@ -1396,7 +1409,7 @@ if ($statusActual === 2) {
             });
         });
 
-        // Botones de Flujo de Autorización y Pagos en SAP
+        // Botones de Flujo de Autorización, Pagos y Cancelación en SAP
         $('#btnNotifySAP').on('click', function () {
             ejecutarAccionFlujoSAP("<?= base_url('admin/refunds/notifyVoucher') ?>", '¿Notificar comprobante al área (Estatus 2)?');
         });
@@ -1438,6 +1451,71 @@ if ($statusActual === 2) {
                         },
                         error: function (jqXHR) {
                             Swal.fire('Error', jqXHR.responseText || 'Error de red', 'error');
+                        }
+                    });
+                }
+            });
+        });
+
+        $('#btnCancelSAP').on('click', function () {
+            var folioActual = $('#U_Folio').val() || '';
+            Swal.fire({
+                title: '¿Cancelar Reembolso completo en SAP?',
+                html: `<div class="text-left small">
+                        <p>Esta acción validará en SAP que <strong>ninguna factura de proveedor ni el reembolso tengan pagos activos</strong> y, si está libre de pagos, cancelará por Service Layer:</p>
+                        <ul class="mb-2">
+                            <li>Todas las <strong>Facturas de Proveedor (OPCH)</strong> del comprobante.</li>
+                            <li>Todas las <strong>Pólizas de Notas (OJDT)</strong> asociadas.</li>
+                            <li>Las líneas en <strong>@QSYS_GLO_VODE</strong> y el encabezado <strong>@QSYS_GLO_VOUC</strong> (Folio: <strong>${escapeHtmlAttr(folioActual)}</strong>).</li>
+                        </ul>
+                        <p class="text-danger mb-0"><strong>Esta operación no se puede deshacer en SAP.</strong></p>
+                       </div>`,
+                icon: 'warning',
+                type: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                confirmButtonText: 'Sí, cancelar en SAP',
+                cancelButtonText: 'No, volver'
+            }).then((result) => {
+                if (result.isConfirmed || result.value) {
+                    var $btn = $('#btnCancelSAP');
+                    $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Cancelando en SAP...');
+
+                    var postData = {
+                        idRefund: $('#idRefund').val(),
+                        UUID: $('#uuid').val(),
+                        code: $('#codeSAP').val()
+                    };
+                    var csrfName = $('.txt_csrfname').attr('name');
+                    if (csrfName) {
+                        postData[csrfName] = $('.txt_csrfname').val();
+                    }
+
+                    $.ajax({
+                        url: "<?= base_url('admin/refunds/cancelSAP') ?>",
+                        method: "POST",
+                        data: postData,
+                        dataType: "json",
+                        success: function (res) {
+                            if (res && res.token) $('.txt_csrfname').val(res.token);
+                            if (res && !res.error && res.success) {
+                                Swal.fire('Reembolso Cancelado', res.message, 'success').then(() => {
+                                    location.reload();
+                                });
+                            } else {
+                                $btn.prop('disabled', false).html('<i class="fas fa-ban"></i> Cancelar en SAP');
+                                var rawMsg = (res && res.message) ? res.message : 'No se pudo cancelar el reembolso en SAP.';
+                                var formattedMsg = escapeHtmlAttr(rawMsg).replace(/\n/g, '<br>');
+                                Swal.fire({
+                                    title: 'No se pudo cancelar en SAP',
+                                    html: `<div class="text-left small">${formattedMsg}</div>`,
+                                    icon: 'warning'
+                                });
+                            }
+                        },
+                        error: function (jqXHR) {
+                            $btn.prop('disabled', false).html('<i class="fas fa-ban"></i> Cancelar en SAP');
+                            Swal.fire('Error del Servidor', jqXHR.responseText || 'Error de red al cancelar en SAP.', 'error');
                         }
                     });
                 }
@@ -1819,7 +1897,7 @@ if ($statusActual === 2) {
             var retIsr = parseFloat(item.U_ISR || 0);
             var tot    = parseFloat(item.U_Total || 0);
 
-            if (item.U_Status !== 'Cancelado') {
+            if (item.U_Status !== 'Cancelado' || isPageCanceled) {
                 sumSub += sub; sumIva += iva; sumIeps += ieps;
                 sumRetIva += retIva; sumRetIsr += retIsr; sumTotal += tot;
             }
@@ -1827,6 +1905,14 @@ if ($statusActual === 2) {
             var badgeType = (item.U_Type === 'XML')
                 ? '<span class="badge badge-success">XML</span>'
                 : '<span class="badge badge-info">Nota</span>';
+
+            var statusLabel = item.U_Status || 'Abierto';
+            var statusBadgeClass = 'badge-secondary';
+            if (statusLabel === 'Cancelado') {
+                statusBadgeClass = 'badge-danger';
+            } else if (statusLabel === 'Cerrado') {
+                statusBadgeClass = 'badge-info';
+            }
 
             var cantPartidas = (item.U_Type === 'XML')
                 ? `${(item.conceptLines ? item.conceptLines.length : 1)} concepto(s)`
@@ -1858,7 +1944,7 @@ if ($statusActual === 2) {
                 <td class="text-right">${ieps.toFixed(2)}</td>
                 <td class="text-right font-weight-bold">${tot.toFixed(2)}</td>
                 <td><small>${escapeHtmlAttr(item.U_Coments || '')}</small></td>
-                <td class="text-center"><span class="badge badge-secondary">${escapeHtmlAttr(item.U_Status || 'Abierto')}</span></td>
+                <td class="text-center"><span class="badge ${statusBadgeClass}">${escapeHtmlAttr(statusLabel)}</span></td>
                 <td class="text-center font-weight-bold">${escapeHtmlAttr(item.U_DocEntry || '-')}</td>
                 <td class="text-center">${accionesHtml}</td>
             </tr>`;

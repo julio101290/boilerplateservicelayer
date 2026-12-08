@@ -38,7 +38,7 @@
                                 <th>Sincronizado SAP</th>
                                 <th>Usuario</th>
                                 <th>Viático (CodeMov)</th>
-                                <th style="width: 180px;">Acciones</th>
+                                <th style="width: 210px;">Acciones</th>
                             </tr>
                         </thead>
                         <tbody></tbody>
@@ -155,6 +155,16 @@
     var canNotify    = <?= has_permission('refundsnotify-permission') ? 'true' : 'false' ?>;
     var canAuthorize = <?= has_permission('refundsauth-permission') ? 'true' : 'false' ?>;
     var canPay       = <?= has_permission('refundspay-permission') ? 'true' : 'false' ?>;
+    var canCancelSAP = <?= has_permission('refundscancelsap-permission') ? 'true' : 'false' ?>;
+
+    function escapeHtmlAttr(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
 
     $(document).ready(function () {
 
@@ -199,7 +209,7 @@
                     data: 'code',
                     className: 'text-center font-weight-bold',
                     render: function (data) {
-                        return data ? `<span class="badge badge-primary">${data}</span>` : '<span class="text-muted">-</span>';
+                        return data ? `<span class="badge badge-primary">${escapeHtmlAttr(data)}</span>` : '<span class="text-muted">-</span>';
                     }
                 },
                 { data: 'U_Folio', className: 'font-weight-bold' },
@@ -218,7 +228,7 @@
                     render: function (data, type, row) {
                         var empCode = row.U_Employee || '';
                         var empName = row.empName || '';
-                        return empName ? `${empCode} - ${empName}` : empCode;
+                        return escapeHtmlAttr(empName ? `${empCode} - ${empName}` : empCode);
                     }
                 },
                 { data: 'U_Date', className: 'text-center' },
@@ -238,14 +248,20 @@
                         if (st === 2) return '<span class="badge badge-warning">2 - Pendiente Área</span>';
                         if (st === 4) return '<span class="badge badge-success">4 - Autorizado</span>';
                         if (st === 5) return '<span class="badge badge-info">5 - Pagado / Cerrado</span>';
+                        if (st === 6) return '<span class="badge badge-danger">6 - Cancelado</span>';
                         return `<span class="badge badge-dark">${st}</span>`;
                     }
                 },
                 {
                     data: 'sapSynced',
                     className: 'text-center',
-                    render: function (data) {
-                        return parseInt(data) === 1
+                    render: function (data, type, row) {
+                        var synced = parseInt(data) || 0;
+                        var st     = parseInt(row.U_Status) || 1;
+                        if (synced === 1 && st === 6) {
+                            return '<span class="badge badge-danger"><i class="fas fa-ban"></i> Cancelado en SAP</span>';
+                        }
+                        return synced === 1
                             ? '<span class="badge badge-success"><i class="fas fa-check"></i> En SAP</span>'
                             : '<span class="badge badge-warning"><i class="fas fa-clock"></i> Borrador Local</span>';
                     }
@@ -258,25 +274,26 @@
                     className: 'text-center',
                     render: function (data, type, row) {
                         var id       = row.id;
-                        var uuid     = row.UUID;
-                        var code     = row.code || '';
-                        var folio    = row.U_Folio || '';
+                        var uuid     = escapeHtmlAttr(row.UUID || '');
+                        var code     = escapeHtmlAttr(row.code || '');
+                        var folio    = escapeHtmlAttr(row.U_Folio || '');
                         var status   = parseInt(row.U_Status) || 1;
                         var synced   = parseInt(row.sapSynced) || 0;
-                        var empLabel = (row.U_Employee || '') + (row.empName ? ' - ' + row.empName : '');
+                        var readOnly = (synced === 1 || status === 5 || status === 6);
+                        var empLabel = escapeHtmlAttr((row.U_Employee || '') + (row.empName ? ' - ' + row.empName : ''));
                         var totalVal = parseFloat(row.total || 0).toFixed(2);
 
                         var btns = `<div class="btn-group">`;
 
-                        btns += `<button type="button" class="btn btn-info btn-xs btnViewDetails" data-id="${id}" data-code="${code}" data-folio="${folio}" title="Ver Líneas">
+                        btns += `<button type="button" class="btn btn-info btn-xs btnViewDetails" data-id="${id}" data-code="${code}" data-folio="${folio}" title="Ver Resumen de Líneas">
                                     <i class="fas fa-eye"></i>
                                  </button>`;
 
-                        btns += `<a href="<?= base_url('admin/refunds/edit') ?>/${uuid}" class="btn btn-warning btn-xs" title="Abrir / Editar">
-                                    <i class="fas fa-edit"></i>
+                        btns += `<a href="<?= base_url('admin/refunds/edit') ?>/${uuid}" class="btn ${readOnly ? 'btn-primary' : 'btn-warning'} btn-xs" title="${readOnly ? 'Abrir Detalle Completo (Solo Lectura)' : 'Abrir / Editar'}">
+                                    <i class="fas ${readOnly ? 'fa-folder-open' : 'fa-edit'}"></i>
                                  </a>`;
 
-                        if (synced === 0) {
+                        if (synced === 0 && status !== 6) {
                             if (canSendSAP) {
                                 btns += `<button type="button" class="btn btn-danger btn-xs btnSendRowSAP" data-id="${id}" data-uuid="${uuid}" data-folio="${folio}" title="Enviar a SAP Service Layer">
                                             <i class="fas fa-cloud-upload-alt"></i>
@@ -286,7 +303,7 @@
                             btns += `<button type="button" class="btn btn-secondary btn-xs btnDeleteRefund" data-id="${id}" data-folio="${folio}" title="Eliminar Borrador">
                                         <i class="fas fa-trash"></i>
                                      </button>`;
-                        } else {
+                        } else if (synced === 1 && status !== 6) {
                             if (status === 1 && canNotify) {
                                 btns += `<button type="button" class="btn btn-primary btn-xs btnNotifyRow" data-id="${id}" data-code="${code}" data-folio="${folio}" title="Notificar Área (Pasar a Estatus 2)">
                                             <i class="fas fa-bell"></i>
@@ -306,6 +323,13 @@
                                             data-id="${id}" data-folio="${folio}" data-emp="${empLabel}" data-total="${totalVal}"
                                             title="Generar Pago al Empleado en SAP">
                                             <i class="fas fa-dollar-sign"></i> Pagar
+                                         </button>`;
+                            }
+                            if (canCancelSAP) {
+                                btns += `<button type="button" class="btn btn-dark btn-xs btnCancelRowSAP"
+                                            data-id="${id}" data-uuid="${uuid}" data-code="${code}" data-folio="${folio}"
+                                            title="Cancelar Reembolso, Facturas y Notas en SAP">
+                                            <i class="fas fa-ban"></i>
                                          </button>`;
                             }
                         }
@@ -412,6 +436,83 @@
                                 tableRefunds.ajax.reload(null, false);
                             } else {
                                 Swal.fire('Error en SAP', (res && res.message) ? res.message : 'Error desconocido al enviar a SAP.', 'error');
+                            }
+                        },
+                        error: function (jqXHR, textStatus, errorThrown) {
+                            if (jqXHR.responseJSON && jqXHR.responseJSON.token) {
+                                $('.txt_csrfname').val(jqXHR.responseJSON.token);
+                            }
+                            var msg = jqXHR.responseJSON?.message || jqXHR.responseText || errorThrown;
+                            Swal.fire('Error del Servidor', msg, 'error');
+                        }
+                    });
+                }
+            });
+        });
+
+        $(document).on('click', '.btnCancelRowSAP', function (e) {
+            e.preventDefault();
+
+            if (!canCancelSAP) {
+                Swal.fire('Acceso denegado', 'No tiene permiso para cancelar reembolsos en SAP (refundscancelsap-permission).', 'warning');
+                return;
+            }
+
+            var idRefund = $(this).attr('data-id');
+            var uuid     = $(this).attr('data-uuid');
+            var code     = $(this).attr('data-code');
+            var folio    = $(this).attr('data-folio');
+
+            Swal.fire({
+                title: `¿Cancelar ${folio} en SAP?`,
+                html: `<div class="text-left small">
+                        <p>Se validará en SAP que <strong>no existan pagos activos</strong> en las facturas de proveedor ni al empleado. Si está libre de pagos, se cancelará por Service Layer:</p>
+                        <ul class="mb-2">
+                            <li><strong>Facturas de Proveedor (OPCH)</strong> del reembolso.</li>
+                            <li><strong>Pólizas de Notas (OJDT)</strong> asociadas.</li>
+                            <li>Registros <strong>@QSYS_GLO_VODE</strong> y <strong>@QSYS_GLO_VOUC</strong> (Code SAP: <strong>${escapeHtmlAttr(code)}</strong>).</li>
+                        </ul>
+                        <p class="text-danger mb-0"><strong>Esta operación no se puede deshacer en SAP.</strong></p>
+                       </div>`,
+                icon: 'warning',
+                type: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                confirmButtonText: 'Sí, cancelar en SAP',
+                cancelButtonText: 'No, volver'
+            }).then((result) => {
+                if (result.isConfirmed || result.value) {
+                    Swal.fire({
+                        title: 'Cancelando en SAP...',
+                        text: 'Validando pagos y cancelando documentos...',
+                        allowOutsideClick: false,
+                        onBeforeOpen: () => { Swal.showLoading(); },
+                        didOpen: () => { Swal.showLoading(); }
+                    });
+
+                    var postData = { idRefund: idRefund, UUID: uuid, code: code };
+                    var csrfName = $('.txt_csrfname').attr('name');
+                    var csrfHash = $('.txt_csrfname').val();
+                    if (csrfName && csrfHash) postData[csrfName] = csrfHash;
+
+                    $.ajax({
+                        url: "<?= base_url('admin/refunds/cancelSAP') ?>",
+                        method: "POST",
+                        data: postData,
+                        dataType: "json",
+                        success: function (res) {
+                            if (res && res.token) $('.txt_csrfname').val(res.token);
+                            if (res && !res.error && res.success) {
+                                Swal.fire('Reembolso Cancelado', res.message, 'success');
+                                tableRefunds.ajax.reload(null, false);
+                            } else {
+                                var rawMsg = (res && res.message) ? res.message : 'No se pudo cancelar el reembolso en SAP.';
+                                var formattedMsg = escapeHtmlAttr(rawMsg).replace(/\n/g, '<br>');
+                                Swal.fire({
+                                    title: 'No se pudo cancelar en SAP',
+                                    html: `<div class="text-left small">${formattedMsg}</div>`,
+                                    icon: 'warning'
+                                });
                             }
                         },
                         error: function (jqXHR, textStatus, errorThrown) {
