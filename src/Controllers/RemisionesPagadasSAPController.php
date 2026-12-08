@@ -64,7 +64,7 @@ class RemisionesPagadasSAPController extends BaseController {
         $idUser = (int) user()->id;
         $empresas = $this->empresa->mdlEmpresasPorUsuario($idUser);
         
-        $this->hasPermission('remisionesPagadasSAP-permission')
+        $this->hasPermission('remisionesPagadasSAP-permission');
 
         $data = [
             'title' => 'Remisiones Pagadas - Saldos Iniciales',
