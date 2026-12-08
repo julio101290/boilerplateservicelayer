@@ -1185,4 +1185,21 @@ $routes->group('admin', function ($routes) {
     $routes->post('salesOrdersSAP/rejectOrder', 'SalesOrdersSAPController::rejectOrder', [
         'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
     ]);
+
+    $routes->group('salesRemissionsSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:salesRemissionsSAP-permission',
+            ], function ($routes) {
+                $routes->get('/', 'SalesRemissionsSAPController::index');
+                $routes->post('getBranchesAjax', 'SalesRemissionsSAPController::getBranchesAjax');
+                $routes->get('searchClientsAjax', 'SalesRemissionsSAPController::searchClientsAjax');
+                $routes->post('getReportDataAjax', 'SalesRemissionsSAPController::getReportDataAjax');
+                $routes->get('report', 'SalesRemissionsSAPController::report');
+            });
+
+    $routes->group('remisiones-pagadas-sap', ['namespace' => 'julio101290\boilerplateservicelayer\Controllers'], function ($routes) {
+        $routes->get('/', 'RemisionesPagadasSAPController::index');
+        $routes->post('getDataAjax', 'RemisionesPagadasSAPController::getDataAjax');
+        $routes->get('exportCsv', 'RemisionesPagadasSAPController::exportCsv');
+    });
 });

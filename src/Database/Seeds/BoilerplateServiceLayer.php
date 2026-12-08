@@ -156,6 +156,38 @@ class BoilerplateServiceLayer extends Seeder {
             $this->ensurePermission($permName, $permDesc, 1);
         }
 
+        // 1. Permiso
+        $this->authorize->createPermission('salesRemissionsSAP-permission', 'Reporte de Remisiones y Ventas SAP');
+
+        // 2. Asignación al usuario admin (ID 1)
+        $this->authorize->addPermissionToUser('salesRemissionsSAP-permission', 1);
+
+        // =====================================================================
+        // PERMISOS Y MENÚ: REMISIONES PAGADAS - SALDOS INICIALES SAP
+        // =====================================================================
+        $this->ensurePermission(
+                'remisionesPagadasSAP-permission',
+                'Remisiones Pagadas - Saldos Iniciales SAP',
+                1
+        );
+
+        $this->ensureMenuItem([
+            'title' => 'Remisiones Pagadas SAP',
+            'icon' => 'fas fa-file-invoice',
+            'route' => 'remisiones-pagadas-sap',
+            'permission' => 'remisionesPagadasSAP-permission',
+            'sibling_routes' => ['admin/salesRemissionsSAP', 'admin/clientStatementSAP', 'admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
+        ]);
+
+        // 3. Menú en sidebar
+        $this->ensureMenuItem([
+            'title' => 'Remisiones y Ventas SAP',
+            'icon' => 'fas fa-truck-loading',
+            'route' => 'admin/salesRemissionsSAP',
+            'permission' => 'salesRemissionsSAP-permission',
+            'sibling_routes' => ['admin/clientStatementSAP', 'admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
+        ]);
+
         $this->ensureMenuItem([
             'title' => 'Pagos Recibidos SAP',
             'icon' => 'fas fa-hand-holding-usd',
