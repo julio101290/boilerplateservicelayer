@@ -1042,6 +1042,7 @@ $routes->group('admin', function ($routes) {
                 $routes->get('/', 'InventoryMovementsSAPController::index');
                 $routes->post('getBranchesAjax', 'InventoryMovementsSAPController::getBranchesAjax');
                 $routes->post('getWarehousesAjax', 'InventoryMovementsSAPController::getWarehousesAjax');
+                $routes->post('getItemGroupsAjax', 'InventoryMovementsSAPController::getItemGroupsAjax');
                 $routes->get('searchItemsAjax', 'InventoryMovementsSAPController::searchItemsAjax');
                 $routes->get('searchSuppliersAjax', 'InventoryMovementsSAPController::searchSuppliersAjax');
                 $routes->post('getMovementsAjax', 'InventoryMovementsSAPController::getMovementsAjax');

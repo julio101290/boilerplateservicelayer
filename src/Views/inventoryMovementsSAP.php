@@ -52,6 +52,15 @@
         background-color: #d97706;
         color: #ffffff;
     }
+    .badge-mxp {
+        background-color: #e9ecef;
+        color: #212529;
+        border: 1px solid #ced4da;
+    }
+    .badge-usd {
+        background-color: #198754;
+        color: #ffffff;
+    }
     .table-mov th {
         font-size: 0.77rem;
         vertical-align: middle !important;
@@ -323,7 +332,7 @@
                 </div>
             </div>
 
-            <!-- FILA 2: Multiselects (Documentos y Almacenes) -->
+            <!-- FILA 2: Multiselects (Documentos, Almacenes y Grupos de Artículo) -->
             <div class="form-row align-items-end border-top pt-2 mt-1">
                 <div class="form-group col-lg-6 col-md-12 mb-2">
                     <div class="d-flex flex-wrap justify-content-between align-items-center mb-1" style="gap: 4px;">
@@ -370,11 +379,18 @@
                     </select>
                 </div>
 
-                <div class="form-group col-lg-6 col-md-12 mb-2">
+                <div class="form-group col-lg-3 col-md-6 col-12 mb-2">
                     <label class="mb-1 small font-weight-bold" style="color: var(--corp-red);">
-                        <i class="fas fa-warehouse mr-1"></i> Almacén(es) <span class="text-muted font-weight-normal">(vacío = Todos; si filtras, omite pagos)</span>
+                        <i class="fas fa-warehouse mr-1"></i> Almacén(es) <span class="text-muted font-weight-normal">(omite pagos)</span>
                     </label>
                     <select class="form-control form-control-sm" id="filtroAlmacen" multiple="multiple" style="width:100%;"></select>
+                </div>
+
+                <div class="form-group col-lg-3 col-md-6 col-12 mb-2">
+                    <label class="mb-1 small font-weight-bold" style="color: var(--corp-red);">
+                        <i class="fas fa-tags mr-1"></i> Grupo(s) de Artículo <span class="text-muted font-weight-normal">(omite pagos)</span>
+                    </label>
+                    <select class="form-control form-control-sm" id="filtroGrupoArticulo" multiple="multiple" style="width:100%;"></select>
                 </div>
             </div>
 
@@ -448,6 +464,7 @@
                         <th>Proveedor / Socio</th>
                         <th>Clave Art.</th>
                         <th>Artículo / Concepto</th>
+                        <th>Moneda</th>
                         <th>Cantidad</th>
                         <th>Costo</th>
                         <th>Precio</th>
@@ -603,7 +620,6 @@
 </div>
 
 <?= $this->endSection() ?>
-
 <?= $this->section('js') ?>
 <script>
     var tableMovimientos = null;
@@ -646,12 +662,19 @@
             closeOnSelect: false
         });
 
+        $('#filtroGrupoArticulo').select2({
+            placeholder: 'Todos los grupos (selecciona uno o varios)...',
+            allowClear: true,
+            closeOnSelect: false
+        });
+
         inicializarSelectProveedor();
         inicializarSelectArticulo();
         inicializarDataTable();
         inicializarControlesMapaRelaciones();
         cargarSucursales();
         cargarAlmacenes();
+        cargarGruposArticulos();
 
         // Checkboxes mutuamente excluyentes de conciliación
         $('.chk-conciliacion').on('change', function () {
@@ -681,8 +704,10 @@
             $('#filtroProveedor').val(null).trigger('change');
             $('#filtroArticulo').val(null).trigger('change');
             $('#filtroAlmacen').val(null).trigger('change');
+            $('#filtroGrupoArticulo').val(null).trigger('change');
             cargarSucursales();
             cargarAlmacenes();
+            cargarGruposArticulos();
         });
 
         $('#filtroSucursal').on('change', function () {
@@ -930,6 +955,28 @@
         });
     }
 
+    function cargarGruposArticulos() {
+        $.ajax({
+            url: "<?= site_url('admin/inventoryMovementsSAP/getItemGroupsAjax') ?>",
+            method: "POST",
+            dataType: "json",
+            data: {
+                idEmpresa: $('#idEmpresa').val(),
+                [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
+            },
+            success: function (res) {
+                if (res.token) $('.txt_csrfname').val(res.token);
+                var $grp = $('#filtroGrupoArticulo').empty();
+                if (res.itemGroups && res.itemGroups.length) {
+                    res.itemGroups.forEach(function (g) {
+                        $grp.append(new Option(g.text, g.id, false, false));
+                    });
+                }
+                $grp.val(null).trigger('change');
+            }
+        });
+    }
+
     function inicializarDataTable() {
         tableMovimientos = $('#tableMovimientos').DataTable({
             processing: true,
@@ -1025,6 +1072,24 @@
                 { data: 'ART_CLAVE', className: 'font-weight-bold text-dark' },
                 { data: 'ART_NOMBRE' },
                 {
+                    data: 'MONEDA_NOMBRE',
+                    className: 'text-center',
+                    render: function (d, type, row) {
+                        var label = d || row.MONEDA || 'Pesos (MXP)';
+                        if (type === 'sort' || type === 'type' || type === 'filter') return label;
+                        var cls  = 'badge-secondary';
+                        var icon = 'fa-money-bill';
+                        if (row.MONEDA_TIPO === 'USD') {
+                            cls  = 'badge-usd';
+                            icon = 'fa-dollar-sign';
+                        } else if (row.MONEDA_TIPO === 'MXP') {
+                            cls  = 'badge-mxp';
+                            icon = 'fa-coins';
+                        }
+                        return `<span class="badge ${cls} px-2 py-1"><i class="fas ${icon} mr-1"></i>${escHtml(label)}</span>`;
+                    }
+                },
+                {
                     data: 'MAD_CANT',
                     className: 'text-right font-weight-bold',
                     render: function (d, type, row) {
@@ -1079,18 +1144,19 @@
         }
 
         return {
-            idEmpresa:    $('#idEmpresa').val(),
-            bplId:        $('#filtroSucursal').val() || 'TODOS',
-            fechaIni:     $('#fechaIni').val(),
-            fechaFin:     $('#fechaFin').val(),
-            tipoDocs:     $('#filtroTipoDoc').val() || [],
-            almacenes:    $('#filtroAlmacen').val() || [],
-            articulos:    $('#filtroArticulo').val() || [],
-            proveedores:  $('#filtroProveedor').val() || [],
-            estatus:      $('#filtroEstatus').val() || 'TODOS',
-            folio:        $('#filtroFolio').val() || '',
-            cancelados:   $('#filtroCancelados').val() || 'N',
-            conciliacion: conciliacion
+            idEmpresa:       $('#idEmpresa').val(),
+            bplId:           $('#filtroSucursal').val() || 'TODOS',
+            fechaIni:        $('#fechaIni').val(),
+            fechaFin:        $('#fechaFin').val(),
+            tipoDocs:        $('#filtroTipoDoc').val() || [],
+            almacenes:       $('#filtroAlmacen').val() || [],
+            gruposArticulos: $('#filtroGrupoArticulo').val() || [],
+            articulos:       $('#filtroArticulo').val() || [],
+            proveedores:     $('#filtroProveedor').val() || [],
+            estatus:         $('#filtroEstatus').val() || 'TODOS',
+            folio:           $('#filtroFolio').val() || '',
+            cancelados:      $('#filtroCancelados').val() || 'N',
+            conciliacion:    conciliacion
         };
     }
 
