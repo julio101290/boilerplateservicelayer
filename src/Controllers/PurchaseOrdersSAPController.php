@@ -2609,7 +2609,7 @@ class PurchaseOrdersSAPController extends BaseController {
         $conn = $this->connectODBC($idEmpresa);
 
         try {
-            $rs = @odbc_exec($conn, "CALL \"SBO_RP_OrdenCompra\"({$docEntry})");
+            $rs = @odbc_exec($conn, "CALL \"SBO_RP_ORDENCOMPRA\"({$docEntry})");
             if (!$rs) {
                 throw new Exception('Error ejecutando SBO_RP_OrdenCompra: ' . odbc_errormsg($conn));
             }
