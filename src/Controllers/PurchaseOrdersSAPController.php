@@ -74,10 +74,7 @@ class PurchaseOrdersSAPController extends BaseController {
     }
 
     private function canViewAll(): bool {
-        return has_permission('purchaseOrdersSAP-view-all')
-                || has_permission('purchaseOrdersSAP-authorize')
-                || has_permission('poauth-permission')
-                || in_groups('super-admin');
+        return has_permission('purchaseOrdersSAP-view-all') || has_permission('purchaseOrdersSAP-authorize') || has_permission('poauth-permission') || in_groups('super-admin');
     }
 
     private function canCreateOrder(): bool {
@@ -89,15 +86,11 @@ class PurchaseOrdersSAPController extends BaseController {
     }
 
     private function canSendEmail(): bool {
-        return has_permission('purchaseOrdersSAP-send-email')
-                || has_permission('purchaseOrdersSAP-permission')
-                || in_groups('super-admin');
+        return has_permission('purchaseOrdersSAP-send-email') || has_permission('purchaseOrdersSAP-permission') || in_groups('super-admin');
     }
 
     private function canAuthorizeOrder(): bool {
-        return has_permission('purchaseOrdersSAP-authorize')
-                || has_permission('poauth-permission')
-                || in_groups('super-admin');
+        return has_permission('purchaseOrdersSAP-authorize') || has_permission('poauth-permission') || in_groups('super-admin');
     }
 
     // =========================================================================
@@ -216,6 +209,7 @@ class PurchaseOrdersSAPController extends BaseController {
      * Permite ver, imprimir PDF (con firma si U_Authorized='Y'), enviar por correo,
      * autorizar y consultar mapa de relaciones de cualquier OC existente en SAP.
      */
+
     /**
      * DataTable server-side EN VIVO directamente contra SAP HANA (OPOR).
      * Soporta consultas históricas (fechas opcionales), filtro por Origen (Web vs SAP Nativo),
@@ -1583,9 +1577,7 @@ class PurchaseOrdersSAPController extends BaseController {
 
             $conn = $this->connectODBC($idEmpresa);
             try {
-                $extraHead = ($baseType === 540000006)
-                        ? 'H."CardCode", H."CardName", H."GroupNum", H."PeyMethod",'
-                        : "'' AS \"CardCode\", '' AS \"CardName\", NULL AS \"GroupNum\", '' AS \"PeyMethod\",";
+                $extraHead = ($baseType === 540000006) ? 'H."CardCode", H."CardName", H."GroupNum", H."PeyMethod",' : "'' AS \"CardCode\", '' AS \"CardName\", NULL AS \"GroupNum\", '' AS \"PeyMethod\",";
 
                 $rsHead = odbc_exec($conn, "
                     SELECT
@@ -1894,11 +1886,11 @@ class PurchaseOrdersSAPController extends BaseController {
                     if ($rs) {
                         while ($it = odbc_fetch_array($rs)) {
                             $dims = implode(' / ', array_filter([
-                                trim($this->toUtf8($it['Project'] ?? '')),
-                                trim($this->toUtf8($it['OcrCode'] ?? '')),
-                                trim($this->toUtf8($it['OcrCode2'] ?? '')),
-                                trim($this->toUtf8($it['OcrCode3'] ?? '')),
-                            ])) ?: '-';
+                                        trim($this->toUtf8($it['Project'] ?? '')),
+                                        trim($this->toUtf8($it['OcrCode'] ?? '')),
+                                        trim($this->toUtf8($it['OcrCode2'] ?? '')),
+                                        trim($this->toUtf8($it['OcrCode3'] ?? '')),
+                                    ])) ?: '-';
 
                             $out[] = [
                                 'renglon' => $idx++,
@@ -2094,9 +2086,7 @@ class PurchaseOrdersSAPController extends BaseController {
                 if (!empty($prod['ocrCode3'])) {
                     $line['CostingCode3'] = trim((string) $prod['ocrCode3']);
                 }
-                if (in_array((int) ($prod['baseType'] ?? 0), [1470000113, 540000006], true)
-                        && (int) ($prod['baseEntry'] ?? 0) > 0
-                        && isset($prod['baseLine']) && $prod['baseLine'] !== '') {
+                if (in_array((int) ($prod['baseType'] ?? 0), [1470000113, 540000006], true) && (int) ($prod['baseEntry'] ?? 0) > 0 && isset($prod['baseLine']) && $prod['baseLine'] !== '') {
                     $line['BaseType'] = (int) $prod['baseType'];
                     $line['BaseEntry'] = (int) $prod['baseEntry'];
                     $line['BaseLine'] = (int) $prod['baseLine'];
@@ -2464,9 +2454,7 @@ class PurchaseOrdersSAPController extends BaseController {
             $sumSubTotal += (float) $ln['lineTotal'];
             $sumIva += (float) $ln['vatSum'];
 
-            $cantFmt = (floor((float) $ln['quantity']) == (float) $ln['quantity'])
-                    ? number_format((float) $ln['quantity'], 2)
-                    : rtrim(rtrim(number_format((float) $ln['quantity'], 4), '0'), '.');
+            $cantFmt = (floor((float) $ln['quantity']) == (float) $ln['quantity']) ? number_format((float) $ln['quantity'], 2) : rtrim(rtrim(number_format((float) $ln['quantity'], 4), '0'), '.');
 
             $filasPartidas .= '<tr>'
                     . '<td width="11%" align="right" style="font-size:7.6pt; border-left:0.5px solid #444444; border-right:0.5px solid #444444; border-bottom:0.3px solid #cccccc;">' . $cantFmt . '</td>'
@@ -2479,9 +2467,7 @@ class PurchaseOrdersSAPController extends BaseController {
         }
 
         // Badge cancelada
-        $badgeCancelada = ($hdr['canceled'] === 'Y')
-                ? '<table width="100%" cellpadding="2" cellspacing="0" border="0"><tr><td align="center" style="border:1px solid #c00000; color:#c00000; background-color:#fdecea; font-size:7.5pt; font-weight:bold;">CANCELADA EN SAP</td></tr></table>'
-                : '';
+        $badgeCancelada = ($hdr['canceled'] === 'Y') ? '<table width="100%" cellpadding="2" cellspacing="0" border="0"><tr><td align="center" style="border:1px solid #c00000; color:#c00000; background-color:#fdecea; font-size:7.5pt; font-weight:bold;">CANCELADA EN SAP</td></tr></table>' : '';
 
         $serieFolio = ($hdr['seriesName'] !== '' ? ($hdr['seriesName'] . '-') : '') . $hdr['docNum'];
 
@@ -3094,9 +3080,7 @@ class PurchaseOrdersSAPController extends BaseController {
             }
             $logBuilder->groupEnd();
 
-            $localLogs = ($idOrder > 0 || ($sapDocEntry > 0 && $idEmpresa > 0))
-                    ? $logBuilder->orderBy('id', 'DESC')->get()->getResultArray()
-                    : [];
+            $localLogs = ($idOrder > 0 || ($sapDocEntry > 0 && $idEmpresa > 0)) ? $logBuilder->orderBy('id', 'DESC')->get()->getResultArray() : [];
 
             foreach ($localLogs as &$l) {
                 $l['changes'] = !empty($l['changes_json']) ? json_decode($l['changes_json'], true) : null;
@@ -3769,42 +3753,46 @@ class PurchaseOrdersSAPController extends BaseController {
      * Configura el servicio Email de CodeIgniter 4 usando los datos SMTP de la empresa emisora
      * (EmpresasModel) con respaldo en app/Config/Email.php.
      */
-    private function configureCompanyEmail(array $datosEmpresa): array {
-        $defaultCfg = config('Email');
+    protected function configureCompanyEmail(array $datosEmpresa): array {
+        $emailConfig = config('Email');
         $email = \Config\Services::email();
 
-        $fromEmail = trim((string) ($datosEmpresa['correoElectronico'] ?? ($datosEmpresa['email'] ?? ($defaultCfg->fromEmail ?? ''))));
-        $fromName = trim((string) ($datosEmpresa['razonSocial'] ?? ($datosEmpresa['nombre'] ?? ($defaultCfg->fromName ?? ''))));
-        $host = trim((string) ($datosEmpresa['host'] ?? ($datosEmpresa['smtpHost'] ?? ($defaultCfg->SMTPHost ?? ''))));
-        $port = (int) ($datosEmpresa['puerto'] ?? ($datosEmpresa['port'] ?? ($datosEmpresa['smtpPort'] ?? ($defaultCfg->SMTPPort ?? 587))));
-        $user = trim((string) ($datosEmpresa['correoElectronico'] ?? ($datosEmpresa['smtpUser'] ?? ($defaultCfg->SMTPUser ?? ''))));
-        $pass = (string) ($datosEmpresa['pass'] ?? ($datosEmpresa['password'] ?? ($datosEmpresa['smtpPass'] ?? ($defaultCfg->SMTPPass ?? ''))));
-        $crypto = strtolower(trim((string) ($datosEmpresa['smptSecurity'] ?? ($datosEmpresa['smtpSecurity'] ?? ($datosEmpresa['SMTPCrypto'] ?? ($defaultCfg->SMTPCrypto ?? 'tls'))))));
+        $host = trim((string) ($datosEmpresa['host'] ?? $datosEmpresa['smtpHost'] ?? $datosEmpresa['SMTPHost'] ?? $emailConfig->SMTPHost ?? ''));
+        $port = (int) ($datosEmpresa['port'] ?? $datosEmpresa['smtpPort'] ?? $datosEmpresa['SMTPPort'] ?? $emailConfig->SMTPPort ?? 587);
+        $user = trim((string) ($datosEmpresa['email'] ?? $datosEmpresa['smtpUser'] ?? $datosEmpresa['SMTPUser'] ?? $datosEmpresa['correoElectronico'] ?? $emailConfig->SMTPUser ?? ''));
+        $pass = (string) ($datosEmpresa['pass'] ?? $datosEmpresa['smtpPass'] ?? $datosEmpresa['SMTPPass'] ?? $datosEmpresa['contraCorreo'] ?? $emailConfig->SMTPPass ?? '');
+        $crypto = strtolower(trim((string) ($datosEmpresa['smptSecurity'] ?? $datosEmpresa['smtpSecurity'] ?? $datosEmpresa['SMTPCrypto'] ?? $emailConfig->SMTPCrypto ?? 'tls')));
 
-        if ($crypto === 'none' || $crypto === 'ninguno') {
+        if ($crypto === 'none' || $crypto === 'ninguna') {
             $crypto = '';
         }
 
-        $config = [
-            'protocol' => $host !== '' ? 'smtp' : ($defaultCfg->protocol ?? 'smtp'),
-            'SMTPHost' => $host,
-            'SMTPUser' => $user,
-            'SMTPPass' => $pass,
-            'SMTPPort' => $port > 0 ? $port : 587,
-            'SMTPCrypto' => $crypto,
-            'SMTPTimeout' => 30,
+        $fromEmail = trim((string) ($datosEmpresa['correoElectronico'] ?? $datosEmpresa['email'] ?? $user ?: ($emailConfig->fromEmail ?? '')));
+        $fromName = trim((string) ($datosEmpresa['razonSocial'] ?? $datosEmpresa['nombre'] ?? $emailConfig->fromName ?? 'Compras'));
+
+        $configInit = [
+            'protocol' => $host !== '' ? 'smtp' : ($emailConfig->protocol ?? 'mail'),
             'mailType' => 'html',
             'charset' => 'UTF-8',
+            'wordWrap' => true,
             'newline' => "\r\n",
             'CRLF' => "\r\n",
-            'wordWrap' => true,
         ];
 
-        $email->clear(true);
-        $email->initialize($config);
+        if ($host !== '') {
+            $configInit['SMTPHost'] = $host;
+            $configInit['SMTPPort'] = $port > 0 ? $port : 587;
+            $configInit['SMTPUser'] = $user;
+            $configInit['SMTPPass'] = $pass;
+            $configInit['SMTPCrypto'] = $crypto;
+            $configInit['SMTPTimeout'] = (int) ($emailConfig->SMTPTimeout ?? 15);
+        }
 
-        if ($fromEmail !== '') {
-            $email->setFrom($fromEmail, $fromName ?: $fromEmail);
+        $email->initialize($configInit);
+        $email->clear(true);
+
+        if ($fromEmail !== '' && filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+            $email->setFrom($fromEmail, $fromName);
         }
 
         return [
