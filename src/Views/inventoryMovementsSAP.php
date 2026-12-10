@@ -107,7 +107,7 @@
     .rel-map-wrapper {
         position: relative;
         overflow: auto;
-        height: 520px;
+        height: 540px;
         background-color: #f4f6f9;
         background-image: radial-gradient(#d5dce4 1px, transparent 1px);
         background-size: 20px 20px;
@@ -139,7 +139,7 @@
     .rel-node-card,
     .rel-group-card {
         position: absolute;
-        width: 245px;
+        width: 265px;
         background: #ffffff;
         border: 2px solid #cfd6df;
         border-radius: 7px;
@@ -182,8 +182,16 @@
     }
     .rel-node-body {
         padding: 7px 9px;
-        font-size: 0.75rem;
+        font-size: 0.74rem;
         line-height: 1.38;
+    }
+    .rel-fx-box {
+        background-color: #f0fdf4;
+        border: 1px solid #bbf7d0;
+        border-radius: 4px;
+        padding: 3px 6px;
+        margin: 4px 0;
+        font-size: 0.71rem;
     }
 
     /* Log de Modificaciones (Timeline ADOC/ADO1 y Pagos AJDT) */
@@ -251,9 +259,14 @@
         <div class="info-box shadow-sm">
             <span class="info-box-icon bg-success"><i class="fas fa-dollar-sign"></i></span>
             <div class="info-box-content">
-                <span class="info-box-text font-weight-bold text-success">Importe Total</span>
+                <span class="info-box-text font-weight-bold text-success">Importe Total (MXP)</span>
                 <span class="info-box-number h5 mb-0 text-success" id="kpiImporte">$ 0.00</span>
-                <small class="text-muted">Subtotal líneas y pagos consultados</small>
+                <small class="text-muted">
+                    Subtotal líneas y pagos
+                    <span id="kpiImporteFcWrap" class="text-success font-weight-bold d-none">
+                        | ME: <span id="kpiImporteFc">$ 0.00</span>
+                    </span>
+                </small>
             </div>
         </div>
     </div>
@@ -476,10 +489,12 @@
                         <th>Artículo / Concepto</th>
                         <th>Grupo Art.</th>
                         <th>Moneda</th>
+                        <th>Tipo Cambio</th>
                         <th>Cantidad</th>
                         <th>Costo</th>
                         <th>Precio</th>
-                        <th>Importe</th>
+                        <th>Importe (MXP)</th>
+                        <th>Importe (USD/ME)</th>
                         <th>Referencia</th>
                     </tr>
                 </thead>
@@ -631,24 +646,24 @@
 </div>
 
 <?= $this->endSection() ?>
-
 <?= $this->section('js') ?>
 <script>
     var tableMovimientos = null;
     var currentDetailRef = null;
-    var currentLogRef = null;
+    var currentLogRef    = null;
 
     var relMapState = {
         rawNodes: [],
         rawEdges: [],
+        localCurrency: 'MXP',
         visibleItems: [],
         visibleEdges: [],
         positions: {},
         expandedGroups: {},
         groupThreshold: 4,
         zoom: 1,
-        canvasW: 1100,
-        canvasH: 520,
+        canvasW: 1150,
+        canvasH: 540,
         rafId: null
     };
 
@@ -727,8 +742,7 @@
         });
 
         $('#filtroFolio').on('keypress', function (e) {
-            if (e.which === 13)
-                consultarMovimientos();
+            if (e.which === 13) consultarMovimientos();
         });
 
         $('#btnExportPdf').on('click', function () {
@@ -741,90 +755,82 @@
 
         // Clic en fila -> abre Mapa de Relaciones
         $('#tableMovimientos tbody').on('click', 'tr', function (e) {
-            if ($(e.target).closest('button').length)
-                return;
+            if ($(e.target).closest('button').length) return;
             var rowData = tableMovimientos.row(this).data();
-            if (!rowData)
-                return;
+            if (!rowData) return;
             abrirMapaRelaciones(
-                    rowData.ObjType,
-                    rowData.DocEntry,
-                    rowData.TransId || 0,
-                    rowData.CardCode || '',
-                    `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
-                    );
+                rowData.ObjType,
+                rowData.DocEntry,
+                rowData.TransId || 0,
+                rowData.CardCode || '',
+                `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
+            );
         });
 
         $('#tableMovimientos tbody').on('click', '.btn-ver-mapa', function (e) {
             e.stopPropagation();
             var rowData = tableMovimientos.row($(this).closest('tr')).data();
-            if (!rowData)
-                return;
+            if (!rowData) return;
             abrirMapaRelaciones(
-                    rowData.ObjType,
-                    rowData.DocEntry,
-                    rowData.TransId || 0,
-                    rowData.CardCode || '',
-                    `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
-                    );
+                rowData.ObjType,
+                rowData.DocEntry,
+                rowData.TransId || 0,
+                rowData.CardCode || '',
+                `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
+            );
         });
 
         $('#tableMovimientos tbody').on('click', '.btn-ver-detalle', function (e) {
             e.stopPropagation();
             var rowData = tableMovimientos.row($(this).closest('tr')).data();
-            if (!rowData)
-                return;
+            if (!rowData) return;
             abrirDetalleDocumento(rowData.ObjType, rowData.DocEntry, rowData.TransId || 0);
         });
 
         $('#tableMovimientos tbody').on('click', '.btn-ver-log', function (e) {
             e.stopPropagation();
             var rowData = tableMovimientos.row($(this).closest('tr')).data();
-            if (!rowData)
-                return;
+            if (!rowData) return;
             abrirLogModificaciones(
-                    rowData.ObjType,
-                    rowData.DocEntry,
-                    rowData.TransId || 0,
-                    rowData.CardCode || '',
-                    `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
-                    );
+                rowData.ObjType,
+                rowData.DocEntry,
+                rowData.TransId || 0,
+                rowData.CardCode || '',
+                `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
+            );
         });
 
         // Navegación cruzada entre modales
         $('#btnAbrirMapaDesdeDetalle').on('click', function () {
-            if (!currentDetailRef)
-                return;
+            if (!currentDetailRef) return;
             $('#modalDocDetail').modal('hide');
             setTimeout(function () {
                 abrirMapaRelaciones(
-                        currentDetailRef.objType,
-                        currentDetailRef.docEntry,
-                        currentDetailRef.transId,
-                        currentDetailRef.cardCode,
-                        currentDetailRef.label
-                        );
+                    currentDetailRef.objType,
+                    currentDetailRef.docEntry,
+                    currentDetailRef.transId,
+                    currentDetailRef.cardCode,
+                    currentDetailRef.label
+                );
             }, 220);
         });
 
         $('#btnAbrirLogDesdeDetalle').on('click', function () {
-            if (!currentDetailRef)
-                return;
+            if (!currentDetailRef) return;
             $('#modalDocDetail').modal('hide');
             setTimeout(function () {
                 abrirLogModificaciones(
-                        currentDetailRef.objType,
-                        currentDetailRef.docEntry,
-                        currentDetailRef.transId,
-                        currentDetailRef.cardCode,
-                        currentDetailRef.label
-                        );
+                    currentDetailRef.objType,
+                    currentDetailRef.docEntry,
+                    currentDetailRef.transId,
+                    currentDetailRef.cardCode,
+                    currentDetailRef.label
+                );
             }, 220);
         });
 
         $('#btnAbrirDetalleDesdeLog').on('click', function () {
-            if (!currentLogRef)
-                return;
+            if (!currentLogRef) return;
             $('#modalChangeLog').modal('hide');
             setTimeout(function () {
                 abrirDetalleDocumento(currentLogRef.objType, currentLogRef.docEntry, currentLogRef.transId);
@@ -832,17 +838,16 @@
         });
 
         $('#btnAbrirMapaDesdeLog').on('click', function () {
-            if (!currentLogRef)
-                return;
+            if (!currentLogRef) return;
             $('#modalChangeLog').modal('hide');
             setTimeout(function () {
                 abrirMapaRelaciones(
-                        currentLogRef.objType,
-                        currentLogRef.docEntry,
-                        currentLogRef.transId,
-                        currentLogRef.cardCode,
-                        currentLogRef.label
-                        );
+                    currentLogRef.objType,
+                    currentLogRef.docEntry,
+                    currentLogRef.transId,
+                    currentLogRef.cardCode,
+                    currentLogRef.label
+                );
             }, 220);
         });
 
@@ -862,26 +867,25 @@
     function fmtMoney(val, dec) {
         var d = (typeof dec === 'number') ? dec : 2;
         var n = parseFloat(val || 0);
-        return '$ ' + n.toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+        return '$ ' + n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
     }
 
     function fmtNum(val, dec) {
         var d = (typeof dec === 'number') ? dec : 2;
         var n = parseFloat(val || 0);
-        return n.toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+        return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
     }
 
     function escHtml(str) {
         return String(str || '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
     }
 
     function actualizarToken(resOrXhr) {
-        if (!resOrXhr)
-            return;
+        if (!resOrXhr) return;
         if (resOrXhr.token) {
             $('.txt_csrfname').val(resOrXhr.token);
         } else if (resOrXhr.responseJSON && resOrXhr.responseJSON.token) {
@@ -915,7 +919,7 @@
                     };
                 },
                 processResults: function (data) {
-                    return {results: data.results || []};
+                    return { results: data.results || [] };
                 },
                 cache: true
             }
@@ -939,7 +943,7 @@
                     };
                 },
                 processResults: function (data) {
-                    return {results: data.results || []};
+                    return { results: data.results || [] };
                 },
                 cache: true
             }
@@ -1051,8 +1055,8 @@
                     render: function (d, type, row) {
                         var hasLog = LOG_SUPPORTED_TYPES.indexOf(String(row.ObjType)) !== -1;
                         var logBtn = hasLog
-                                ? `<button type="button" class="btn btn-outline-info btn-xs btn-ver-log" title="Log de Modificaciones"><i class="fas fa-history"></i></button>`
-                                : `<button type="button" class="btn btn-outline-secondary btn-xs" disabled title="Sin log disponible"><i class="fas fa-history"></i></button>`;
+                            ? `<button type="button" class="btn btn-outline-info btn-xs btn-ver-log" title="Log de Modificaciones"><i class="fas fa-history"></i></button>`
+                            : `<button type="button" class="btn btn-outline-secondary btn-xs" disabled title="Sin log disponible"><i class="fas fa-history"></i></button>`;
                         return `
                             <div class="btn-group btn-group-xs">
                                 <button type="button" class="btn btn-outline-danger btn-xs btn-ver-mapa" title="Mapa de Relaciones">
@@ -1078,14 +1082,14 @@
                         return `<span class="font-weight-bold text-dark"><i class="fas fa-store text-muted mr-1"></i>${escHtml(d || 'Sin Sucursal')}</span>`;
                     }
                 },
-                {data: 'ALM_CLAVE', className: 'text-center font-weight-bold'},
-                {data: 'ALM_NOMBRE'},
-                {data: 'MAE_FOLIO', className: 'text-center font-weight-bold'},
+                { data: 'ALM_CLAVE', className: 'text-center font-weight-bold' },
+                { data: 'ALM_NOMBRE' },
+                { data: 'MAE_FOLIO', className: 'text-center font-weight-bold' },
                 {
                     data: 'MAE_ESTATUS',
                     className: 'text-center',
                     render: function (d) {
-                        var map = {'ABIERTO': 'warning', 'CERRADO': 'success', 'CANCELADO': 'dark'};
+                        var map = { 'ABIERTO': 'warning', 'CERRADO': 'success', 'CANCELADO': 'dark' };
                         return `<span class="badge badge-${map[d] || 'secondary'}">${escHtml(d)}</span>`;
                     }
                 },
@@ -1108,19 +1112,18 @@
                         return `<span class="text-muted small" title="Documento no conciliable en cuenta de socio">N/A</span>`;
                     }
                 },
-                {data: 'MAE_FECHA', className: 'text-center'},
+                { data: 'MAE_FECHA', className: 'text-center' },
                 {
                     data: null,
                     render: function (d, type, row) {
-                        if (!row.CardCode && !row.CardName)
-                            return '<span class="text-muted">-</span>';
+                        if (!row.CardCode && !row.CardName) return '<span class="text-muted">-</span>';
                         return row.CardCode
-                                ? `<b>${escHtml(row.CardCode)}</b> - ${escHtml(row.CardName)}`
-                                : escHtml(row.CardName);
+                            ? `<b>${escHtml(row.CardCode)}</b> - ${escHtml(row.CardName)}`
+                            : escHtml(row.CardName);
                     }
                 },
-                {data: 'ART_CLAVE', className: 'font-weight-bold text-dark'},
-                {data: 'ART_NOMBRE'},
+                { data: 'ART_CLAVE', className: 'font-weight-bold text-dark' },
+                { data: 'ART_NOMBRE' },
                 {
                     data: 'GRUPO_ART',
                     render: function (d, type, row) {
@@ -1141,39 +1144,37 @@
                     className: 'text-center',
                     render: function (d, type, row) {
                         var label = d || row.MONEDA || 'Pesos (MXP)';
-                        if (type === 'sort' || type === 'type' || type === 'filter')
-                            return label;
+                        if (type === 'sort' || type === 'type' || type === 'filter') return label;
 
-                        var cls = 'badge-cur-other';
+                        var cls  = 'badge-cur-other';
                         var icon = 'fa-globe';
                         if (row.MONEDA_TIPO === 'USD') {
-                            cls = 'badge-usd';
+                            cls  = 'badge-usd';
                             icon = 'fa-dollar-sign';
                         } else if (row.MONEDA_TIPO === 'MXP') {
-                            cls = 'badge-mxp';
+                            cls  = 'badge-mxp';
                             icon = 'fa-coins';
                         }
-
-                        var tipParts = [];
+                        return `<span class="badge ${cls} px-2 py-1"><i class="fas ${icon} mr-1"></i>${escHtml(label)}</span>`;
+                    }
+                },
+                {
+                    data: 'TIPO_CAMBIO',
+                    className: 'text-right',
+                    render: function (d, type, row) {
+                        var tc = parseFloat(d || 1);
+                        if (type === 'sort' || type === 'type') return tc;
                         if (row.MONEDA_TIPO !== 'MXP') {
-                            if (parseFloat(row.TIPO_CAMBIO || 0) > 0 && Math.abs(parseFloat(row.TIPO_CAMBIO) - 1) > 0.0001) {
-                                tipParts.push(`T.C.: ${fmtNum(row.TIPO_CAMBIO, 4)}`);
-                            }
-                            if (Math.abs(parseFloat(row.IMPORTE_FC || 0)) > 0.005) {
-                                tipParts.push(`Importe ME: ${fmtMoney(row.IMPORTE_FC, 2)} ${row.MONEDA || ''}`);
-                            }
+                            return `<span class="font-weight-bold text-dark">${fmtNum(tc, 4)}</span>`;
                         }
-                        var tipAttr = tipParts.length ? ` title="${escHtml(tipParts.join(' | '))}"` : '';
-
-                        return `<span class="badge ${cls} px-2 py-1"${tipAttr}><i class="fas ${icon} mr-1"></i>${escHtml(label)}</span>`;
+                        return `<span class="text-muted">1.0000</span>`;
                     }
                 },
                 {
                     data: 'MAD_CANT',
                     className: 'text-right font-weight-bold',
                     render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type')
-                            return parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
                         if (row.ObjType === '46' || row.ObjType === '24') {
                             return `<span class="text-muted">-</span>`;
                         }
@@ -1184,8 +1185,7 @@
                     data: 'MAD_COSTO',
                     className: 'text-right text-info',
                     render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type')
-                            return parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
                         if (row.ObjType === '46' || row.ObjType === '24') {
                             return `<span class="text-muted">-</span>`;
                         }
@@ -1196,29 +1196,34 @@
                     data: 'MAD_PRECIO',
                     className: 'text-right text-primary',
                     render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type')
-                            return parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
                         if (row.ObjType === '46' || row.ObjType === '24') {
-                            return `${fmtNum(d, 2)} <small class="text-muted">${escHtml(row.MONEDA || row.UNIDAD)}</small>`;
+                            return `${fmtNum(d, 2)} <small class="text-muted">MXP</small>`;
                         }
                         return fmtNum(d, 5);
                     }
                 },
                 {
                     data: 'IMPORTE',
-                    className: 'text-right font-weight-bold text-success',
-                    render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type')
-                            return parseFloat(d || 0);
-                        var impFc = parseFloat(row.IMPORTE_FC || 0);
-                        if (row.MONEDA_TIPO !== 'MXP' && Math.abs(impFc) > 0.005) {
-                            var tip = `Moneda Extranjera: ${fmtMoney(impFc, 2)} ${row.MONEDA || ''} (T.C. ${fmtNum(row.TIPO_CAMBIO || 1, 4)})`;
-                            return `<span title="${escHtml(tip)}">${fmtNum(d, 2)}</span>`;
-                        }
+                    className: 'text-right font-weight-bold text-dark',
+                    render: function (d, type) {
+                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
                         return fmtNum(d, 2);
                     }
                 },
-                {data: 'Referencia'}
+                {
+                    data: 'IMPORTE_FC',
+                    className: 'text-right font-weight-bold',
+                    render: function (d, type, row) {
+                        var fc = parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type') return fc;
+                        if (row.MONEDA_TIPO !== 'MXP' && Math.abs(fc) > 0.005) {
+                            return `<span class="text-success">${fmtNum(fc, 2)} <small>${escHtml(row.MONEDA || 'USD')}</small></span>`;
+                        }
+                        return `<span class="text-muted">-</span>`;
+                    }
+                },
+                { data: 'Referencia' }
             ]
         });
     }
@@ -1232,19 +1237,19 @@
         }
 
         return {
-            idEmpresa: $('#idEmpresa').val(),
-            bplId: $('#filtroSucursal').val() || 'TODOS',
-            fechaIni: $('#fechaIni').val(),
-            fechaFin: $('#fechaFin').val(),
-            tipoDocs: $('#filtroTipoDoc').val() || [],
-            almacenes: $('#filtroAlmacen').val() || [],
+            idEmpresa:       $('#idEmpresa').val(),
+            bplId:           $('#filtroSucursal').val() || 'TODOS',
+            fechaIni:        $('#fechaIni').val(),
+            fechaFin:        $('#fechaFin').val(),
+            tipoDocs:        $('#filtroTipoDoc').val() || [],
+            almacenes:       $('#filtroAlmacen').val() || [],
             gruposArticulos: $('#filtroGrupoArticulo').val() || [],
-            articulos: $('#filtroArticulo').val() || [],
-            proveedores: $('#filtroProveedor').val() || [],
-            estatus: $('#filtroEstatus').val() || 'TODOS',
-            folio: $('#filtroFolio').val() || '',
-            cancelados: $('#filtroCancelados').val() || 'N',
-            conciliacion: conciliacion
+            articulos:       $('#filtroArticulo').val() || [],
+            proveedores:     $('#filtroProveedor').val() || [],
+            estatus:         $('#filtroEstatus').val() || 'TODOS',
+            folio:           $('#filtroFolio').val() || '',
+            cancelados:      $('#filtroCancelados').val() || 'N',
+            conciliacion:    conciliacion
         };
     }
 
@@ -1276,6 +1281,14 @@
                 $('#kpiCosto').text(fmtMoney(k.totalCosto, 2));
                 $('#kpiImporte').text(fmtMoney(k.totalImporte, 2));
 
+                if (parseFloat(k.totalImporteFc || 0) > 0.005) {
+                    $('#kpiImporteFc').text(fmtMoney(k.totalImporteFc, 2));
+                    $('#kpiImporteFcWrap').removeClass('d-none');
+                } else {
+                    $('#kpiImporteFc').text('$ 0.00');
+                    $('#kpiImporteFcWrap').addClass('d-none');
+                }
+
                 if (res.truncated) {
                     $('#alertTruncated').removeClass('d-none');
                 } else {
@@ -1298,7 +1311,7 @@
     }
 
     /* =========================================================================
-     * MOTOR INTERACTIVO DEL MAPA DE RELACIONES
+     * MOTOR INTERACTIVO DEL MAPA DE RELACIONES (MXP + USD/ME + TIPO DE CAMBIO)
      * ========================================================================= */
     function inicializarControlesMapaRelaciones() {
         $('#btnRelExpandAll').on('click', function () {
@@ -1320,15 +1333,9 @@
             reconstruirMapaRelaciones();
         });
 
-        $('#btnRelZoomIn').on('click', function () {
-            aplicarZoomMapa(relMapState.zoom + 0.15);
-        });
-        $('#btnRelZoomOut').on('click', function () {
-            aplicarZoomMapa(relMapState.zoom - 0.15);
-        });
-        $('#btnRelZoomReset').on('click', function () {
-            aplicarZoomMapa(1);
-        });
+        $('#btnRelZoomIn').on('click', function () { aplicarZoomMapa(relMapState.zoom + 0.15); });
+        $('#btnRelZoomOut').on('click', function () { aplicarZoomMapa(relMapState.zoom - 0.15); });
+        $('#btnRelZoomReset').on('click', function () { aplicarZoomMapa(1); });
 
         $('#btnRelFullscreen').on('click', function () {
             var $dlg = $('#modalRelMapDialog');
@@ -1340,24 +1347,21 @@
 
         var panning = false, panStartX = 0, panStartY = 0, panScrollL = 0, panScrollT = 0;
         $('#relMapWrapper').on('mousedown', function (e) {
-            if ($(e.target).closest('.rel-node-card, .rel-group-card').length)
-                return;
+            if ($(e.target).closest('.rel-node-card, .rel-group-card').length) return;
             panning = true;
             $(this).addClass('is-panning');
-            panStartX = e.clientX;
-            panStartY = e.clientY;
+            panStartX  = e.clientX;
+            panStartY  = e.clientY;
             panScrollL = this.scrollLeft;
             panScrollT = this.scrollTop;
         });
 
         $(document).on('mousemove.relpan', function (e) {
-            if (!panning)
-                return;
+            if (!panning) return;
             var w = document.getElementById('relMapWrapper');
-            if (!w)
-                return;
+            if (!w) return;
             w.scrollLeft = panScrollL - (e.clientX - panStartX);
-            w.scrollTop = panScrollT - (e.clientY - panStartY);
+            w.scrollTop  = panScrollT - (e.clientY - panStartY);
         }).on('mouseup.relpan', function () {
             if (panning) {
                 panning = false;
@@ -1414,10 +1418,10 @@
             dataType: "json",
             data: {
                 idEmpresa: $('#idEmpresa').val(),
-                objType: objType,
-                docEntry: docEntry,
-                transId: transId || 0,
-                cardCode: cardCode || '',
+                objType:   objType,
+                docEntry:  docEntry,
+                transId:   transId || 0,
+                cardCode:  cardCode || '',
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
@@ -1430,11 +1434,12 @@
                     return;
                 }
 
-                relMapState.rawNodes = res.map.nodes || [];
-                relMapState.rawEdges = res.map.edges || [];
-                relMapState.positions = {};
+                relMapState.rawNodes       = res.map.nodes || [];
+                relMapState.rawEdges       = res.map.edges || [];
+                relMapState.localCurrency  = res.map.localCurrency || 'MXP';
+                relMapState.positions      = {};
                 relMapState.expandedGroups = {};
-                relMapState.zoom = 1;
+                relMapState.zoom           = 1;
                 $('#btnRelZoomReset').text('100%');
 
                 reconstruirMapaRelaciones();
@@ -1462,38 +1467,43 @@
         var buckets = {};
         nodes.forEach(function (n) {
             var gk = `grp_${n.stage || 5}_${n.objType}_${n.isReserve ? 'R' : 'N'}`;
-            if (!buckets[gk])
-                buckets[gk] = [];
+            if (!buckets[gk]) buckets[gk] = [];
             buckets[gk].push(n);
         });
 
-        var visibleItems = [];
+        var visibleItems   = [];
         var nodeToVisualId = {};
 
         Object.keys(buckets).forEach(function (gk) {
-            var list = buckets[gk];
+            var list       = buckets[gk];
             var isExpanded = !!relMapState.expandedGroups[gk];
 
             if (list.length > relMapState.groupThreshold && !isExpanded) {
-                var currentNodes = list.filter(function (n) {
-                    return n.isCurrent;
-                });
-                var otherNodes = list.filter(function (n) {
-                    return !n.isCurrent;
-                });
+                var currentNodes = list.filter(function (n) { return n.isCurrent; });
+                var otherNodes   = list.filter(function (n) { return !n.isCurrent; });
 
                 currentNodes.forEach(function (n) {
-                    visibleItems.push({kind: 'node', id: n.id, stage: n.stage || 5, groupKey: gk, data: n});
+                    visibleItems.push({ kind: 'node', id: n.id, stage: n.stage || 5, groupKey: gk, data: n });
                     nodeToVisualId[n.id] = n.id;
                 });
 
                 if (otherNodes.length > 0) {
-                    var sumTotal = 0, sumSaldo = 0;
+                    var sumTotal = 0, sumSaldo = 0, sumTotalFc = 0, sumSaldoFc = 0;
+                    var hasForeign = false;
+                    var fxCodes = {};
+
                     otherNodes.forEach(function (n) {
                         sumTotal += parseFloat(n.total || 0);
                         sumSaldo += parseFloat(n.saldo || 0);
+                        if (n.isForeign) {
+                            hasForeign = true;
+                            sumTotalFc += parseFloat(n.totalFc || 0);
+                            sumSaldoFc += parseFloat(n.saldoFc || 0);
+                            fxCodes[n.moneda || 'USD'] = true;
+                        }
                     });
 
+                    var fxKeys = Object.keys(fxCodes);
                     var sample = otherNodes[0];
                     visibleItems.push({
                         kind: 'group',
@@ -1504,9 +1514,13 @@
                         tipo: sample.tipo,
                         badge: sample.badge,
                         icon: sample.icon,
-                        moneda: sample.moneda || 'MXP',
+                        monedaLocal: sample.monedaLocal || relMapState.localCurrency || 'MXP',
+                        hasForeign: hasForeign,
+                        fxLabel: fxKeys.length === 1 ? fxKeys[0] : 'ME',
                         sumTotal: sumTotal,
                         sumSaldo: sumSaldo,
+                        sumTotalFc: sumTotalFc,
+                        sumSaldoFc: sumSaldoFc,
                         items: otherNodes
                     });
 
@@ -1532,17 +1546,15 @@
         var edgeAgg = {};
         edges.forEach(function (e) {
             var vFrom = nodeToVisualId[e.from];
-            var vTo = nodeToVisualId[e.to];
-            if (!vFrom || !vTo || vFrom === vTo)
-                return;
+            var vTo   = nodeToVisualId[e.to];
+            if (!vFrom || !vTo || vFrom === vTo) return;
 
             var sig = `${vFrom}=>${vTo}|${e.type}`;
             if (!edgeAgg[sig]) {
-                edgeAgg[sig] = {from: vFrom, to: vTo, type: e.type, labels: [], count: 0};
+                edgeAgg[sig] = { from: vFrom, to: vTo, type: e.type, labels: [], count: 0 };
             }
             edgeAgg[sig].count++;
-            if (e.label)
-                edgeAgg[sig].labels.push(e.label);
+            if (e.label) edgeAgg[sig].labels.push(e.label);
         });
 
         var visibleEdges = Object.keys(edgeAgg).map(function (sig) {
@@ -1561,26 +1573,23 @@
         var byStage = {};
         visibleItems.forEach(function (it) {
             var st = it.stage || 5;
-            if (!byStage[st])
-                byStage[st] = [];
+            if (!byStage[st]) byStage[st] = [];
             byStage[st].push(it);
         });
 
-        var cardW = 245, cardH = 152, gapX = 95, gapY = 26, subGapX = 28;
+        var cardW = 265, cardH = 198, gapX = 105, gapY = 26, subGapX = 28;
         var maxRowsPerSubCol = 5;
         var cursorX = 32;
-        var maxY = 460;
+        var maxY = 500;
 
-        Object.keys(byStage).map(Number).sort(function (a, b) {
-            return a - b;
-        }).forEach(function (st) {
-            var colItems = byStage[st];
+        Object.keys(byStage).map(Number).sort(function (a, b) { return a - b; }).forEach(function (st) {
+            var colItems   = byStage[st];
             var numSubCols = Math.max(1, Math.ceil(colItems.length / maxRowsPerSubCol));
             var rowsPerCol = Math.ceil(colItems.length / numSubCols);
 
             colItems.forEach(function (it, idx) {
                 var subCol = Math.floor(idx / rowsPerCol);
-                var row = idx % rowsPerCol;
+                var row    = idx % rowsPerCol;
 
                 if (!relMapState.positions[it.id]) {
                     relMapState.positions[it.id] = {
@@ -1589,21 +1598,18 @@
                     };
                 }
                 var pos = relMapState.positions[it.id];
-                if (pos.y + cardH + 60 > maxY)
-                    maxY = pos.y + cardH + 60;
+                if (pos.y + cardH + 60 > maxY) maxY = pos.y + cardH + 60;
             });
 
             cursorX += numSubCols * cardW + (numSubCols - 1) * subGapX + gapX;
         });
 
-        var maxX = Math.max(1050, cursorX + 40);
+        var maxX = Math.max(1100, cursorX + 40);
         visibleItems.forEach(function (it) {
             var p = relMapState.positions[it.id];
             if (p) {
-                if (p.x + cardW + 80 > maxX)
-                    maxX = p.x + cardW + 80;
-                if (p.y + cardH + 80 > maxY)
-                    maxY = p.y + cardH + 80;
+                if (p.x + cardW + 80 > maxX) maxX = p.x + cardW + 80;
+                if (p.y + cardH + 80 > maxY) maxY = p.y + cardH + 80;
             }
         });
 
@@ -1619,6 +1625,23 @@
             var $el;
 
             if (it.kind === 'group') {
+                var grpFxHtml = '';
+                if (it.hasForeign) {
+                    grpFxHtml = `
+                        <div class="rel-fx-box">
+                            <div class="d-flex justify-content-between text-success">
+                                <span>Suma (${escHtml(it.fxLabel)}):</span>
+                                <b>${fmtMoney(it.sumTotalFc)} ${escHtml(it.fxLabel)}</b>
+                            </div>
+                            ${Math.abs(it.sumSaldoFc) > 0.005 ? `
+                            <div class="d-flex justify-content-between">
+                                <span class="text-muted">Saldo (${escHtml(it.fxLabel)}):</span>
+                                <b class="text-danger">${fmtMoney(it.sumSaldoFc)} ${escHtml(it.fxLabel)}</b>
+                            </div>` : ''}
+                        </div>
+                    `;
+                }
+
                 $el = $(`
                     <div class="rel-group-card" data-visual-id="${escHtml(it.id)}" style="left:${pos.x}px; top:${pos.y}px;">
                         <div class="rel-node-header badge-${escHtml(it.badge || 'secondary')}">
@@ -1628,12 +1651,13 @@
                         <div class="rel-node-body">
                             <div class="text-muted mb-1"><b>${it.count} documentos agrupados</b></div>
                             <div class="d-flex justify-content-between">
-                                <span class="text-muted">Suma Total:</span>
-                                <b>${fmtMoney(it.sumTotal)}</b>
+                                <span class="text-muted">Suma (${escHtml(it.monedaLocal)}):</span>
+                                <b>${fmtMoney(it.sumTotal)} ${escHtml(it.monedaLocal)}</b>
                             </div>
+                            ${grpFxHtml}
                             <div class="d-flex justify-content-between">
-                                <span class="text-muted">Suma Saldo:</span>
-                                <span class="${it.sumSaldo > 0.005 ? 'text-danger font-weight-bold' : 'text-muted'}">${fmtMoney(it.sumSaldo)}</span>
+                                <span class="text-muted">Saldo (${escHtml(it.monedaLocal)}):</span>
+                                <span class="${it.sumSaldo > 0.005 ? 'text-danger font-weight-bold' : 'text-muted'}">${fmtMoney(it.sumSaldo)} ${escHtml(it.monedaLocal)}</span>
                             </div>
                             <div class="mt-2 pt-1 border-top text-center">
                                 <button type="button" class="btn btn-xs btn-corp-red btn-block btn-expand-group" data-gk="${escHtml(it.groupKey)}">
@@ -1651,20 +1675,65 @@
                     reconstruirMapaRelaciones();
                 });
             } else {
-                var n = it.data;
-                var currentCls = n.isCurrent ? 'is-current' : '';
+                var n           = it.data;
+                var currentCls  = n.isCurrent ? 'is-current' : '';
+                var localCur    = n.monedaLocal || relMapState.localCurrency || 'MXP';
                 var statusBadge = n.cancelado
-                        ? '<span class="badge badge-dark">CANCELADO</span>'
-                        : `<span class="badge badge-${(n.estatus || '').indexOf('CERRAD') !== -1 || n.estatus === 'APLICADO' || n.estatus === 'CONTABILIZADO' ? 'success' : 'warning'}">${escHtml(n.estatus)}</span>`;
+                    ? '<span class="badge badge-dark">CANCELADO</span>'
+                    : `<span class="badge badge-${(n.estatus || '').indexOf('CERRAD') !== -1 || n.estatus === 'APLICADO' || n.estatus === 'CONTABILIZADO' ? 'success' : 'warning'}">${escHtml(n.estatus)}</span>`;
 
                 var collapseBtn = it.canCollapse
-                        ? `<button type="button" class="btn btn-link btn-xs p-0 text-secondary btn-collapse-grp mr-1" data-gk="${escHtml(it.groupKey)}" title="Volver a agrupar"><i class="fas fa-compress-arrows-alt"></i></button>`
-                        : '';
+                    ? `<button type="button" class="btn btn-link btn-xs p-0 text-secondary btn-collapse-grp mr-1" data-gk="${escHtml(it.groupKey)}" title="Volver a agrupar"><i class="fas fa-compress-arrows-alt"></i></button>`
+                    : '';
 
                 var hasLog = LOG_SUPPORTED_TYPES.indexOf(String(n.objType)) !== -1;
                 var logBtn = hasLog
-                        ? `<button type="button" class="btn btn-link btn-xs p-0 text-info font-weight-bold btn-open-log mr-2" title="Log de Modificaciones"><i class="fas fa-history"></i> Log</button>`
-                        : '';
+                    ? `<button type="button" class="btn btn-link btn-xs p-0 text-info font-weight-bold btn-open-log mr-2" title="Log de Modificaciones"><i class="fas fa-history"></i> Log</button>`
+                    : '';
+
+                var amountsHtml = '';
+                if (String(n.objType) === '202') {
+                    amountsHtml = `
+                        <div class="d-flex justify-content-between">
+                            <span class="text-muted">Cant. Plan.:</span>
+                            <b>${fmtNum(n.total, 2)} UND</b>
+                        </div>
+                    `;
+                } else {
+                    var fxHtml = '';
+                    if (n.isForeign) {
+                        var fxCur = n.moneda || 'USD';
+                        fxHtml = `
+                            <div class="rel-fx-box">
+                                <div class="d-flex justify-content-between text-success">
+                                    <span>Total (${escHtml(fxCur)}):</span>
+                                    <b>${fmtMoney(n.totalFc)} ${escHtml(fxCur)}</b>
+                                </div>
+                                <div class="d-flex justify-content-between text-dark">
+                                    <span class="text-muted">Tipo Cambio:</span>
+                                    <b>${fmtNum(n.docRate || 1, 4)}</b>
+                                </div>
+                                ${Math.abs(parseFloat(n.saldoFc || 0)) > 0.005 ? `
+                                <div class="d-flex justify-content-between">
+                                    <span class="text-muted">Saldo (${escHtml(fxCur)}):</span>
+                                    <b class="text-danger">${fmtMoney(n.saldoFc)} ${escHtml(fxCur)}</b>
+                                </div>` : ''}
+                            </div>
+                        `;
+                    }
+
+                    amountsHtml = `
+                        <div class="d-flex justify-content-between">
+                            <span class="text-muted">Total (${escHtml(localCur)}):</span>
+                            <b>${fmtMoney(n.total)} ${escHtml(localCur)}</b>
+                        </div>
+                        ${fxHtml}
+                        <div class="d-flex justify-content-between">
+                            <span class="text-muted">Saldo (${escHtml(localCur)}):</span>
+                            <span class="${parseFloat(n.saldo || 0) > 0.005 ? 'text-danger font-weight-bold' : 'text-muted'}">${fmtMoney(n.saldo)} ${escHtml(localCur)}</span>
+                        </div>
+                    `;
+                }
 
                 $el = $(`
                     <div class="rel-node-card ${currentCls}" data-visual-id="${escHtml(it.id)}"
@@ -1679,14 +1748,7 @@
                                 <span class="text-muted">Fecha:</span>
                                 <b>${escHtml(n.fecha)}</b>
                             </div>
-                            <div class="d-flex justify-content-between">
-                                <span class="text-muted">Total:</span>
-                                <b>${fmtMoney(n.total)} ${escHtml(n.moneda)}</b>
-                            </div>
-                            <div class="d-flex justify-content-between">
-                                <span class="text-muted">Saldo / Disp.:</span>
-                                <span class="${parseFloat(n.saldo) > 0.005 ? 'text-danger font-weight-bold' : 'text-muted'}">${fmtMoney(n.saldo)}</span>
-                            </div>
+                            ${amountsHtml}
                             <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top">
                                 ${statusBadge}
                                 <div>
@@ -1734,14 +1796,13 @@
 
     function habilitarArrastreTarjeta($el, visualId) {
         $el.on('mousedown', function (e) {
-            if ($(e.target).closest('button').length)
-                return;
+            if ($(e.target).closest('button').length) return;
             e.preventDefault();
             e.stopPropagation();
 
             var startX = e.clientX;
             var startY = e.clientY;
-            var orig = relMapState.positions[visualId] || {
+            var orig   = relMapState.positions[visualId] || {
                 x: parseFloat($el.css('left')) || 0,
                 y: parseFloat($el.css('top')) || 0
             };
@@ -1749,12 +1810,12 @@
             $el.addClass('is-dragging');
 
             $(document).on('mousemove.reldrag', function (ev) {
-                var z = relMapState.zoom || 1;
+                var z  = relMapState.zoom || 1;
                 var nx = Math.max(10, Math.round(orig.x + (ev.clientX - startX) / z));
                 var ny = Math.max(10, Math.round(orig.y + (ev.clientY - startY) / z));
 
-                relMapState.positions[visualId] = {x: nx, y: ny};
-                $el.css({left: nx + 'px', top: ny + 'px'});
+                relMapState.positions[visualId] = { x: nx, y: ny };
+                $el.css({ left: nx + 'px', top: ny + 'px' });
 
                 var needResize = false;
                 if (nx + $el.outerWidth() + 80 > relMapState.canvasW) {
@@ -1765,8 +1826,7 @@
                     relMapState.canvasH = ny + $el.outerHeight() + 120;
                     needResize = true;
                 }
-                if (needResize)
-                    actualizarDimensionesCanvas();
+                if (needResize) actualizarDimensionesCanvas();
 
                 programarRedibujoSVG();
             });
@@ -1780,8 +1840,7 @@
     }
 
     function programarRedibujoSVG() {
-        if (relMapState.rafId)
-            return;
+        if (relMapState.rafId) return;
         relMapState.rafId = window.requestAnimationFrame(function () {
             relMapState.rafId = null;
             dibujarConectoresSVG();
@@ -1790,9 +1849,8 @@
 
     function dibujarConectoresSVG() {
         var canvas = document.getElementById('relMapCanvas');
-        var svg = document.getElementById('relMapSvg');
-        if (!canvas || !svg)
-            return;
+        var svg    = document.getElementById('relMapSvg');
+        if (!canvas || !svg) return;
 
         var colorMap = {
             flow: '#6c757d',
@@ -1812,57 +1870,44 @@
 
         relMapState.visibleEdges.forEach(function (edge) {
             var elFrom = canvas.querySelector(`[data-visual-id="${edge.from}"]`);
-            var elTo = canvas.querySelector(`[data-visual-id="${edge.to}"]`);
-            if (!elFrom || !elTo)
-                return;
+            var elTo   = canvas.querySelector(`[data-visual-id="${edge.to}"]`);
+            if (!elFrom || !elTo) return;
 
             var x1L = elFrom.offsetLeft, y1T = elFrom.offsetTop, w1 = elFrom.offsetWidth, h1 = elFrom.offsetHeight;
-            var x2L = elTo.offsetLeft, y2T = elTo.offsetTop, w2 = elTo.offsetWidth, h2 = elTo.offsetHeight;
+            var x2L = elTo.offsetLeft,   y2T = elTo.offsetTop,   w2 = elTo.offsetWidth,   h2 = elTo.offsetHeight;
 
             var x1, y1, x2, y2, cx1, cy1, cx2, cy2;
             var sameCol = Math.abs(x1L - x2L) < 40;
 
             if (sameCol) {
-                x1 = x1L + w1;
-                y1 = y1T + h1 / 2;
-                x2 = x2L + w2;
-                y2 = y2T + h2 / 2;
-                cx1 = x1 + 55;
-                cy1 = y1;
-                cx2 = x2 + 55;
-                cy2 = y2;
+                x1  = x1L + w1; y1 = y1T + h1 / 2;
+                x2  = x2L + w2; y2 = y2T + h2 / 2;
+                cx1 = x1 + 55;  cy1 = y1;
+                cx2 = x2 + 55;  cy2 = y2;
             } else if (x1L + w1 <= x2L + 20) {
-                x1 = x1L + w1;
-                y1 = y1T + h1 / 2;
-                x2 = x2L;
-                y2 = y2T + h2 / 2;
+                x1  = x1L + w1; y1 = y1T + h1 / 2;
+                x2  = x2L;      y2 = y2T + h2 / 2;
                 var dx = Math.max(45, (x2 - x1) / 2);
-                cx1 = x1 + dx;
-                cy1 = y1;
-                cx2 = x2 - dx;
-                cy2 = y2;
+                cx1 = x1 + dx;  cy1 = y1;
+                cx2 = x2 - dx;  cy2 = y2;
             } else {
-                x1 = x1L;
-                y1 = y1T + h1 / 2;
-                x2 = x2L + w2;
-                y2 = y2T + h2 / 2;
+                x1  = x1L;      y1 = y1T + h1 / 2;
+                x2  = x2L + w2; y2 = y2T + h2 / 2;
                 var dx2 = Math.max(45, (x1 - x2) / 2);
-                cx1 = x1 - dx2;
-                cy1 = y1;
-                cx2 = x2 + dx2;
-                cy2 = y2;
+                cx1 = x1 - dx2; cy1 = y1;
+                cx2 = x2 + dx2; cy2 = y2;
             }
 
-            var type = colorMap[edge.type] ? edge.type : 'flow';
+            var type  = colorMap[edge.type] ? edge.type : 'flow';
             var color = colorMap[type];
-            var dash = type === 'recon' ? 'stroke-dasharray="5,4"' : '';
+            var dash  = type === 'recon' ? 'stroke-dasharray="5,4"' : '';
 
             pathsHtml += `<path d="M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="2" ${dash} marker-end="url(#arrow-${type})"/>`;
 
             if (edge.label) {
                 var mx = (x1 + cx1 + cx2 + x2) / 4;
                 var my = (y1 + cy1 + cy2 + y2) / 4 - 6;
-                pathsHtml += `<text x="${mx}" y="${my}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${escHtml(edge.label)}</text>`;
+                pathsHtml += `<text x="${mx}" y="${my}" fill="${color}" font-size="10" font-weight="700" text-anchor="middle">${escHtml(edge.label)}</text>`;
             }
         });
 
@@ -1885,9 +1930,9 @@
             dataType: "json",
             data: {
                 idEmpresa: $('#idEmpresa').val(),
-                objType: objType,
-                docEntry: docEntry,
-                transId: transId || 0,
+                objType:   objType,
+                docEntry:  docEntry,
+                transId:   transId || 0,
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
@@ -1901,11 +1946,11 @@
 
                 var d = res.detail;
                 currentDetailRef = {
-                    objType: d.objType,
+                    objType:  d.objType,
                     docEntry: d.docEntry,
-                    transId: d.transId || 0,
+                    transId:  d.transId || 0,
                     cardCode: d.cardCode || '',
-                    label: `${d.tipo} #${d.docNum}`
+                    label:    `${d.tipo} #${d.docNum}`
                 };
 
                 $('#btnAbrirLogDesdeDetalle').prop('disabled', !d.supportsLog);
@@ -1921,6 +1966,10 @@
     }
 
     function construirHtmlDetalle(d) {
+        var cur = d.currency || { isForeign: false, code: 'MXP', localCode: 'MXP', docRate: 1 };
+        var localCur = cur.localCode || 'MXP';
+        var fxCur    = cur.code || 'USD';
+
         var headerHtml = '<div class="row bg-light border rounded p-2 mb-3 small">';
         Object.keys(d.header || {}).forEach(function (k) {
             headerHtml += `<div class="col-md-4 col-sm-6 mb-1"><span class="text-muted">${escHtml(k)}:</span> <b>${escHtml(d.header[k] || '-')}</b></div>`;
@@ -1942,13 +1991,17 @@
                                 <th>Cantidad</th>
                                 <th>Costo Unit.</th>
                                 <th>Precio Unit.</th>
-                                <th>Importe Línea</th>
+                                <th>Importe (${escHtml(localCur)})</th>
+                                ${cur.isForeign ? `<th>Importe (${escHtml(fxCur)})</th>` : ''}
                             </tr>
                         </thead>
                         <tbody>
             `;
             (d.lines || []).forEach(function (l) {
                 var curTag = l.lineCur ? ` <small class="text-muted">${escHtml(l.lineCur)}</small>` : '';
+                var fcCol  = cur.isForeign
+                    ? `<td class="text-right font-weight-bold text-success">${Math.abs(parseFloat(l.lineTotalFc || 0)) > 0.005 ? fmtNum(l.lineTotalFc, 2) : '-'}</td>`
+                    : '';
                 bodyHtml += `
                     <tr>
                         <td><b>${escHtml(l.itemCode)}</b></td>
@@ -1959,25 +2012,60 @@
                         <td class="text-right text-info">${fmtNum(l.cost, 4)}</td>
                         <td class="text-right text-primary">${fmtNum(l.price, 5)}${curTag}</td>
                         <td class="text-right font-weight-bold">${fmtNum(l.lineTotal, 2)}</td>
+                        ${fcCol}
                     </tr>
                 `;
             });
             bodyHtml += '</tbody></table></div>';
 
             var t = d.totals || {};
-            bodyHtml += `
-                <div class="row justify-content-end mt-2">
-                    <div class="col-md-4">
-                        <table class="table table-sm table-bordered small mb-0">
-                            <tr><td>Costo Total (Inv.)</td><td class="text-right text-info"><b>${fmtMoney(t.CostoTotal, 2)}</b></td></tr>
-                            <tr><td>Subtotal</td><td class="text-right"><b>${fmtMoney(t.Subtotal, 2)}</b></td></tr>
-                            <tr><td>IVA</td><td class="text-right"><b>${fmtMoney(t.IVA, 2)}</b></td></tr>
-                            <tr class="table-active"><td><b>Total Documento</b></td><td class="text-right text-danger"><b>${fmtMoney(t.Total, 2)}</b></td></tr>
-                        </table>
+            if (cur.isForeign) {
+                bodyHtml += `
+                    <div class="row justify-content-end mt-2">
+                        <div class="col-md-6">
+                            <table class="table table-sm table-bordered small mb-0">
+                                <thead class="thead-light text-center">
+                                    <tr>
+                                        <th>Concepto</th>
+                                        <th>Importe (${escHtml(localCur)})</th>
+                                        <th>Importe (${escHtml(fxCur)})</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td>Tipo de Cambio</td><td colspan="2" class="text-right font-weight-bold">${fmtNum(cur.docRate || 1, 4)}</td></tr>
+                                    <tr><td>Costo Total (Inv.)</td><td class="text-right text-info"><b>${fmtMoney(t.CostoTotal, 2)}</b></td><td class="text-right text-muted">-</td></tr>
+                                    <tr><td>Subtotal</td><td class="text-right"><b>${fmtMoney(t.Subtotal, 2)}</b></td><td class="text-right text-success"><b>${fmtMoney(t.SubtotalFc, 2)}</b></td></tr>
+                                    <tr><td>IVA</td><td class="text-right"><b>${fmtMoney(t.IVA, 2)}</b></td><td class="text-right text-success"><b>${fmtMoney(t.IVAFc, 2)}</b></td></tr>
+                                    <tr class="table-active">
+                                        <td><b>Total Documento</b></td>
+                                        <td class="text-right text-danger"><b>${fmtMoney(t.Total, 2)} ${escHtml(localCur)}</b></td>
+                                        <td class="text-right text-success"><b>${fmtMoney(t.TotalFc, 2)} ${escHtml(fxCur)}</b></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
-                </div>
-            `;
+                `;
+            } else {
+                bodyHtml += `
+                    <div class="row justify-content-end mt-2">
+                        <div class="col-md-4">
+                            <table class="table table-sm table-bordered small mb-0">
+                                <tr><td>Costo Total (Inv.)</td><td class="text-right text-info"><b>${fmtMoney(t.CostoTotal, 2)}</b></td></tr>
+                                <tr><td>Subtotal</td><td class="text-right"><b>${fmtMoney(t.Subtotal, 2)}</b></td></tr>
+                                <tr><td>IVA</td><td class="text-right"><b>${fmtMoney(t.IVA, 2)}</b></td></tr>
+                                <tr class="table-active"><td><b>Total Documento (${escHtml(localCur)})</b></td><td class="text-right text-danger"><b>${fmtMoney(t.Total, 2)}</b></td></tr>
+                            </table>
+                        </div>
+                    </div>
+                `;
+            }
         } else if (d.mode === 'PAYMENT') {
+            var anyLineFc = (d.lines || []).some(function (l) {
+                return Math.abs(parseFloat(l.aplicadoFc || 0)) > 0.005 || Math.abs(parseFloat(l.totalDocFc || 0)) > 0.005;
+            });
+            var showPayFc = cur.isForeign || anyLineFc;
+
             bodyHtml += `
                 <h6 class="font-weight-bold text-danger mb-2">Documentos Aplicados en este Pago</h6>
                 <div class="table-responsive">
@@ -1987,24 +2075,29 @@
                                 <th>Tipo Documento</th>
                                 <th>Folio</th>
                                 <th>Fecha Doc.</th>
-                                <th>Total Documento</th>
-                                <th>Importe Aplicado</th>
+                                <th>Total Doc. (${escHtml(localCur)})</th>
+                                <th>Aplicado (${escHtml(localCur)})</th>
+                                ${showPayFc ? `<th>Aplicado (ME)</th>` : ''}
                                 <th>Ver</th>
                             </tr>
                         </thead>
                         <tbody>
             `;
             if ((d.lines || []).length === 0) {
-                bodyHtml += '<tr><td colspan="6" class="text-center text-muted">Pago a cuenta (sin documentos aplicados directamente).</td></tr>';
+                bodyHtml += `<tr><td colspan="${showPayFc ? 7 : 6}" class="text-center text-muted">Pago a cuenta (sin documentos aplicados directamente).</td></tr>`;
             } else {
                 d.lines.forEach(function (l) {
+                    var fcCell = showPayFc
+                        ? `<td class="text-right text-success font-weight-bold">${Math.abs(parseFloat(l.aplicadoFc || 0)) > 0.005 ? `${fmtMoney(l.aplicadoFc)} <small>${escHtml(l.targetCur || fxCur)}</small>` : '-'}</td>`
+                        : '';
                     bodyHtml += `
                         <tr>
                             <td>${escHtml(l.tipoDoc)}</td>
                             <td class="text-center"><b>${escHtml(l.folio)}</b></td>
                             <td class="text-center">${escHtml(l.fecha)}</td>
                             <td class="text-right">${fmtMoney(l.totalDoc)}</td>
-                            <td class="text-right text-success font-weight-bold">${fmtMoney(l.aplicado)}</td>
+                            <td class="text-right text-dark font-weight-bold">${fmtMoney(l.aplicado)}</td>
+                            ${fcCell}
                             <td class="text-center">
                                 <button type="button" class="btn btn-xs btn-outline-dark" onclick="abrirDetalleDocumento('${escHtml(l.objType)}', ${l.docEntry}, 0)">
                                     <i class="fas fa-eye"></i>
@@ -2019,14 +2112,16 @@
             var tp = d.totals || {};
             bodyHtml += `
                 <div class="row justify-content-end mt-2">
-                    <div class="col-md-4">
+                    <div class="col-md-5">
                         <table class="table table-sm table-bordered small mb-0">
-                            <tr><td>Efectivo</td><td class="text-right">${fmtMoney(tp.Efectivo)}</td></tr>
-                            <tr><td>Transferencia</td><td class="text-right">${fmtMoney(tp.Transferencia)}</td></tr>
-                            <tr><td>Cheque</td><td class="text-right">${fmtMoney(tp.Cheque)}</td></tr>
-                            <tr><td>Tarjeta</td><td class="text-right">${fmtMoney(tp.Tarjeta)}</td></tr>
-                            <tr><td>Pago a Cuenta</td><td class="text-right text-info"><b>${fmtMoney(tp.PagoACuenta)}</b></td></tr>
-                            <tr class="table-active"><td><b>Total Pago</b></td><td class="text-right text-success"><b>${fmtMoney(tp.Total)}</b></td></tr>
+                            ${cur.isForeign ? `<tr><td>Tipo de Cambio</td><td class="text-right font-weight-bold">${fmtNum(cur.docRate || 1, 4)}</td></tr>` : ''}
+                            <tr><td>Efectivo (${escHtml(localCur)})</td><td class="text-right">${fmtMoney(tp.Efectivo)}</td></tr>
+                            <tr><td>Transferencia (${escHtml(localCur)})</td><td class="text-right">${fmtMoney(tp.Transferencia)}</td></tr>
+                            <tr><td>Cheque (${escHtml(localCur)})</td><td class="text-right">${fmtMoney(tp.Cheque)}</td></tr>
+                            <tr><td>Tarjeta (${escHtml(localCur)})</td><td class="text-right">${fmtMoney(tp.Tarjeta)}</td></tr>
+                            <tr><td>Pago a Cuenta (${escHtml(localCur)})</td><td class="text-right text-info"><b>${fmtMoney(tp.PagoACuenta)}</b></td></tr>
+                            <tr class="table-active"><td><b>Total Pago (${escHtml(localCur)})</b></td><td class="text-right text-dark"><b>${fmtMoney(tp.Total)} ${escHtml(localCur)}</b></td></tr>
+                            ${cur.isForeign ? `<tr class="table-success"><td><b>Total Pago (${escHtml(fxCur)})</b></td><td class="text-right text-success"><b>${fmtMoney(tp.TotalFc)} ${escHtml(fxCur)}</b></td></tr>` : ''}
                         </table>
                     </div>
                 </div>
@@ -2066,7 +2161,7 @@
                         </tbody>
                         <tfoot class="font-weight-bold bg-light">
                             <tr>
-                                <td colspan="5" class="text-right">Totales:</td>
+                                <td colspan="5" class="text-right">Totales (${escHtml(localCur)}):</td>
                                 <td class="text-right">${fmtMoney(tj.TotalDebito)}</td>
                                 <td class="text-right">${fmtMoney(tj.TotalCredito)}</td>
                             </tr>
@@ -2084,11 +2179,11 @@
      * ========================================================================= */
     function abrirLogModificaciones(objType, docEntry, transId, cardCode, label) {
         currentLogRef = {
-            objType: objType,
+            objType:  objType,
             docEntry: docEntry,
-            transId: transId || 0,
+            transId:  transId || 0,
             cardCode: cardCode || '',
-            label: label || ''
+            label:    label || ''
         };
 
         $('#changeLogTitle').text(label ? `Log de Modificaciones — ${label}` : 'Log de Modificaciones');
@@ -2102,8 +2197,8 @@
             dataType: "json",
             data: {
                 idEmpresa: $('#idEmpresa').val(),
-                objType: objType,
-                docEntry: docEntry,
+                objType:   objType,
+                docEntry:  docEntry,
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
@@ -2117,8 +2212,8 @@
 
                 var log = res.log;
                 $('#changeLogTitle').html(
-                        `<span class="badge badge-${escHtml(log.badge)} mr-2">${escHtml(log.tipo)}</span> Log de Modificaciones — Folio #${escHtml(log.docNum)} <small>(DocEntry: ${log.docEntry})</small>`
-                        );
+                    `<span class="badge badge-${escHtml(log.badge)} mr-2">${escHtml(log.tipo)}</span> Log de Modificaciones — Folio #${escHtml(log.docNum)} <small>(DocEntry: ${log.docEntry})</small>`
+                );
                 $('#changeLogBodyContent').html(construirHtmlChangeLog(log));
             },
             error: function (jqXHR) {
@@ -2161,15 +2256,21 @@
         }
 
         (log.versions || []).forEach(function (v, idx) {
-            var cardCls = v.isCurrent ? 'is-current-ver' : (v.eventType === 'CREACIÓN' ? 'is-create-ver' : '');
-            var evBadge = v.eventType === 'CREACIÓN'
-                    ? '<span class="badge badge-success mr-1">CREACIÓN</span>'
-                    : '<span class="badge badge-warning mr-1">MODIFICACIÓN</span>';
+            var cardCls  = v.isCurrent ? 'is-current-ver' : (v.eventType === 'CREACIÓN' ? 'is-create-ver' : '');
+            var evBadge  = v.eventType === 'CREACIÓN'
+                ? '<span class="badge badge-success mr-1">CREACIÓN</span>'
+                : '<span class="badge badge-warning mr-1">MODIFICACIÓN</span>';
             var curBadge = v.isCurrent ? '<span class="badge badge-danger mr-1">VERSIÓN ACTUAL</span>' : '';
-            var snapId = `logSnap_${v.version}_${idx}`;
-            var btnSnap = v.linesCount > 0
-                    ? `<button type="button" class="btn btn-xs btn-outline-secondary" data-toggle="collapse" data-target="#${snapId}"><i class="fas fa-list mr-1"></i> Partidas (${v.linesCount})</button>`
-                    : '';
+            var snapId   = `logSnap_${v.version}_${idx}`;
+            var btnSnap  = v.linesCount > 0
+                ? `<button type="button" class="btn btn-xs btn-outline-secondary" data-toggle="collapse" data-target="#${snapId}"><i class="fas fa-list mr-1"></i> Partidas (${v.linesCount})</button>`
+                : '';
+
+            var localCur = v.monedaLocal || 'MXP';
+            var totLabel = `<b>${fmtMoney(v.docTotal)} ${escHtml(localCur)}</b>`;
+            if (Math.abs(parseFloat(v.docTotalFc || 0)) > 0.005) {
+                totLabel += ` <span class="text-success font-weight-bold">(${fmtMoney(v.docTotalFc)} ${escHtml(v.moneda)} | T.C. ${fmtNum(v.docRate || 1, 4)})</span>`;
+            }
 
             html += `
                 <div class="card shadow-sm mb-2 changelog-card ${cardCls}">
@@ -2182,7 +2283,7 @@
                             <span class="text-muted ml-2"><i class="far fa-clock mr-1"></i>${escHtml(v.fecha)} ${escHtml(v.hora)}</span>
                         </div>
                         <div class="mt-1 mt-md-0">
-                            <span class="mr-2">Total: <b>${fmtMoney(v.docTotal)} ${escHtml(v.moneda)}</b></span>
+                            <span class="mr-2">Total: ${totLabel}</span>
                             ${btnSnap}
                         </div>
                     </div>
@@ -2193,7 +2294,7 @@
                 html += `<div class="text-muted">Registro inicial del documento. Referencia: <b>${escHtml(v.referencia || '-')}</b>${v.comments ? ` | Comentarios: <i>${escHtml(v.comments)}</i>` : ''}</div>`;
             } else {
                 var hasHeaderDiff = (v.headerChanges || []).length > 0;
-                var hasLineDiff = (v.lineChanges || []).length > 0;
+                var hasLineDiff   = (v.lineChanges || []).length > 0;
 
                 if (!hasHeaderDiff && !hasLineDiff) {
                     html += `<div class="text-muted font-italic">Actualización interna de SAP (campos de sistema, estatus de impresión o campos de usuario sin cambios en importes/partidas principales).</div>`;
@@ -2232,7 +2333,7 @@
                                 <tbody>
                     `;
                     v.lineChanges.forEach(function (lc) {
-                        var actMap = {'AGREGADA': 'success', 'ELIMINADA': 'danger', 'MODIFICADA': 'warning'};
+                        var actMap = { 'AGREGADA': 'success', 'ELIMINADA': 'danger', 'MODIFICADA': 'warning' };
                         html += `
                             <tr>
                                 <td class="text-center font-weight-bold">#${lc.lineNum}</td>
