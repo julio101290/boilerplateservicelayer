@@ -159,10 +159,8 @@ class BoilerplateServiceLayer extends Seeder {
             $this->ensurePermission($permName, $permDesc, 1);
         }
 
-        // 1. Permiso
+        // 1. Permiso Remisiones y Ventas SAP
         $this->authorize->createPermission('salesRemissionsSAP-permission', 'Reporte de Remisiones y Ventas SAP');
-
-        // 2. Asignación al usuario admin (ID 1)
         $this->authorize->addPermissionToUser('salesRemissionsSAP-permission', 1);
 
         // =====================================================================
@@ -182,7 +180,7 @@ class BoilerplateServiceLayer extends Seeder {
             'sibling_routes' => ['admin/salesRemissionsSAP', 'admin/clientStatementSAP', 'admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
         ]);
 
-        // 3. Menú en sidebar
+        // 3. Menús en sidebar
         $this->ensureMenuItem([
             'title' => 'Remisiones y Ventas SAP',
             'icon' => 'fas fa-truck-loading',
@@ -199,9 +197,6 @@ class BoilerplateServiceLayer extends Seeder {
             'sibling_routes' => ['admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
         ]);
 
-        // =====================================================================
-        // 3. MENÚ EN SIDEBAR (TOMA EL MISMO PADRE QUE COTIZACIONES SAP)
-        // =====================================================================
         $this->ensureMenuItem([
             'title' => 'Facturación Clientes SAP',
             'icon' => 'fas fa-file-invoice-dollar',
@@ -216,6 +211,41 @@ class BoilerplateServiceLayer extends Seeder {
             'route' => 'admin/salesOrdersSAP',
             'permission' => 'salesOrdersSAP-permission',
             'sibling_routes' => ['admin/quotesSAP', 'quotesSAP'],
+        ]);
+
+        // =====================================================================
+        // PERMISOS Y MENÚ: COMPRAS SAP -> ÓRDENES DE COMPRA PEDIDOS (OPOR)
+        // =====================================================================
+        $purchaseOrderPermissions = [
+            'purchaseOrdersSAP-permission' => 'Ordenes de Compra Pedidos SAP (Acceso al modulo)',
+            'purchaseOrdersSAP-view-all' => 'Ver todas las Ordenes de Compra Pedidos SAP',
+            'purchaseOrdersSAP-create' => 'Crear y editar Ordenes de Compra Pedidos SAP',
+            'purchaseOrdersSAP-send-sap' => 'Enviar Ordenes de Compra a SAP Service Layer',
+            'purchaseOrdersSAP-send-email' => 'Enviar Ordenes de Compra SAP por correo electronico',
+            'purchaseOrdersSAP-authorize' => 'Autorizar o rechazar Ordenes de Compra SAP (U_Authorized)',
+        ];
+
+        foreach ($purchaseOrderPermissions as $permName => $permDesc) {
+            $this->ensurePermission($permName, $permDesc, 1);
+        }
+
+        // Menú padre: Compras SAP
+        $comprasParentId = $this->ensureParentMenuItem([
+            'title' => 'Compras SAP',
+            'icon' => 'fas fa-shopping-bag',
+            'route' => '#',
+            'permission' => 'purchaseOrdersSAP-permission',
+            'sequence' => 45,
+        ]);
+
+        // Submenú: Órdenes de Compra Pedidos
+        $this->ensureMenuItem([
+            'title' => 'Órdenes de Compra Pedidos',
+            'icon' => 'fas fa-file-signature',
+            'route' => 'admin/purchaseOrdersSAP',
+            'permission' => 'purchaseOrdersSAP-permission',
+            'parent_id' => $comprasParentId,
+            'sequence' => 1,
         ]);
     }
 
@@ -249,8 +279,82 @@ class BoilerplateServiceLayer extends Seeder {
     }
 
     /**
+     * Crea o recupera un menú padre por título (ej. "Compras SAP") y lo asocia a los grupos.
+     */
+    private function ensureParentMenuItem(array $config): int {
+        if (!$this->db->tableExists('menu')) {
+            return 0;
+        }
+
+        $fields = $this->db->getFieldNames('menu');
+        $existing = $this->db->table('menu')
+                ->where('title', $config['title'])
+                ->where('parent_id', 0)
+                ->get()
+                ->getRowArray();
+
+        if ($existing && !empty($existing['id'])) {
+            return (int) $existing['id'];
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $data = [];
+
+        if (in_array('parent_id', $fields, true)) {
+            $data['parent_id'] = 0;
+        }
+        if (in_array('active', $fields, true)) {
+            $data['active'] = 1;
+        }
+        if (in_array('title', $fields, true)) {
+            $data['title'] = $config['title'];
+        }
+        if (in_array('icon', $fields, true)) {
+            $data['icon'] = $config['icon'] ?? 'fas fa-folder';
+        }
+        if (in_array('route', $fields, true)) {
+            $data['route'] = $config['route'] ?? '#';
+        }
+        if (in_array('sequence', $fields, true)) {
+            $data['sequence'] = (int) ($config['sequence'] ?? 50);
+        }
+        if (in_array('permission', $fields, true)) {
+            $data['permission'] = $config['permission'] ?? '';
+        }
+        if (in_array('created_at', $fields, true)) {
+            $data['created_at'] = $now;
+        }
+        if (in_array('updated_at', $fields, true)) {
+            $data['updated_at'] = $now;
+        }
+
+        $this->db->table('menu')->insert($data);
+        $parentId = (int) $this->db->insertID();
+
+        if ($parentId > 0 && $this->db->tableExists('groups_menu')) {
+            $groups = $this->db->table('auth_groups')->select('id')->get()->getResultArray();
+            $groupIds = !empty($groups) ? array_column($groups, 'id') : [1];
+
+            foreach (array_unique($groupIds) as $gId) {
+                $existsRel = $this->db->table('groups_menu')
+                        ->where('group_id', (int) $gId)
+                        ->where('menu_id', $parentId)
+                        ->countAllResults();
+                if ($existsRel === 0) {
+                    $this->db->table('groups_menu')->insert([
+                        'group_id' => (int) $gId,
+                        'menu_id' => $parentId,
+                    ]);
+                }
+            }
+        }
+
+        return $parentId;
+    }
+
+    /**
      * Inserta el elemento de menú si no existe aún, detectando automáticamente
-     * las columnas reales de `menu` y copiando padre/grupos del menú hermano.
+     * las columnas reales de `menu` y copiando padre/grupos del menú hermano o padre.
      */
     private function ensureMenuItem(array $config): void {
         if (!$this->db->tableExists('menu')) {
@@ -270,21 +374,22 @@ class BoilerplateServiceLayer extends Seeder {
             return;
         }
 
-        // Buscar menú hermano (Cotizaciones SAP) para heredar parent_id y grupos
         $sibling = null;
-        $parentId = 0;
-        $sequence = 99;
+        $parentId = isset($config['parent_id']) ? (int) $config['parent_id'] : 0;
+        $sequence = isset($config['sequence']) ? (int) $config['sequence'] : 99;
 
-        foreach ($config['sibling_routes'] ?? [] as $sibRoute) {
-            $row = $this->db->table('menu')
-                    ->where('route', $sibRoute)
-                    ->get()
-                    ->getRowArray();
-            if ($row) {
-                $sibling = $row;
-                $parentId = (int) ($row['parent_id'] ?? 0);
-                $sequence = ((int) ($row['sequence'] ?? 10)) + 1;
-                break;
+        if ($parentId === 0) {
+            foreach ($config['sibling_routes'] ?? [] as $sibRoute) {
+                $row = $this->db->table('menu')
+                        ->where('route', $sibRoute)
+                        ->get()
+                        ->getRowArray();
+                if ($row) {
+                    $sibling = $row;
+                    $parentId = (int) ($row['parent_id'] ?? 0);
+                    $sequence = ((int) ($row['sequence'] ?? 10)) + 1;
+                    break;
+                }
             }
         }
 
@@ -322,17 +427,18 @@ class BoilerplateServiceLayer extends Seeder {
         $this->db->table('menu')->insert($data);
         $newMenuId = (int) $this->db->insertID();
 
-        // Asociar en groups_menu (copiando los grupos del menú hermano o asignando grupo 1)
+        // Asociar en groups_menu (copiando del menú hermano, del padre o asignando grupo 1)
         if ($newMenuId > 0 && $this->db->tableExists('groups_menu')) {
             $groupIds = [];
+            $refMenuId = ($sibling && !empty($sibling['id'])) ? (int) $sibling['id'] : $parentId;
 
-            if ($sibling && !empty($sibling['id'])) {
-                $sibGroups = $this->db->table('groups_menu')
+            if ($refMenuId > 0) {
+                $refGroups = $this->db->table('groups_menu')
                         ->select('group_id')
-                        ->where('menu_id', (int) $sibling['id'])
+                        ->where('menu_id', $refMenuId)
                         ->get()
                         ->getResultArray();
-                $groupIds = array_column($sibGroups, 'group_id');
+                $groupIds = array_column($refGroups, 'group_id');
             }
 
             if (empty($groupIds)) {

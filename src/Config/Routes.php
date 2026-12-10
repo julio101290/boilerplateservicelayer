@@ -1208,4 +1208,42 @@ $routes->group('admin', function ($routes) {
         $routes->post('getDataAjax', 'RemisionesPagadasSAPController::getDataAjax');
         $routes->get('exportCsv', 'RemisionesPagadasSAPController::exportCsv');
     });
+
+    // =========================================================================
+    // ÓRDENES DE COMPRA PEDIDOS SAP (OPOR)
+    // =========================================================================
+    $routes->group('purchaseOrdersSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:purchaseOrdersSAP-permission',
+            ], static function ($routes) {
+                // Listados (principal + consulta en vivo OPOR + borradores web)
+                $routes->get('/', 'PurchaseOrdersSAPController::index');
+                $routes->post('getSapOrdersAjax', 'PurchaseOrdersSAPController::getSapOrdersAjax');
+                $routes->get('newOrder', 'PurchaseOrdersSAPController::newOrder');
+                $routes->get('edit/(:segment)', 'PurchaseOrdersSAPController::editOrder/$1');
+
+                // Contexto, catálogos y buscadores SAP (Proveedores, Artículos de Compra, Requisiciones/Ofertas)
+                $routes->post('getUserContextAjax', 'PurchaseOrdersSAPController::getUserContextAjax');
+                $routes->post('getCatalogsSAPAjax', 'PurchaseOrdersSAPController::getCatalogsSAPAjax');
+                $routes->post('getSuppliersSAPAjax', 'PurchaseOrdersSAPController::getSuppliersSAPAjax');
+                $routes->post('getSupplierDataSAPAjax', 'PurchaseOrdersSAPController::getSupplierDataSAPAjax');
+                $routes->post('getProductsSAPAjax', 'PurchaseOrdersSAPController::getProductsSAPAjax');
+                $routes->post('getOpenBaseDocsSAPAjax', 'PurchaseOrdersSAPController::getOpenBaseDocsSAPAjax');
+                $routes->post('getBaseDocLinesSAPAjax', 'PurchaseOrdersSAPController::getBaseDocLinesSAPAjax');
+
+                // CRUD borradores, detalle, envío a SAP Service Layer y Autorización (U_Authorized)
+                $routes->post('save', 'PurchaseOrdersSAPController::save');
+                $routes->post('showOrderDetails', 'PurchaseOrdersSAPController::showOrderDetails');
+                $routes->delete('delete/(:num)', 'PurchaseOrdersSAPController::delete/$1');
+                $routes->post('sendToSAP', 'PurchaseOrdersSAPController::sendToSAP');
+                $routes->post('authorizeOrder', 'PurchaseOrdersSAPController::authorizeOrder');
+
+                // Impresión PDF (SBO_RP_OrdenCompra), Envío por Correo, Logs y Mapa de Relaciones
+                $routes->get('printOrder/(:num)', 'PurchaseOrdersSAPController::printOrder/$1');
+                $routes->get('printSapOrder/(:num)/(:num)', 'PurchaseOrdersSAPController::printSapOrder/$1/$2');
+                $routes->post('getOrderEmailsAjax', 'PurchaseOrdersSAPController::getOrderEmailsAjax');
+                $routes->post('sendOrderEmailAjax', 'PurchaseOrdersSAPController::sendOrderEmailAjax');
+                $routes->post('getOrderLogsAjax', 'PurchaseOrdersSAPController::getOrderLogsAjax');
+                $routes->post('getRelationshipMapAjax', 'PurchaseOrdersSAPController::getRelationshipMapAjax');
+            });
 });
