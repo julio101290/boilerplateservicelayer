@@ -61,6 +61,16 @@
         background-color: #198754;
         color: #ffffff;
     }
+    .badge-cur-other {
+        background-color: #0d6efd;
+        color: #ffffff;
+    }
+    .badge-item-group {
+        background-color: #f8f9fa;
+        color: #495057;
+        border: 1px solid #dee2e6;
+        font-weight: 600;
+    }
     .table-mov th {
         font-size: 0.77rem;
         vertical-align: middle !important;
@@ -464,6 +474,7 @@
                         <th>Proveedor / Socio</th>
                         <th>Clave Art.</th>
                         <th>Artículo / Concepto</th>
+                        <th>Grupo Art.</th>
                         <th>Moneda</th>
                         <th>Cantidad</th>
                         <th>Costo</th>
@@ -620,11 +631,12 @@
 </div>
 
 <?= $this->endSection() ?>
+
 <?= $this->section('js') ?>
 <script>
     var tableMovimientos = null;
     var currentDetailRef = null;
-    var currentLogRef    = null;
+    var currentLogRef = null;
 
     var relMapState = {
         rawNodes: [],
@@ -672,9 +684,7 @@
         inicializarSelectArticulo();
         inicializarDataTable();
         inicializarControlesMapaRelaciones();
-        cargarSucursales();
-        cargarAlmacenes();
-        cargarGruposArticulos();
+        cargarCatalogosEmpresa();
 
         // Checkboxes mutuamente excluyentes de conciliación
         $('.chk-conciliacion').on('change', function () {
@@ -705,9 +715,7 @@
             $('#filtroArticulo').val(null).trigger('change');
             $('#filtroAlmacen').val(null).trigger('change');
             $('#filtroGrupoArticulo').val(null).trigger('change');
-            cargarSucursales();
-            cargarAlmacenes();
-            cargarGruposArticulos();
+            cargarCatalogosEmpresa();
         });
 
         $('#filtroSucursal').on('change', function () {
@@ -719,7 +727,8 @@
         });
 
         $('#filtroFolio').on('keypress', function (e) {
-            if (e.which === 13) consultarMovimientos();
+            if (e.which === 13)
+                consultarMovimientos();
         });
 
         $('#btnExportPdf').on('click', function () {
@@ -732,82 +741,90 @@
 
         // Clic en fila -> abre Mapa de Relaciones
         $('#tableMovimientos tbody').on('click', 'tr', function (e) {
-            if ($(e.target).closest('button').length) return;
+            if ($(e.target).closest('button').length)
+                return;
             var rowData = tableMovimientos.row(this).data();
-            if (!rowData) return;
+            if (!rowData)
+                return;
             abrirMapaRelaciones(
-                rowData.ObjType,
-                rowData.DocEntry,
-                rowData.TransId || 0,
-                rowData.CardCode || '',
-                `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
-            );
+                    rowData.ObjType,
+                    rowData.DocEntry,
+                    rowData.TransId || 0,
+                    rowData.CardCode || '',
+                    `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
+                    );
         });
 
         $('#tableMovimientos tbody').on('click', '.btn-ver-mapa', function (e) {
             e.stopPropagation();
             var rowData = tableMovimientos.row($(this).closest('tr')).data();
-            if (!rowData) return;
+            if (!rowData)
+                return;
             abrirMapaRelaciones(
-                rowData.ObjType,
-                rowData.DocEntry,
-                rowData.TransId || 0,
-                rowData.CardCode || '',
-                `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
-            );
+                    rowData.ObjType,
+                    rowData.DocEntry,
+                    rowData.TransId || 0,
+                    rowData.CardCode || '',
+                    `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
+                    );
         });
 
         $('#tableMovimientos tbody').on('click', '.btn-ver-detalle', function (e) {
             e.stopPropagation();
             var rowData = tableMovimientos.row($(this).closest('tr')).data();
-            if (!rowData) return;
+            if (!rowData)
+                return;
             abrirDetalleDocumento(rowData.ObjType, rowData.DocEntry, rowData.TransId || 0);
         });
 
         $('#tableMovimientos tbody').on('click', '.btn-ver-log', function (e) {
             e.stopPropagation();
             var rowData = tableMovimientos.row($(this).closest('tr')).data();
-            if (!rowData) return;
+            if (!rowData)
+                return;
             abrirLogModificaciones(
-                rowData.ObjType,
-                rowData.DocEntry,
-                rowData.TransId || 0,
-                rowData.CardCode || '',
-                `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
-            );
+                    rowData.ObjType,
+                    rowData.DocEntry,
+                    rowData.TransId || 0,
+                    rowData.CardCode || '',
+                    `${rowData.TMA_NOMBRE} #${rowData.MAE_FOLIO}`
+                    );
         });
 
         // Navegación cruzada entre modales
         $('#btnAbrirMapaDesdeDetalle').on('click', function () {
-            if (!currentDetailRef) return;
+            if (!currentDetailRef)
+                return;
             $('#modalDocDetail').modal('hide');
             setTimeout(function () {
                 abrirMapaRelaciones(
-                    currentDetailRef.objType,
-                    currentDetailRef.docEntry,
-                    currentDetailRef.transId,
-                    currentDetailRef.cardCode,
-                    currentDetailRef.label
-                );
+                        currentDetailRef.objType,
+                        currentDetailRef.docEntry,
+                        currentDetailRef.transId,
+                        currentDetailRef.cardCode,
+                        currentDetailRef.label
+                        );
             }, 220);
         });
 
         $('#btnAbrirLogDesdeDetalle').on('click', function () {
-            if (!currentDetailRef) return;
+            if (!currentDetailRef)
+                return;
             $('#modalDocDetail').modal('hide');
             setTimeout(function () {
                 abrirLogModificaciones(
-                    currentDetailRef.objType,
-                    currentDetailRef.docEntry,
-                    currentDetailRef.transId,
-                    currentDetailRef.cardCode,
-                    currentDetailRef.label
-                );
+                        currentDetailRef.objType,
+                        currentDetailRef.docEntry,
+                        currentDetailRef.transId,
+                        currentDetailRef.cardCode,
+                        currentDetailRef.label
+                        );
             }, 220);
         });
 
         $('#btnAbrirDetalleDesdeLog').on('click', function () {
-            if (!currentLogRef) return;
+            if (!currentLogRef)
+                return;
             $('#modalChangeLog').modal('hide');
             setTimeout(function () {
                 abrirDetalleDocumento(currentLogRef.objType, currentLogRef.docEntry, currentLogRef.transId);
@@ -815,16 +832,17 @@
         });
 
         $('#btnAbrirMapaDesdeLog').on('click', function () {
-            if (!currentLogRef) return;
+            if (!currentLogRef)
+                return;
             $('#modalChangeLog').modal('hide');
             setTimeout(function () {
                 abrirMapaRelaciones(
-                    currentLogRef.objType,
-                    currentLogRef.docEntry,
-                    currentLogRef.transId,
-                    currentLogRef.cardCode,
-                    currentLogRef.label
-                );
+                        currentLogRef.objType,
+                        currentLogRef.docEntry,
+                        currentLogRef.transId,
+                        currentLogRef.cardCode,
+                        currentLogRef.label
+                        );
             }, 220);
         });
 
@@ -844,21 +862,40 @@
     function fmtMoney(val, dec) {
         var d = (typeof dec === 'number') ? dec : 2;
         var n = parseFloat(val || 0);
-        return '$ ' + n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+        return '$ ' + n.toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
     }
 
     function fmtNum(val, dec) {
         var d = (typeof dec === 'number') ? dec : 2;
         var n = parseFloat(val || 0);
-        return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+        return n.toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
     }
 
     function escHtml(str) {
         return String(str || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+    }
+
+    function actualizarToken(resOrXhr) {
+        if (!resOrXhr)
+            return;
+        if (resOrXhr.token) {
+            $('.txt_csrfname').val(resOrXhr.token);
+        } else if (resOrXhr.responseJSON && resOrXhr.responseJSON.token) {
+            $('.txt_csrfname').val(resOrXhr.responseJSON.token);
+        }
+    }
+
+    /* Carga secuencial para evitar colisiones de token CSRF en peticiones POST */
+    function cargarCatalogosEmpresa() {
+        cargarSucursales().always(function () {
+            cargarAlmacenes().always(function () {
+                cargarGruposArticulos();
+            });
+        });
     }
 
     function inicializarSelectProveedor() {
@@ -878,7 +915,7 @@
                     };
                 },
                 processResults: function (data) {
-                    return { results: data.results || [] };
+                    return {results: data.results || []};
                 },
                 cache: true
             }
@@ -902,7 +939,7 @@
                     };
                 },
                 processResults: function (data) {
-                    return { results: data.results || [] };
+                    return {results: data.results || []};
                 },
                 cache: true
             }
@@ -910,7 +947,7 @@
     }
 
     function cargarSucursales() {
-        $.ajax({
+        return $.ajax({
             url: "<?= site_url('admin/inventoryMovementsSAP/getBranchesAjax') ?>",
             method: "POST",
             dataType: "json",
@@ -919,7 +956,7 @@
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
                 var $suc = $('#filtroSucursal').empty();
                 $suc.append(new Option('TODOS', 'TODOS', true, true));
                 if (res.sucursales && res.sucursales.length) {
@@ -928,12 +965,16 @@
                     });
                 }
                 $suc.trigger('change.select2');
+            },
+            error: function (jqXHR) {
+                actualizarToken(jqXHR);
+                console.error('Error cargando sucursales SAP:', jqXHR.responseText);
             }
         });
     }
 
     function cargarAlmacenes() {
-        $.ajax({
+        return $.ajax({
             url: "<?= site_url('admin/inventoryMovementsSAP/getWarehousesAjax') ?>",
             method: "POST",
             dataType: "json",
@@ -943,20 +984,24 @@
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
                 var $alm = $('#filtroAlmacen').empty();
                 if (res.warehouses && res.warehouses.length) {
                     res.warehouses.forEach(function (w) {
                         $alm.append(new Option(w.text, w.id, false, false));
                     });
                 }
-                $alm.val(null).trigger('change');
+                $alm.val(null).trigger('change.select2');
+            },
+            error: function (jqXHR) {
+                actualizarToken(jqXHR);
+                console.error('Error cargando almacenes SAP:', jqXHR.responseText);
             }
         });
     }
 
     function cargarGruposArticulos() {
-        $.ajax({
+        return $.ajax({
             url: "<?= site_url('admin/inventoryMovementsSAP/getItemGroupsAjax') ?>",
             method: "POST",
             dataType: "json",
@@ -965,14 +1010,18 @@
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
                 var $grp = $('#filtroGrupoArticulo').empty();
                 if (res.itemGroups && res.itemGroups.length) {
                     res.itemGroups.forEach(function (g) {
                         $grp.append(new Option(g.text, g.id, false, false));
                     });
                 }
-                $grp.val(null).trigger('change');
+                $grp.val(null).trigger('change.select2');
+            },
+            error: function (jqXHR) {
+                actualizarToken(jqXHR);
+                console.error('Error cargando grupos de artículos SAP:', jqXHR.responseText);
             }
         });
     }
@@ -1002,8 +1051,8 @@
                     render: function (d, type, row) {
                         var hasLog = LOG_SUPPORTED_TYPES.indexOf(String(row.ObjType)) !== -1;
                         var logBtn = hasLog
-                            ? `<button type="button" class="btn btn-outline-info btn-xs btn-ver-log" title="Log de Modificaciones"><i class="fas fa-history"></i></button>`
-                            : `<button type="button" class="btn btn-outline-secondary btn-xs" disabled title="Sin log disponible"><i class="fas fa-history"></i></button>`;
+                                ? `<button type="button" class="btn btn-outline-info btn-xs btn-ver-log" title="Log de Modificaciones"><i class="fas fa-history"></i></button>`
+                                : `<button type="button" class="btn btn-outline-secondary btn-xs" disabled title="Sin log disponible"><i class="fas fa-history"></i></button>`;
                         return `
                             <div class="btn-group btn-group-xs">
                                 <button type="button" class="btn btn-outline-danger btn-xs btn-ver-mapa" title="Mapa de Relaciones">
@@ -1029,14 +1078,14 @@
                         return `<span class="font-weight-bold text-dark"><i class="fas fa-store text-muted mr-1"></i>${escHtml(d || 'Sin Sucursal')}</span>`;
                     }
                 },
-                { data: 'ALM_CLAVE', className: 'text-center font-weight-bold' },
-                { data: 'ALM_NOMBRE' },
-                { data: 'MAE_FOLIO', className: 'text-center font-weight-bold' },
+                {data: 'ALM_CLAVE', className: 'text-center font-weight-bold'},
+                {data: 'ALM_NOMBRE'},
+                {data: 'MAE_FOLIO', className: 'text-center font-weight-bold'},
                 {
                     data: 'MAE_ESTATUS',
                     className: 'text-center',
                     render: function (d) {
-                        var map = { 'ABIERTO': 'warning', 'CERRADO': 'success', 'CANCELADO': 'dark' };
+                        var map = {'ABIERTO': 'warning', 'CERRADO': 'success', 'CANCELADO': 'dark'};
                         return `<span class="badge badge-${map[d] || 'secondary'}">${escHtml(d)}</span>`;
                     }
                 },
@@ -1059,41 +1108,72 @@
                         return `<span class="text-muted small" title="Documento no conciliable en cuenta de socio">N/A</span>`;
                     }
                 },
-                { data: 'MAE_FECHA', className: 'text-center' },
+                {data: 'MAE_FECHA', className: 'text-center'},
                 {
                     data: null,
                     render: function (d, type, row) {
-                        if (!row.CardCode && !row.CardName) return '<span class="text-muted">-</span>';
+                        if (!row.CardCode && !row.CardName)
+                            return '<span class="text-muted">-</span>';
                         return row.CardCode
-                            ? `<b>${escHtml(row.CardCode)}</b> - ${escHtml(row.CardName)}`
-                            : escHtml(row.CardName);
+                                ? `<b>${escHtml(row.CardCode)}</b> - ${escHtml(row.CardName)}`
+                                : escHtml(row.CardName);
                     }
                 },
-                { data: 'ART_CLAVE', className: 'font-weight-bold text-dark' },
-                { data: 'ART_NOMBRE' },
+                {data: 'ART_CLAVE', className: 'font-weight-bold text-dark'},
+                {data: 'ART_NOMBRE'},
+                {
+                    data: 'GRUPO_ART',
+                    render: function (d, type, row) {
+                        var grpName = d || '';
+                        var grpCode = row.GRUPO_ART_COD || '';
+                        if (type === 'sort' || type === 'type' || type === 'filter') {
+                            return grpCode ? `${grpCode} - ${grpName}` : grpName;
+                        }
+                        if (!grpName && !grpCode) {
+                            return '<span class="text-muted">-</span>';
+                        }
+                        var tip = grpCode ? `Código Grupo: ${grpCode}` : '';
+                        return `<span class="badge badge-item-group px-2 py-1" title="${escHtml(tip)}"><i class="fas fa-tag text-muted mr-1"></i>${escHtml(grpName || grpCode)}</span>`;
+                    }
+                },
                 {
                     data: 'MONEDA_NOMBRE',
                     className: 'text-center',
                     render: function (d, type, row) {
                         var label = d || row.MONEDA || 'Pesos (MXP)';
-                        if (type === 'sort' || type === 'type' || type === 'filter') return label;
-                        var cls  = 'badge-secondary';
-                        var icon = 'fa-money-bill';
+                        if (type === 'sort' || type === 'type' || type === 'filter')
+                            return label;
+
+                        var cls = 'badge-cur-other';
+                        var icon = 'fa-globe';
                         if (row.MONEDA_TIPO === 'USD') {
-                            cls  = 'badge-usd';
+                            cls = 'badge-usd';
                             icon = 'fa-dollar-sign';
                         } else if (row.MONEDA_TIPO === 'MXP') {
-                            cls  = 'badge-mxp';
+                            cls = 'badge-mxp';
                             icon = 'fa-coins';
                         }
-                        return `<span class="badge ${cls} px-2 py-1"><i class="fas ${icon} mr-1"></i>${escHtml(label)}</span>`;
+
+                        var tipParts = [];
+                        if (row.MONEDA_TIPO !== 'MXP') {
+                            if (parseFloat(row.TIPO_CAMBIO || 0) > 0 && Math.abs(parseFloat(row.TIPO_CAMBIO) - 1) > 0.0001) {
+                                tipParts.push(`T.C.: ${fmtNum(row.TIPO_CAMBIO, 4)}`);
+                            }
+                            if (Math.abs(parseFloat(row.IMPORTE_FC || 0)) > 0.005) {
+                                tipParts.push(`Importe ME: ${fmtMoney(row.IMPORTE_FC, 2)} ${row.MONEDA || ''}`);
+                            }
+                        }
+                        var tipAttr = tipParts.length ? ` title="${escHtml(tipParts.join(' | '))}"` : '';
+
+                        return `<span class="badge ${cls} px-2 py-1"${tipAttr}><i class="fas ${icon} mr-1"></i>${escHtml(label)}</span>`;
                     }
                 },
                 {
                     data: 'MAD_CANT',
                     className: 'text-right font-weight-bold',
                     render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type')
+                            return parseFloat(d || 0);
                         if (row.ObjType === '46' || row.ObjType === '24') {
                             return `<span class="text-muted">-</span>`;
                         }
@@ -1104,7 +1184,8 @@
                     data: 'MAD_COSTO',
                     className: 'text-right text-info',
                     render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type')
+                            return parseFloat(d || 0);
                         if (row.ObjType === '46' || row.ObjType === '24') {
                             return `<span class="text-muted">-</span>`;
                         }
@@ -1115,9 +1196,10 @@
                     data: 'MAD_PRECIO',
                     className: 'text-right text-primary',
                     render: function (d, type, row) {
-                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
+                        if (type === 'sort' || type === 'type')
+                            return parseFloat(d || 0);
                         if (row.ObjType === '46' || row.ObjType === '24') {
-                            return `${fmtNum(d, 2)} <small class="text-muted">${escHtml(row.UNIDAD)}</small>`;
+                            return `${fmtNum(d, 2)} <small class="text-muted">${escHtml(row.MONEDA || row.UNIDAD)}</small>`;
                         }
                         return fmtNum(d, 5);
                     }
@@ -1125,12 +1207,18 @@
                 {
                     data: 'IMPORTE',
                     className: 'text-right font-weight-bold text-success',
-                    render: function (d, type) {
-                        if (type === 'sort' || type === 'type') return parseFloat(d || 0);
+                    render: function (d, type, row) {
+                        if (type === 'sort' || type === 'type')
+                            return parseFloat(d || 0);
+                        var impFc = parseFloat(row.IMPORTE_FC || 0);
+                        if (row.MONEDA_TIPO !== 'MXP' && Math.abs(impFc) > 0.005) {
+                            var tip = `Moneda Extranjera: ${fmtMoney(impFc, 2)} ${row.MONEDA || ''} (T.C. ${fmtNum(row.TIPO_CAMBIO || 1, 4)})`;
+                            return `<span title="${escHtml(tip)}">${fmtNum(d, 2)}</span>`;
+                        }
                         return fmtNum(d, 2);
                     }
                 },
-                { data: 'Referencia' }
+                {data: 'Referencia'}
             ]
         });
     }
@@ -1144,19 +1232,19 @@
         }
 
         return {
-            idEmpresa:       $('#idEmpresa').val(),
-            bplId:           $('#filtroSucursal').val() || 'TODOS',
-            fechaIni:        $('#fechaIni').val(),
-            fechaFin:        $('#fechaFin').val(),
-            tipoDocs:        $('#filtroTipoDoc').val() || [],
-            almacenes:       $('#filtroAlmacen').val() || [],
+            idEmpresa: $('#idEmpresa').val(),
+            bplId: $('#filtroSucursal').val() || 'TODOS',
+            fechaIni: $('#fechaIni').val(),
+            fechaFin: $('#fechaFin').val(),
+            tipoDocs: $('#filtroTipoDoc').val() || [],
+            almacenes: $('#filtroAlmacen').val() || [],
             gruposArticulos: $('#filtroGrupoArticulo').val() || [],
-            articulos:       $('#filtroArticulo').val() || [],
-            proveedores:     $('#filtroProveedor').val() || [],
-            estatus:         $('#filtroEstatus').val() || 'TODOS',
-            folio:           $('#filtroFolio').val() || '',
-            cancelados:      $('#filtroCancelados').val() || 'N',
-            conciliacion:    conciliacion
+            articulos: $('#filtroArticulo').val() || [],
+            proveedores: $('#filtroProveedor').val() || [],
+            estatus: $('#filtroEstatus').val() || 'TODOS',
+            folio: $('#filtroFolio').val() || '',
+            cancelados: $('#filtroCancelados').val() || 'N',
+            conciliacion: conciliacion
         };
     }
 
@@ -1174,7 +1262,7 @@
             data: payload,
             success: function (res) {
                 $btn.prop('disabled', false).html('<i class="fas fa-search mr-1"></i> Consultar');
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
 
                 if (res.error) {
                     Swal.fire('Error', res.message || 'Error al consultar SAP HANA', 'error');
@@ -1198,6 +1286,7 @@
             },
             error: function (jqXHR) {
                 $btn.prop('disabled', false).html('<i class="fas fa-search mr-1"></i> Consultar');
+                actualizarToken(jqXHR);
                 Swal.fire('Error', jqXHR.responseText || 'Error de conexión con el servidor', 'error');
             }
         });
@@ -1231,9 +1320,15 @@
             reconstruirMapaRelaciones();
         });
 
-        $('#btnRelZoomIn').on('click', function () { aplicarZoomMapa(relMapState.zoom + 0.15); });
-        $('#btnRelZoomOut').on('click', function () { aplicarZoomMapa(relMapState.zoom - 0.15); });
-        $('#btnRelZoomReset').on('click', function () { aplicarZoomMapa(1); });
+        $('#btnRelZoomIn').on('click', function () {
+            aplicarZoomMapa(relMapState.zoom + 0.15);
+        });
+        $('#btnRelZoomOut').on('click', function () {
+            aplicarZoomMapa(relMapState.zoom - 0.15);
+        });
+        $('#btnRelZoomReset').on('click', function () {
+            aplicarZoomMapa(1);
+        });
 
         $('#btnRelFullscreen').on('click', function () {
             var $dlg = $('#modalRelMapDialog');
@@ -1245,21 +1340,24 @@
 
         var panning = false, panStartX = 0, panStartY = 0, panScrollL = 0, panScrollT = 0;
         $('#relMapWrapper').on('mousedown', function (e) {
-            if ($(e.target).closest('.rel-node-card, .rel-group-card').length) return;
+            if ($(e.target).closest('.rel-node-card, .rel-group-card').length)
+                return;
             panning = true;
             $(this).addClass('is-panning');
-            panStartX  = e.clientX;
-            panStartY  = e.clientY;
+            panStartX = e.clientX;
+            panStartY = e.clientY;
             panScrollL = this.scrollLeft;
             panScrollT = this.scrollTop;
         });
 
         $(document).on('mousemove.relpan', function (e) {
-            if (!panning) return;
+            if (!panning)
+                return;
             var w = document.getElementById('relMapWrapper');
-            if (!w) return;
+            if (!w)
+                return;
             w.scrollLeft = panScrollL - (e.clientX - panStartX);
-            w.scrollTop  = panScrollT - (e.clientY - panStartY);
+            w.scrollTop = panScrollT - (e.clientY - panStartY);
         }).on('mouseup.relpan', function () {
             if (panning) {
                 panning = false;
@@ -1316,14 +1414,14 @@
             dataType: "json",
             data: {
                 idEmpresa: $('#idEmpresa').val(),
-                objType:   objType,
-                docEntry:  docEntry,
-                transId:   transId || 0,
-                cardCode:  cardCode || '',
+                objType: objType,
+                docEntry: docEntry,
+                transId: transId || 0,
+                cardCode: cardCode || '',
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
                 $('#relMapLoading').addClass('d-none');
                 $('#relMapWrapper').removeClass('d-none');
 
@@ -1332,16 +1430,17 @@
                     return;
                 }
 
-                relMapState.rawNodes       = res.map.nodes || [];
-                relMapState.rawEdges       = res.map.edges || [];
-                relMapState.positions      = {};
+                relMapState.rawNodes = res.map.nodes || [];
+                relMapState.rawEdges = res.map.edges || [];
+                relMapState.positions = {};
                 relMapState.expandedGroups = {};
-                relMapState.zoom           = 1;
+                relMapState.zoom = 1;
                 $('#btnRelZoomReset').text('100%');
 
                 reconstruirMapaRelaciones();
             },
             error: function (jqXHR) {
+                actualizarToken(jqXHR);
                 $('#relMapLoading').addClass('d-none');
                 $('#relMapWrapper').removeClass('d-none');
                 Swal.fire('Error', jqXHR.responseText || 'Error de servidor', 'error');
@@ -1363,23 +1462,28 @@
         var buckets = {};
         nodes.forEach(function (n) {
             var gk = `grp_${n.stage || 5}_${n.objType}_${n.isReserve ? 'R' : 'N'}`;
-            if (!buckets[gk]) buckets[gk] = [];
+            if (!buckets[gk])
+                buckets[gk] = [];
             buckets[gk].push(n);
         });
 
-        var visibleItems   = [];
+        var visibleItems = [];
         var nodeToVisualId = {};
 
         Object.keys(buckets).forEach(function (gk) {
-            var list       = buckets[gk];
+            var list = buckets[gk];
             var isExpanded = !!relMapState.expandedGroups[gk];
 
             if (list.length > relMapState.groupThreshold && !isExpanded) {
-                var currentNodes = list.filter(function (n) { return n.isCurrent; });
-                var otherNodes   = list.filter(function (n) { return !n.isCurrent; });
+                var currentNodes = list.filter(function (n) {
+                    return n.isCurrent;
+                });
+                var otherNodes = list.filter(function (n) {
+                    return !n.isCurrent;
+                });
 
                 currentNodes.forEach(function (n) {
-                    visibleItems.push({ kind: 'node', id: n.id, stage: n.stage || 5, groupKey: gk, data: n });
+                    visibleItems.push({kind: 'node', id: n.id, stage: n.stage || 5, groupKey: gk, data: n});
                     nodeToVisualId[n.id] = n.id;
                 });
 
@@ -1428,15 +1532,17 @@
         var edgeAgg = {};
         edges.forEach(function (e) {
             var vFrom = nodeToVisualId[e.from];
-            var vTo   = nodeToVisualId[e.to];
-            if (!vFrom || !vTo || vFrom === vTo) return;
+            var vTo = nodeToVisualId[e.to];
+            if (!vFrom || !vTo || vFrom === vTo)
+                return;
 
             var sig = `${vFrom}=>${vTo}|${e.type}`;
             if (!edgeAgg[sig]) {
-                edgeAgg[sig] = { from: vFrom, to: vTo, type: e.type, labels: [], count: 0 };
+                edgeAgg[sig] = {from: vFrom, to: vTo, type: e.type, labels: [], count: 0};
             }
             edgeAgg[sig].count++;
-            if (e.label) edgeAgg[sig].labels.push(e.label);
+            if (e.label)
+                edgeAgg[sig].labels.push(e.label);
         });
 
         var visibleEdges = Object.keys(edgeAgg).map(function (sig) {
@@ -1455,7 +1561,8 @@
         var byStage = {};
         visibleItems.forEach(function (it) {
             var st = it.stage || 5;
-            if (!byStage[st]) byStage[st] = [];
+            if (!byStage[st])
+                byStage[st] = [];
             byStage[st].push(it);
         });
 
@@ -1464,14 +1571,16 @@
         var cursorX = 32;
         var maxY = 460;
 
-        Object.keys(byStage).map(Number).sort(function (a, b) { return a - b; }).forEach(function (st) {
-            var colItems   = byStage[st];
+        Object.keys(byStage).map(Number).sort(function (a, b) {
+            return a - b;
+        }).forEach(function (st) {
+            var colItems = byStage[st];
             var numSubCols = Math.max(1, Math.ceil(colItems.length / maxRowsPerSubCol));
             var rowsPerCol = Math.ceil(colItems.length / numSubCols);
 
             colItems.forEach(function (it, idx) {
                 var subCol = Math.floor(idx / rowsPerCol);
-                var row    = idx % rowsPerCol;
+                var row = idx % rowsPerCol;
 
                 if (!relMapState.positions[it.id]) {
                     relMapState.positions[it.id] = {
@@ -1480,7 +1589,8 @@
                     };
                 }
                 var pos = relMapState.positions[it.id];
-                if (pos.y + cardH + 60 > maxY) maxY = pos.y + cardH + 60;
+                if (pos.y + cardH + 60 > maxY)
+                    maxY = pos.y + cardH + 60;
             });
 
             cursorX += numSubCols * cardW + (numSubCols - 1) * subGapX + gapX;
@@ -1490,8 +1600,10 @@
         visibleItems.forEach(function (it) {
             var p = relMapState.positions[it.id];
             if (p) {
-                if (p.x + cardW + 80 > maxX) maxX = p.x + cardW + 80;
-                if (p.y + cardH + 80 > maxY) maxY = p.y + cardH + 80;
+                if (p.x + cardW + 80 > maxX)
+                    maxX = p.x + cardW + 80;
+                if (p.y + cardH + 80 > maxY)
+                    maxY = p.y + cardH + 80;
             }
         });
 
@@ -1539,20 +1651,20 @@
                     reconstruirMapaRelaciones();
                 });
             } else {
-                var n           = it.data;
-                var currentCls  = n.isCurrent ? 'is-current' : '';
+                var n = it.data;
+                var currentCls = n.isCurrent ? 'is-current' : '';
                 var statusBadge = n.cancelado
-                    ? '<span class="badge badge-dark">CANCELADO</span>'
-                    : `<span class="badge badge-${(n.estatus || '').indexOf('CERRAD') !== -1 || n.estatus === 'APLICADO' || n.estatus === 'CONTABILIZADO' ? 'success' : 'warning'}">${escHtml(n.estatus)}</span>`;
+                        ? '<span class="badge badge-dark">CANCELADO</span>'
+                        : `<span class="badge badge-${(n.estatus || '').indexOf('CERRAD') !== -1 || n.estatus === 'APLICADO' || n.estatus === 'CONTABILIZADO' ? 'success' : 'warning'}">${escHtml(n.estatus)}</span>`;
 
                 var collapseBtn = it.canCollapse
-                    ? `<button type="button" class="btn btn-link btn-xs p-0 text-secondary btn-collapse-grp mr-1" data-gk="${escHtml(it.groupKey)}" title="Volver a agrupar"><i class="fas fa-compress-arrows-alt"></i></button>`
-                    : '';
+                        ? `<button type="button" class="btn btn-link btn-xs p-0 text-secondary btn-collapse-grp mr-1" data-gk="${escHtml(it.groupKey)}" title="Volver a agrupar"><i class="fas fa-compress-arrows-alt"></i></button>`
+                        : '';
 
                 var hasLog = LOG_SUPPORTED_TYPES.indexOf(String(n.objType)) !== -1;
                 var logBtn = hasLog
-                    ? `<button type="button" class="btn btn-link btn-xs p-0 text-info font-weight-bold btn-open-log mr-2" title="Log de Modificaciones"><i class="fas fa-history"></i> Log</button>`
-                    : '';
+                        ? `<button type="button" class="btn btn-link btn-xs p-0 text-info font-weight-bold btn-open-log mr-2" title="Log de Modificaciones"><i class="fas fa-history"></i> Log</button>`
+                        : '';
 
                 $el = $(`
                     <div class="rel-node-card ${currentCls}" data-visual-id="${escHtml(it.id)}"
@@ -1622,13 +1734,14 @@
 
     function habilitarArrastreTarjeta($el, visualId) {
         $el.on('mousedown', function (e) {
-            if ($(e.target).closest('button').length) return;
+            if ($(e.target).closest('button').length)
+                return;
             e.preventDefault();
             e.stopPropagation();
 
             var startX = e.clientX;
             var startY = e.clientY;
-            var orig   = relMapState.positions[visualId] || {
+            var orig = relMapState.positions[visualId] || {
                 x: parseFloat($el.css('left')) || 0,
                 y: parseFloat($el.css('top')) || 0
             };
@@ -1636,12 +1749,12 @@
             $el.addClass('is-dragging');
 
             $(document).on('mousemove.reldrag', function (ev) {
-                var z  = relMapState.zoom || 1;
+                var z = relMapState.zoom || 1;
                 var nx = Math.max(10, Math.round(orig.x + (ev.clientX - startX) / z));
                 var ny = Math.max(10, Math.round(orig.y + (ev.clientY - startY) / z));
 
-                relMapState.positions[visualId] = { x: nx, y: ny };
-                $el.css({ left: nx + 'px', top: ny + 'px' });
+                relMapState.positions[visualId] = {x: nx, y: ny};
+                $el.css({left: nx + 'px', top: ny + 'px'});
 
                 var needResize = false;
                 if (nx + $el.outerWidth() + 80 > relMapState.canvasW) {
@@ -1652,7 +1765,8 @@
                     relMapState.canvasH = ny + $el.outerHeight() + 120;
                     needResize = true;
                 }
-                if (needResize) actualizarDimensionesCanvas();
+                if (needResize)
+                    actualizarDimensionesCanvas();
 
                 programarRedibujoSVG();
             });
@@ -1666,7 +1780,8 @@
     }
 
     function programarRedibujoSVG() {
-        if (relMapState.rafId) return;
+        if (relMapState.rafId)
+            return;
         relMapState.rafId = window.requestAnimationFrame(function () {
             relMapState.rafId = null;
             dibujarConectoresSVG();
@@ -1675,8 +1790,9 @@
 
     function dibujarConectoresSVG() {
         var canvas = document.getElementById('relMapCanvas');
-        var svg    = document.getElementById('relMapSvg');
-        if (!canvas || !svg) return;
+        var svg = document.getElementById('relMapSvg');
+        if (!canvas || !svg)
+            return;
 
         var colorMap = {
             flow: '#6c757d',
@@ -1696,37 +1812,50 @@
 
         relMapState.visibleEdges.forEach(function (edge) {
             var elFrom = canvas.querySelector(`[data-visual-id="${edge.from}"]`);
-            var elTo   = canvas.querySelector(`[data-visual-id="${edge.to}"]`);
-            if (!elFrom || !elTo) return;
+            var elTo = canvas.querySelector(`[data-visual-id="${edge.to}"]`);
+            if (!elFrom || !elTo)
+                return;
 
             var x1L = elFrom.offsetLeft, y1T = elFrom.offsetTop, w1 = elFrom.offsetWidth, h1 = elFrom.offsetHeight;
-            var x2L = elTo.offsetLeft,   y2T = elTo.offsetTop,   w2 = elTo.offsetWidth,   h2 = elTo.offsetHeight;
+            var x2L = elTo.offsetLeft, y2T = elTo.offsetTop, w2 = elTo.offsetWidth, h2 = elTo.offsetHeight;
 
             var x1, y1, x2, y2, cx1, cy1, cx2, cy2;
             var sameCol = Math.abs(x1L - x2L) < 40;
 
             if (sameCol) {
-                x1  = x1L + w1; y1 = y1T + h1 / 2;
-                x2  = x2L + w2; y2 = y2T + h2 / 2;
-                cx1 = x1 + 55;  cy1 = y1;
-                cx2 = x2 + 55;  cy2 = y2;
+                x1 = x1L + w1;
+                y1 = y1T + h1 / 2;
+                x2 = x2L + w2;
+                y2 = y2T + h2 / 2;
+                cx1 = x1 + 55;
+                cy1 = y1;
+                cx2 = x2 + 55;
+                cy2 = y2;
             } else if (x1L + w1 <= x2L + 20) {
-                x1  = x1L + w1; y1 = y1T + h1 / 2;
-                x2  = x2L;      y2 = y2T + h2 / 2;
+                x1 = x1L + w1;
+                y1 = y1T + h1 / 2;
+                x2 = x2L;
+                y2 = y2T + h2 / 2;
                 var dx = Math.max(45, (x2 - x1) / 2);
-                cx1 = x1 + dx;  cy1 = y1;
-                cx2 = x2 - dx;  cy2 = y2;
+                cx1 = x1 + dx;
+                cy1 = y1;
+                cx2 = x2 - dx;
+                cy2 = y2;
             } else {
-                x1  = x1L;      y1 = y1T + h1 / 2;
-                x2  = x2L + w2; y2 = y2T + h2 / 2;
+                x1 = x1L;
+                y1 = y1T + h1 / 2;
+                x2 = x2L + w2;
+                y2 = y2T + h2 / 2;
                 var dx2 = Math.max(45, (x1 - x2) / 2);
-                cx1 = x1 - dx2; cy1 = y1;
-                cx2 = x2 + dx2; cy2 = y2;
+                cx1 = x1 - dx2;
+                cy1 = y1;
+                cx2 = x2 + dx2;
+                cy2 = y2;
             }
 
-            var type  = colorMap[edge.type] ? edge.type : 'flow';
+            var type = colorMap[edge.type] ? edge.type : 'flow';
             var color = colorMap[type];
-            var dash  = type === 'recon' ? 'stroke-dasharray="5,4"' : '';
+            var dash = type === 'recon' ? 'stroke-dasharray="5,4"' : '';
 
             pathsHtml += `<path d="M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="2" ${dash} marker-end="url(#arrow-${type})"/>`;
 
@@ -1756,13 +1885,13 @@
             dataType: "json",
             data: {
                 idEmpresa: $('#idEmpresa').val(),
-                objType:   objType,
-                docEntry:  docEntry,
-                transId:   transId || 0,
+                objType: objType,
+                docEntry: docEntry,
+                transId: transId || 0,
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
                 $('#detailLoading').addClass('d-none');
 
                 if (res.error || !res.detail) {
@@ -1772,11 +1901,11 @@
 
                 var d = res.detail;
                 currentDetailRef = {
-                    objType:  d.objType,
+                    objType: d.objType,
                     docEntry: d.docEntry,
-                    transId:  d.transId || 0,
+                    transId: d.transId || 0,
                     cardCode: d.cardCode || '',
-                    label:    `${d.tipo} #${d.docNum}`
+                    label: `${d.tipo} #${d.docNum}`
                 };
 
                 $('#btnAbrirLogDesdeDetalle').prop('disabled', !d.supportsLog);
@@ -1784,6 +1913,7 @@
                 $('#detailBodyContent').html(construirHtmlDetalle(d));
             },
             error: function (jqXHR) {
+                actualizarToken(jqXHR);
                 $('#detailLoading').addClass('d-none');
                 $('#detailBodyContent').html(`<div class="alert alert-danger">${escHtml(jqXHR.responseText || 'Error de servidor')}</div>`);
             }
@@ -1807,6 +1937,7 @@
                             <tr>
                                 <th>Clave Art.</th>
                                 <th>Descripción</th>
+                                <th>Grupo Art.</th>
                                 <th>Almacén</th>
                                 <th>Cantidad</th>
                                 <th>Costo Unit.</th>
@@ -1817,14 +1948,16 @@
                         <tbody>
             `;
             (d.lines || []).forEach(function (l) {
+                var curTag = l.lineCur ? ` <small class="text-muted">${escHtml(l.lineCur)}</small>` : '';
                 bodyHtml += `
                     <tr>
                         <td><b>${escHtml(l.itemCode)}</b></td>
                         <td>${escHtml(l.dscription)}</td>
+                        <td>${l.itemGroup ? `<span class="badge badge-item-group">${escHtml(l.itemGroup)}</span>` : '<span class="text-muted">-</span>'}</td>
                         <td>${escHtml(l.warehouse)}</td>
                         <td class="text-right">${fmtNum(l.quantity, 3)} <small class="text-muted">${escHtml(l.uom)}</small></td>
                         <td class="text-right text-info">${fmtNum(l.cost, 4)}</td>
-                        <td class="text-right text-primary">${fmtNum(l.price, 5)}</td>
+                        <td class="text-right text-primary">${fmtNum(l.price, 5)}${curTag}</td>
                         <td class="text-right font-weight-bold">${fmtNum(l.lineTotal, 2)}</td>
                     </tr>
                 `;
@@ -1951,11 +2084,11 @@
      * ========================================================================= */
     function abrirLogModificaciones(objType, docEntry, transId, cardCode, label) {
         currentLogRef = {
-            objType:  objType,
+            objType: objType,
             docEntry: docEntry,
-            transId:  transId || 0,
+            transId: transId || 0,
             cardCode: cardCode || '',
-            label:    label || ''
+            label: label || ''
         };
 
         $('#changeLogTitle').text(label ? `Log de Modificaciones — ${label}` : 'Log de Modificaciones');
@@ -1969,12 +2102,12 @@
             dataType: "json",
             data: {
                 idEmpresa: $('#idEmpresa').val(),
-                objType:   objType,
-                docEntry:  docEntry,
+                objType: objType,
+                docEntry: docEntry,
                 [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
             },
             success: function (res) {
-                if (res.token) $('.txt_csrfname').val(res.token);
+                actualizarToken(res);
                 $('#changeLogLoading').addClass('d-none');
 
                 if (res.error || !res.log) {
@@ -1984,11 +2117,12 @@
 
                 var log = res.log;
                 $('#changeLogTitle').html(
-                    `<span class="badge badge-${escHtml(log.badge)} mr-2">${escHtml(log.tipo)}</span> Log de Modificaciones — Folio #${escHtml(log.docNum)} <small>(DocEntry: ${log.docEntry})</small>`
-                );
+                        `<span class="badge badge-${escHtml(log.badge)} mr-2">${escHtml(log.tipo)}</span> Log de Modificaciones — Folio #${escHtml(log.docNum)} <small>(DocEntry: ${log.docEntry})</small>`
+                        );
                 $('#changeLogBodyContent').html(construirHtmlChangeLog(log));
             },
             error: function (jqXHR) {
+                actualizarToken(jqXHR);
                 $('#changeLogLoading').addClass('d-none');
                 $('#changeLogBodyContent').html(`<div class="alert alert-danger">${escHtml(jqXHR.responseText || 'Error de servidor')}</div>`);
             }
@@ -2027,15 +2161,15 @@
         }
 
         (log.versions || []).forEach(function (v, idx) {
-            var cardCls  = v.isCurrent ? 'is-current-ver' : (v.eventType === 'CREACIÓN' ? 'is-create-ver' : '');
-            var evBadge  = v.eventType === 'CREACIÓN'
-                ? '<span class="badge badge-success mr-1">CREACIÓN</span>'
-                : '<span class="badge badge-warning mr-1">MODIFICACIÓN</span>';
+            var cardCls = v.isCurrent ? 'is-current-ver' : (v.eventType === 'CREACIÓN' ? 'is-create-ver' : '');
+            var evBadge = v.eventType === 'CREACIÓN'
+                    ? '<span class="badge badge-success mr-1">CREACIÓN</span>'
+                    : '<span class="badge badge-warning mr-1">MODIFICACIÓN</span>';
             var curBadge = v.isCurrent ? '<span class="badge badge-danger mr-1">VERSIÓN ACTUAL</span>' : '';
-            var snapId   = `logSnap_${v.version}_${idx}`;
-            var btnSnap  = v.linesCount > 0
-                ? `<button type="button" class="btn btn-xs btn-outline-secondary" data-toggle="collapse" data-target="#${snapId}"><i class="fas fa-list mr-1"></i> Partidas (${v.linesCount})</button>`
-                : '';
+            var snapId = `logSnap_${v.version}_${idx}`;
+            var btnSnap = v.linesCount > 0
+                    ? `<button type="button" class="btn btn-xs btn-outline-secondary" data-toggle="collapse" data-target="#${snapId}"><i class="fas fa-list mr-1"></i> Partidas (${v.linesCount})</button>`
+                    : '';
 
             html += `
                 <div class="card shadow-sm mb-2 changelog-card ${cardCls}">
@@ -2059,7 +2193,7 @@
                 html += `<div class="text-muted">Registro inicial del documento. Referencia: <b>${escHtml(v.referencia || '-')}</b>${v.comments ? ` | Comentarios: <i>${escHtml(v.comments)}</i>` : ''}</div>`;
             } else {
                 var hasHeaderDiff = (v.headerChanges || []).length > 0;
-                var hasLineDiff   = (v.lineChanges || []).length > 0;
+                var hasLineDiff = (v.lineChanges || []).length > 0;
 
                 if (!hasHeaderDiff && !hasLineDiff) {
                     html += `<div class="text-muted font-italic">Actualización interna de SAP (campos de sistema, estatus de impresión o campos de usuario sin cambios en importes/partidas principales).</div>`;
@@ -2098,7 +2232,7 @@
                                 <tbody>
                     `;
                     v.lineChanges.forEach(function (lc) {
-                        var actMap = { 'AGREGADA': 'success', 'ELIMINADA': 'danger', 'MODIFICADA': 'warning' };
+                        var actMap = {'AGREGADA': 'success', 'ELIMINADA': 'danger', 'MODIFICADA': 'warning'};
                         html += `
                             <tr>
                                 <td class="text-center font-weight-bold">#${lc.lineNum}</td>

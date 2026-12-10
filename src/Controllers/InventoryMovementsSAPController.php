@@ -102,19 +102,20 @@ class InventoryMovementsSAPController extends BaseController
             : ($this->request->getPost($key) ?? $default);
 
         return [
-            'idUser'       => (int) user()->id,
-            'idEmpresa'    => (int) $g('idEmpresa', 1),
-            'bplId'        => trim((string) $g('bplId', 'TODOS')),
-            'fechaIni'     => trim((string) $g('fechaIni', date('Y-m-01'))),
-            'fechaFin'     => trim((string) $g('fechaFin', date('Y-m-d'))),
-            'tipoDocs'     => $this->normalizeMultiParam($g('tipoDocs', null)),
-            'almacenes'    => $this->normalizeMultiParam($g('almacenes', null)),
-            'articulos'    => $this->normalizeMultiParam($g('articulos', null)),
-            'proveedores'  => $this->normalizeMultiParam($g('proveedores', null)),
-            'estatus'      => strtoupper(trim((string) $g('estatus', 'TODOS'))),
-            'folio'        => trim((string) $g('folio', '')),
-            'cancelados'   => strtoupper(trim((string) $g('cancelados', 'N'))),
-            'conciliacion' => strtoupper(trim((string) $g('conciliacion', 'TODOS'))),
+            'idUser'          => (int) user()->id,
+            'idEmpresa'       => (int) $g('idEmpresa', 1),
+            'bplId'           => trim((string) $g('bplId', 'TODOS')),
+            'fechaIni'        => trim((string) $g('fechaIni', date('Y-m-01'))),
+            'fechaFin'        => trim((string) $g('fechaFin', date('Y-m-d'))),
+            'tipoDocs'        => $this->normalizeMultiParam($g('tipoDocs', null)),
+            'almacenes'       => $this->normalizeMultiParam($g('almacenes', null)),
+            'gruposArticulos' => $this->normalizeMultiParam($g('gruposArticulos', null)),
+            'articulos'       => $this->normalizeMultiParam($g('articulos', null)),
+            'proveedores'     => $this->normalizeMultiParam($g('proveedores', null)),
+            'estatus'         => strtoupper(trim((string) $g('estatus', 'TODOS'))),
+            'folio'           => trim((string) $g('folio', '')),
+            'cancelados'      => strtoupper(trim((string) $g('cancelados', 'N'))),
+            'conciliacion'    => strtoupper(trim((string) $g('conciliacion', 'TODOS'))),
         ];
     }
 
@@ -175,6 +176,45 @@ class InventoryMovementsSAPController extends BaseController
             return $this->response->setJSON(['error' => false, 'warehouses' => $warehouses, 'token' => csrf_hash()]);
         } catch (Throwable $e) {
             return $this->response->setJSON(['error' => true, 'message' => $e->getMessage(), 'warehouses' => [], 'token' => csrf_hash()]);
+        }
+    }
+
+    public function getItemGroupsAjax()
+    {
+        try {
+            $idEmpresa  = (int) ($this->request->getPost('idEmpresa') ?? 1);
+            $conn       = $this->connectODBC($idEmpresa);
+            $itemGroups = [];
+
+            $sql = 'SELECT "ItmsGrpCod", IFNULL("ItmsGrpNam", \'\') AS "ItmsGrpNam" FROM "OITB" ORDER BY "ItmsGrpNam" ASC, "ItmsGrpCod" ASC';
+            $rs  = @odbc_exec($conn, $sql);
+            if ($rs) {
+                while ($row = odbc_fetch_array($rs)) {
+                    $code = trim((string) ($row['ItmsGrpCod'] ?? ''));
+                    $name = trim($this->toUtf8($row['ItmsGrpNam'] ?? ''));
+                    if ($code !== '') {
+                        $itemGroups[] = [
+                            'id'   => $code,
+                            'text' => $name !== '' ? "{$code} - {$name}" : $code,
+                        ];
+                    }
+                }
+                odbc_free_result($rs);
+            }
+            odbc_close($conn);
+
+            return $this->response->setJSON([
+                'error'      => false,
+                'itemGroups' => $itemGroups,
+                'token'      => csrf_hash(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->response->setJSON([
+                'error'      => true,
+                'message'    => $e->getMessage(),
+                'itemGroups' => [],
+                'token'      => csrf_hash(),
+            ]);
         }
     }
 
@@ -352,6 +392,7 @@ class InventoryMovementsSAPController extends BaseController
             $sucursalTexto = $dataset['sucursalTexto'];
             $filtroDocTxt  = $dataset['tipoDocTexto'];
             $almacenTxt    = $this->summarizeFilterList($params['almacenes'], 'TODOS', 4);
+            $grupoArtTxt   = $this->summarizeFilterList($params['gruposArticulos'], 'TODOS', 4);
             $articuloTxt   = $this->summarizeFilterList($params['articulos'], 'TODOS', 4);
             $proveedorTxt  = $this->summarizeFilterList($params['proveedores'], 'TODOS', 3);
             $concilMap     = ['TODOS' => 'Todos', 'CONCILIADOS' => 'Solo Conciliados', 'NO_CONCILIADOS' => 'Solo No Conciliados'];
@@ -371,7 +412,7 @@ class InventoryMovementsSAPController extends BaseController
         <td style="width:33%; text-align:right; font-size:7.2px; vertical-align:middle;">
             <b>Periodo:</b> {$this->escPdf($params['fechaIni'])} al {$this->escPdf($params['fechaFin'])}<br>
             <b>Documentos:</b> {$this->escPdf($filtroDocTxt)}<br>
-            <b>Almacén(es):</b> {$this->escPdf($almacenTxt)}<br>
+            <b>Almacén(es):</b> {$this->escPdf($almacenTxt)} &nbsp;|&nbsp; <b>Grupos:</b> {$this->escPdf($grupoArtTxt)}<br>
             <b>Artículo(s):</b> {$this->escPdf($articuloTxt)} &nbsp;|&nbsp; <b>Prov.:</b> {$this->escPdf($proveedorTxt)}<br>
             <b>Emitido:</b> {$fechaEmision}
         </td>
@@ -402,38 +443,42 @@ EOF;
                 $bg       = (($idx + 1) % 2 === 0) ? '#f7f7f7' : '#ffffff';
                 $provInfo = $r['CardCode'] !== '' ? ($r['CardCode'] . ' - ' . $r['CardName']) : '-';
                 $concLbl  = $r['ESTATUS_CONCILIACION'] === 'NO_APLICA' ? 'N/A' : str_replace('_', ' ', $r['ESTATUS_CONCILIACION']);
+                $grpTxt   = $r['GRUPO_ART'] !== '' ? $r['GRUPO_ART'] : '-';
 
                 $rowsHtml .= '<tr style="background-color:' . $bg . ';">'
-                    . '<td style="width:10%; text-align:left;"><b>' . $this->escPdf($r['TMA_NOMBRE']) . '</b></td>'
-                    . '<td style="width:8%; text-align:left;">' . $this->escPdf(mb_substr($r['BPLName'], 0, 16)) . '</td>'
-                    . '<td style="width:5%; text-align:center;">' . $this->escPdf($r['ALM_CLAVE']) . '</td>'
-                    . '<td style="width:9%; text-align:left;">' . $this->escPdf(mb_substr($r['ALM_NOMBRE'], 0, 18)) . '</td>'
-                    . '<td style="width:5.5%; text-align:center;"><b>' . $this->escPdf($r['MAE_FOLIO']) . '</b></td>'
-                    . '<td style="width:6%; text-align:center;">' . $this->escPdf($r['MAE_ESTATUS']) . '</td>'
-                    . '<td style="width:6.5%; text-align:center;">' . $this->escPdf($concLbl) . '</td>'
-                    . '<td style="width:6.5%; text-align:center;">' . $this->escPdf($r['MAE_FECHA']) . '</td>'
-                    . '<td style="width:10.5%; text-align:left;">' . $this->escPdf(mb_substr($provInfo, 0, 22)) . '</td>'
-                    . '<td style="width:7%; text-align:left;">' . $this->escPdf($r['ART_CLAVE']) . '</td>'
-                    . '<td style="width:10%; text-align:left;">' . $this->escPdf(mb_substr($r['ART_NOMBRE'], 0, 22)) . '</td>'
-                    . '<td style="width:5.5%; text-align:right;">' . $this->fmt($r['MAD_CANT'], 3) . '</td>'
-                    . '<td style="width:5.25%; text-align:right;">' . $this->fmt($r['MAD_COSTO'], 4) . '</td>'
-                    . '<td style="width:5.25%; text-align:right;">' . $this->fmt($r['MAD_PRECIO'], 4) . '</td>'
+                    . '<td style="width:9%; text-align:left;"><b>' . $this->escPdf($r['TMA_NOMBRE']) . '</b></td>'
+                    . '<td style="width:7%; text-align:left;">' . $this->escPdf(mb_substr($r['BPLName'], 0, 14)) . '</td>'
+                    . '<td style="width:4%; text-align:center;">' . $this->escPdf($r['ALM_CLAVE']) . '</td>'
+                    . '<td style="width:7%; text-align:left;">' . $this->escPdf(mb_substr($r['ALM_NOMBRE'], 0, 15)) . '</td>'
+                    . '<td style="width:5%; text-align:center;"><b>' . $this->escPdf($r['MAE_FOLIO']) . '</b></td>'
+                    . '<td style="width:5.5%; text-align:center;">' . $this->escPdf($r['MAE_ESTATUS']) . '</td>'
+                    . '<td style="width:5.5%; text-align:center;">' . $this->escPdf($concLbl) . '</td>'
+                    . '<td style="width:6%; text-align:center;">' . $this->escPdf($r['MAE_FECHA']) . '</td>'
+                    . '<td style="width:9.5%; text-align:left;">' . $this->escPdf(mb_substr($provInfo, 0, 20)) . '</td>'
+                    . '<td style="width:6.5%; text-align:left;">' . $this->escPdf($r['ART_CLAVE']) . '</td>'
+                    . '<td style="width:9%; text-align:left;">' . $this->escPdf(mb_substr($r['ART_NOMBRE'], 0, 20)) . '</td>'
+                    . '<td style="width:7%; text-align:left;">' . $this->escPdf(mb_substr($grpTxt, 0, 16)) . '</td>'
+                    . '<td style="width:4.5%; text-align:center;"><b>' . $this->escPdf($r['MONEDA']) . '</b></td>'
+                    . '<td style="width:5%; text-align:right;">' . $this->fmt($r['MAD_CANT'], 3) . '</td>'
+                    . '<td style="width:4.75%; text-align:right;">' . $this->fmt($r['MAD_COSTO'], 4) . '</td>'
+                    . '<td style="width:4.75%; text-align:right;">' . $this->fmt($r['MAD_PRECIO'], 4) . '</td>'
                     . '</tr>';
             }
 
             if ($rowsHtml === '') {
-                $rowsHtml = '<tr><td colspan="14" style="text-align:center; padding:10px;">No existen movimientos con los filtros seleccionados.</td></tr>';
+                $rowsHtml = '<tr><td colspan="16" style="text-align:center; padding:10px;">No existen movimientos con los filtros seleccionados.</td></tr>';
             }
 
             $htmlTable = <<<EOF
-<table cellpadding="2" cellspacing="0" border="0.2" style="width:100%; font-size:6px; border-color:#cccccc;">
+<table cellpadding="2" cellspacing="0" border="0.2" style="width:100%; font-size:5.7px; border-color:#cccccc;">
     <thead>
         <tr style="background-color:#a82020; color:#ffffff; text-align:center; font-weight:bold;">
-            <th style="width:10%;">Documento</th><th style="width:8%;">Sucursal</th><th style="width:5%;">Alm.</th>
-            <th style="width:9%;">Nombre Almacén</th><th style="width:5.5%;">Folio</th><th style="width:6%;">Estatus</th>
-            <th style="width:6.5%;">Concil.</th><th style="width:6.5%;">Fecha</th><th style="width:10.5%;">Proveedor / Socio</th>
-            <th style="width:7%;">Clave Art.</th><th style="width:10%;">Artículo / Concepto</th>
-            <th style="width:5.5%;">Cantidad</th><th style="width:5.25%;">Costo</th><th style="width:5.25%;">Precio</th>
+            <th style="width:9%;">Documento</th><th style="width:7%;">Sucursal</th><th style="width:4%;">Alm.</th>
+            <th style="width:7%;">Almacén</th><th style="width:5%;">Folio</th><th style="width:5.5%;">Estatus</th>
+            <th style="width:5.5%;">Concil.</th><th style="width:6%;">Fecha</th><th style="width:9.5%;">Proveedor / Socio</th>
+            <th style="width:6.5%;">Clave Art.</th><th style="width:9%;">Artículo / Concepto</th>
+            <th style="width:7%;">Grupo Art.</th><th style="width:4.5%;">Moneda</th>
+            <th style="width:5%;">Cantidad</th><th style="width:4.75%;">Costo</th><th style="width:4.75%;">Precio</th>
         </tr>
     </thead>
     <tbody>{$rowsHtml}</tbody>
@@ -482,16 +527,18 @@ EOF;
             fputcsv($fp, [
                 'TMA_NOMBRE', 'SUCURSAL', 'ALM_CLAVE', 'ALM_NOMBRE', 'MAE_FOLIO', 'MAE_ESTATUS',
                 'CONCILIACION', 'NUM_RECONCILIACION', 'SALDO_SIN_CONCILIAR', 'MAE_FECHA',
-                'PROV_CLAVE', 'PROV_NOMBRE', 'ART_CLAVE', 'ART_NOMBRE', 'UNIDAD',
-                'MAD_CANT', 'MAD_COSTO', 'MAD_PRECIO', 'IMPORTE_LINEA', 'REFERENCIA',
+                'PROV_CLAVE', 'PROV_NOMBRE', 'ART_CLAVE', 'ART_NOMBRE', 'GRUPO_ART_COD', 'GRUPO_ART',
+                'UNIDAD', 'MONEDA', 'MONEDA_NOMBRE', 'TIPO_CAMBIO',
+                'MAD_CANT', 'MAD_COSTO', 'MAD_PRECIO', 'IMPORTE_LINEA', 'IMPORTE_ME', 'REFERENCIA',
             ]);
 
             foreach ($dataset['rows'] as $r) {
                 fputcsv($fp, [
                     $r['TMA_NOMBRE'], $r['BPLName'], $r['ALM_CLAVE'], $r['ALM_NOMBRE'], $r['MAE_FOLIO'], $r['MAE_ESTATUS'],
                     $r['ESTATUS_CONCILIACION'], $r['RECON_NUMS'], $r['SALDO_PENDIENTE'], $r['MAE_FECHA'],
-                    $r['CardCode'], $r['CardName'], $r['ART_CLAVE'], $r['ART_NOMBRE'], $r['UNIDAD'],
-                    $r['MAD_CANT'], $r['MAD_COSTO'], $r['MAD_PRECIO'], $r['IMPORTE'], $r['Referencia'],
+                    $r['CardCode'], $r['CardName'], $r['ART_CLAVE'], $r['ART_NOMBRE'], $r['GRUPO_ART_COD'], $r['GRUPO_ART'],
+                    $r['UNIDAD'], $r['MONEDA'], $r['MONEDA_NOMBRE'], $r['TIPO_CAMBIO'],
+                    $r['MAD_CANT'], $r['MAD_COSTO'], $r['MAD_PRECIO'], $r['IMPORTE'], $r['IMPORTE_FC'], $r['Referencia'],
                 ]);
             }
 
@@ -511,23 +558,31 @@ EOF;
     }
 
     /* =========================================================================
-     * DATASET PRINCIPAL (UNION ALL + PAGOS + CONCILIACIÓN JDT1 / OITR / ITR1)
+     * DATASET PRINCIPAL (UNION ALL + PAGOS + OITB + MONEDA + CONCILIACIÓN)
      * ========================================================================= */
     private function buildMovementsDataset(array $params, int $limitRows = 5000): array
     {
-        $idUser       = (int) $params['idUser'];
-        $idEmpresa    = (int) $params['idEmpresa'];
-        $bplId        = trim((string) $params['bplId']);
-        $fechaIni     = $this->sanitizeDate($params['fechaIni'], date('Y-m-01'));
-        $fechaFin     = $this->sanitizeDate($params['fechaFin'], date('Y-m-d'));
-        $tipoDocs     = $params['tipoDocs'] ?? [];
-        $almacenes    = $params['almacenes'] ?? [];
-        $articulos    = $params['articulos'] ?? [];
-        $proveedores  = $params['proveedores'] ?? [];
-        $estatus      = strtoupper(trim((string) ($params['estatus'] ?? 'TODOS')));
-        $folio        = trim((string) ($params['folio'] ?? ''));
-        $cancelados   = strtoupper(trim((string) ($params['cancelados'] ?? 'N')));
-        $conciliacion = strtoupper(trim((string) ($params['conciliacion'] ?? 'TODOS')));
+        $idUser          = (int) $params['idUser'];
+        $idEmpresa       = (int) $params['idEmpresa'];
+        $bplId           = trim((string) $params['bplId']);
+        $fechaIni        = $this->sanitizeDate($params['fechaIni'], date('Y-m-01'));
+        $fechaFin        = $this->sanitizeDate($params['fechaFin'], date('Y-m-d'));
+        $tipoDocs        = $params['tipoDocs'] ?? [];
+        $almacenes       = $params['almacenes'] ?? [];
+        $articulos       = $params['articulos'] ?? [];
+        $proveedores     = $params['proveedores'] ?? [];
+        $estatus         = strtoupper(trim((string) ($params['estatus'] ?? 'TODOS')));
+        $folio           = trim((string) ($params['folio'] ?? ''));
+        $cancelados      = strtoupper(trim((string) ($params['cancelados'] ?? 'N')));
+        $conciliacion    = strtoupper(trim((string) ($params['conciliacion'] ?? 'TODOS')));
+
+        $gruposArticulos = [];
+        foreach (($params['gruposArticulos'] ?? []) as $gVal) {
+            if (is_numeric($gVal)) {
+                $gruposArticulos[] = (int) $gVal;
+            }
+        }
+        $gruposArticulos = array_values(array_unique($gruposArticulos));
 
         if ($fechaIni > $fechaFin) {
             [$fechaIni, $fechaFin] = [$fechaFin, $fechaIni];
@@ -565,6 +620,24 @@ EOF;
         $sucursalTexto = 'TODAS LAS SUCURSALES';
         $conn          = $this->connectODBC($idEmpresa);
 
+        // Moneda local y de sistema configuradas en SAP (OADM)
+        $mainCurncy = 'MXP';
+        $sysCurncy  = 'USD';
+        $rsOadm     = @odbc_exec($conn, 'SELECT IFNULL("MainCurncy", \'MXP\') AS "MainCurncy", IFNULL("SysCurrncy", \'USD\') AS "SysCurrncy" FROM "OADM" LIMIT 1');
+        if ($rsOadm) {
+            if ($rowAdm = odbc_fetch_array($rsOadm)) {
+                $mc = strtoupper(trim($this->toUtf8($rowAdm['MainCurncy'] ?? '')));
+                $sc = strtoupper(trim($this->toUtf8($rowAdm['SysCurrncy'] ?? '')));
+                if ($mc !== '') {
+                    $mainCurncy = $mc;
+                }
+                if ($sc !== '') {
+                    $sysCurncy = $sc;
+                }
+            }
+            odbc_free_result($rsOadm);
+        }
+
         $whereBpl = '';
         if ($bplId !== '' && $bplId !== 'TODOS' && is_numeric($bplId)) {
             $bplInt   = (int) $bplId;
@@ -584,13 +657,14 @@ EOF;
             $whereBpl .= " AND (h.\"BPLId\" IS NULL OR EXISTS (SELECT 1 FROM \"USR6\" u6 WHERE u6.\"BPLId\" = h.\"BPLId\" AND u6.\"UserID\" = {$sapUserId})) ";
         }
 
-        $whereItem   = !empty($articulos) ? ' AND UPPER(l."ItemCode") IN (' . $this->buildSqlInList($articulos) . ') ' : '';
-        $whereProv   = !empty($proveedores) ? ' AND UPPER(IFNULL(h."CardCode", \'\')) IN (' . $this->buildSqlInList($proveedores) . ') ' : '';
-        $whereStatus = ($estatus === 'O' || $estatus === 'C') ? " AND h.\"DocStatus\" = '{$estatus}' " : '';
-        $whereCancel = ($cancelados === 'N') ? " AND IFNULL(h.\"CANCELED\", 'N') = 'N' " : '';
-        $folioClean  = str_replace("'", "''", strtoupper($folio));
-        $almIn       = !empty($almacenes) ? $this->buildSqlInList($almacenes) : '';
-        $bplNameExpr = "CAST(COALESCE(NULLIF(b.\"BPLName\", ''), CASE WHEN IFNULL(h.\"BPLId\", 0) > 0 THEN 'Sucursal #' || CAST(h.\"BPLId\" AS NVARCHAR(20)) ELSE 'Sin Sucursal' END) AS NVARCHAR(150))";
+        $whereItem      = !empty($articulos) ? ' AND UPPER(l."ItemCode") IN (' . $this->buildSqlInList($articulos) . ') ' : '';
+        $whereItemGroup = !empty($gruposArticulos) ? ' AND it."ItmsGrpCod" IN (' . implode(', ', $gruposArticulos) . ') ' : '';
+        $whereProv      = !empty($proveedores) ? ' AND UPPER(IFNULL(h."CardCode", \'\')) IN (' . $this->buildSqlInList($proveedores) . ') ' : '';
+        $whereStatus    = ($estatus === 'O' || $estatus === 'C') ? " AND h.\"DocStatus\" = '{$estatus}' " : '';
+        $whereCancel    = ($cancelados === 'N') ? " AND IFNULL(h.\"CANCELED\", 'N') = 'N' " : '';
+        $folioClean     = str_replace("'", "''", strtoupper($folio));
+        $almIn          = !empty($almacenes) ? $this->buildSqlInList($almacenes) : '';
+        $bplNameExpr    = "CAST(COALESCE(NULLIF(b.\"BPLName\", ''), CASE WHEN IFNULL(h.\"BPLId\", 0) > 0 THEN 'Sucursal #' || CAST(h.\"BPLId\" AS NVARCHAR(20)) ELSE 'Sin Sucursal' END) AS NVARCHAR(150))";
 
         $unionParts = [];
         foreach ($selectedDefs as $objType => $def) {
@@ -600,7 +674,7 @@ EOF;
 
             // Rama Pagos (46: OVPM/VPM2 y 24: ORCT/RCT2)
             if (!empty($def['isPayment'])) {
-                if ($almIn !== '' || !empty($articulos)) {
+                if ($almIn !== '' || !empty($articulos) || !empty($gruposArticulos)) {
                     continue;
                 }
 
@@ -642,7 +716,16 @@ EOF;
                             WHEN IFNULL(h.\"NoDocSum\", 0) > 0.005 THEN 'Pago a Cuenta (sin factura directa)'
                             ELSE '{$docLabel}'
                         END AS NVARCHAR(250)) AS \"ART_NOMBRE\",
-                        CAST(IFNULL(h.\"DocCurr\", 'MXP') AS NVARCHAR(30)) AS \"UNIDAD\",
+                        CAST('' AS NVARCHAR(20)) AS \"GRUPO_ART_COD\",
+                        CAST('' AS NVARCHAR(120)) AS \"GRUPO_ART\",
+                        CAST(IFNULL(h.\"DocCurr\", '{$mainCurncy}') AS NVARCHAR(30)) AS \"UNIDAD\",
+                        CAST(IFNULL(TRIM(h.\"DocCurr\"), '') AS NVARCHAR(20)) AS \"DOC_CUR\",
+                        CAST('' AS NVARCHAR(20)) AS \"LINE_CUR\",
+                        CAST(IFNULL(curH.\"CurrName\", '') AS NVARCHAR(60)) AS \"DOC_CUR_NAME\",
+                        CAST('' AS NVARCHAR(60)) AS \"LINE_CUR_NAME\",
+                        CAST(IFNULL(h.\"DocRate\", 1) AS DECIMAL(19,6)) AS \"DOC_RATE\",
+                        CAST(IFNULL(h.\"DocTotalFC\", 0) AS DECIMAL(19,6)) AS \"IMPORTE_FC\",
+                        CAST(IFNULL(h.\"DocTotalFC\", 0) AS DECIMAL(19,6)) AS \"DOC_TOTAL_FC\",
                         CAST(0 AS DECIMAL(19,6)) AS \"MAD_CANT\",
                         CAST(0 AS DECIMAL(19,6)) AS \"MAD_COSTO\",
                         CAST(IFNULL(h.\"DocTotal\", 0) AS DECIMAL(19,6)) AS \"MAD_PRECIO\",
@@ -652,7 +735,8 @@ EOF;
                         CAST(IFNULL(h.\"CardName\", '') AS NVARCHAR(150)) AS \"CardName\",
                         {$refExprP} AS \"Referencia\"
                     FROM \"{$tH}\" h
-                    LEFT JOIN \"OBPL\" b ON b.\"BPLId\" = h.\"BPLId\"
+                    LEFT JOIN \"OBPL\" b    ON b.\"BPLId\"       = h.\"BPLId\"
+                    LEFT JOIN \"OCRN\" curH ON curH.\"CurrCode\" = h.\"DocCurr\"
                     LEFT JOIN (
                         SELECT p2.\"DocNum\" AS \"PayEntry\",
                                CAST(LEFT(STRING_AGG(CAST(COALESCE(fi.\"DocNum\", fd.\"DocNum\", fn.\"DocNum\", p2.\"DocEntry\") AS NVARCHAR(20)), ', '), 200) AS NVARCHAR(220)) AS \"DocsApl\"
@@ -691,6 +775,18 @@ EOF;
 
             $transCol = ($objType === '22') ? '0' : 'IFNULL(h."TransId", 0)';
 
+            if ($def['isTransfer']) {
+                $docCurExpr     = "CAST(IFNULL(TRIM(l.\"Currency\"), '') AS NVARCHAR(20))";
+                $docRateExpr    = 'CAST(IFNULL(l."Rate", 1) AS DECIMAL(19,6))';
+                $docTotalFcExpr = 'CAST(IFNULL(l."TotalFrgn", 0) AS DECIMAL(19,6))';
+                $joinCurH       = 'LEFT JOIN "OCRN" curH ON curH."CurrCode" = l."Currency"';
+            } else {
+                $docCurExpr     = "CAST(IFNULL(TRIM(h.\"DocCur\"), '') AS NVARCHAR(20))";
+                $docRateExpr    = 'CAST(CASE WHEN IFNULL(h."DocRate", 0) > 0 THEN h."DocRate" ELSE IFNULL(l."Rate", 1) END AS DECIMAL(19,6))';
+                $docTotalFcExpr = 'CAST(IFNULL(h."DocTotalFC", 0) AS DECIMAL(19,6))';
+                $joinCurH       = 'LEFT JOIN "OCRN" curH ON curH."CurrCode" = h."DocCur"';
+            }
+
             $unionParts[] = "
                 SELECT
                     CAST('{$objType}' AS NVARCHAR(20)) AS \"ObjType\",
@@ -706,7 +802,16 @@ EOF;
                     CAST(IFNULL(w.\"WhsName\", '') AS NVARCHAR(120)) AS \"ALM_NOMBRE\",
                     CAST(IFNULL(l.\"ItemCode\", '') AS NVARCHAR(50)) AS \"ART_CLAVE\",
                     CAST(LEFT(COALESCE(NULLIF(l.\"Dscription\", ''), IFNULL(it.\"ItemName\", ''), ''), 250) AS NVARCHAR(250)) AS \"ART_NOMBRE\",
+                    CAST(IFNULL(CAST(it.\"ItmsGrpCod\" AS NVARCHAR(20)), '') AS NVARCHAR(20)) AS \"GRUPO_ART_COD\",
+                    CAST(IFNULL(ig.\"ItmsGrpNam\", '') AS NVARCHAR(120)) AS \"GRUPO_ART\",
                     CAST(IFNULL(l.\"unitMsr\", IFNULL(it.\"InvntryUom\", '')) AS NVARCHAR(30)) AS \"UNIDAD\",
+                    {$docCurExpr} AS \"DOC_CUR\",
+                    CAST(IFNULL(TRIM(l.\"Currency\"), '') AS NVARCHAR(20)) AS \"LINE_CUR\",
+                    CAST(IFNULL(curH.\"CurrName\", '') AS NVARCHAR(60)) AS \"DOC_CUR_NAME\",
+                    CAST(IFNULL(curL.\"CurrName\", '') AS NVARCHAR(60)) AS \"LINE_CUR_NAME\",
+                    {$docRateExpr} AS \"DOC_RATE\",
+                    CAST(IFNULL(l.\"TotalFrgn\", 0) AS DECIMAL(19,6)) AS \"IMPORTE_FC\",
+                    {$docTotalFcExpr} AS \"DOC_TOTAL_FC\",
                     CAST(IFNULL(l.\"Quantity\", 0) AS DECIMAL(19,6)) AS \"MAD_CANT\",
                     CAST(IFNULL(l.\"StockPrice\", 0) AS DECIMAL(19,6)) AS \"MAD_COSTO\",
                     CAST(IFNULL(l.\"Price\", 0) AS DECIMAL(19,6)) AS \"MAD_PRECIO\",
@@ -716,13 +821,16 @@ EOF;
                     CAST(IFNULL(h.\"CardName\", '') AS NVARCHAR(150)) AS \"CardName\",
                     {$refExpr} AS \"Referencia\"
                 FROM \"{$tH}\" h
-                INNER JOIN \"{$tL}\" l ON l.\"DocEntry\" = h.\"DocEntry\"
-                LEFT JOIN \"OWHS\" w  ON w.\"WhsCode\"  = l.\"WhsCode\"
-                LEFT JOIN \"OITM\" it ON it.\"ItemCode\" = l.\"ItemCode\"
-                LEFT JOIN \"OBPL\" b  ON b.\"BPLId\"     = h.\"BPLId\"
+                INNER JOIN \"{$tL}\" l ON l.\"DocEntry\"   = h.\"DocEntry\"
+                LEFT JOIN \"OWHS\" w   ON w.\"WhsCode\"    = l.\"WhsCode\"
+                LEFT JOIN \"OITM\" it  ON it.\"ItemCode\"  = l.\"ItemCode\"
+                LEFT JOIN \"OITB\" ig  ON ig.\"ItmsGrpCod\" = it.\"ItmsGrpCod\"
+                LEFT JOIN \"OBPL\" b   ON b.\"BPLId\"      = h.\"BPLId\"
+                {$joinCurH}
+                LEFT JOIN \"OCRN\" curL ON curL.\"CurrCode\" = l.\"Currency\"
                 WHERE h.\"DocDate\" BETWEEN '{$fechaIni}' AND '{$fechaFin}'
                   AND IFNULL(l.\"ItemCode\", '') <> ''
-                  {$whereBpl} {$whereWhs} {$whereItem} {$whereProv} {$whereStatus} {$whereCancel} {$whereFolio}
+                  {$whereBpl} {$whereWhs} {$whereItem} {$whereItemGroup} {$whereProv} {$whereStatus} {$whereCancel} {$whereFolio}
             ";
         }
 
@@ -814,13 +922,29 @@ EOF;
                 $statRaw  = trim((string) ($r['DocStatus'] ?? 'O'));
                 $estatusT = ($cancRaw === 'Y' || $cancRaw === 'C') ? 'CANCELADO' : ($statRaw === 'C' ? 'CERRADO' : 'ABIERTO');
 
-                $cant    = round((float) ($r['MAD_CANT'] ?? 0), 4);
-                $costo   = round((float) ($r['MAD_COSTO'] ?? 0), 5);
-                $precio  = round((float) ($r['MAD_PRECIO'] ?? 0), 5);
-                $importe = round((float) ($r['IMPORTE'] ?? 0), 2);
+                $cant      = round((float) ($r['MAD_CANT'] ?? 0), 4);
+                $costo     = round((float) ($r['MAD_COSTO'] ?? 0), 5);
+                $precio    = round((float) ($r['MAD_PRECIO'] ?? 0), 5);
+                $importe   = round((float) ($r['IMPORTE'] ?? 0), 2);
+                $importeFc = round((float) ($r['IMPORTE_FC'] ?? 0), 2);
+                $docTotFc  = round((float) ($r['DOC_TOTAL_FC'] ?? 0), 2);
+                $docRate   = round((float) ($r['DOC_RATE'] ?? 1), 6);
+
                 if ($importe == 0.0 && $cant > 0 && $precio > 0) {
                     $importe = round($cant * $precio, 2);
                 }
+
+                $curMeta = $this->resolveCurrencyMeta(
+                    trim($this->toUtf8($r['DOC_CUR'] ?? '')),
+                    trim($this->toUtf8($r['LINE_CUR'] ?? '')),
+                    trim($this->toUtf8($r['DOC_CUR_NAME'] ?? '')),
+                    trim($this->toUtf8($r['LINE_CUR_NAME'] ?? '')),
+                    $importeFc,
+                    $docTotFc,
+                    $docRate,
+                    $mainCurncy,
+                    $sysCurncy
+                );
 
                 $uniqueDocs["{$objType}_{$docEntry}"] = true;
                 $totalCantidad += $cant;
@@ -845,7 +969,15 @@ EOF;
                     'MAE_FECHA'            => trim($this->toUtf8($r['MAE_FECHA'] ?? '')),
                     'ART_CLAVE'            => trim($this->toUtf8($r['ART_CLAVE'] ?? '')),
                     'ART_NOMBRE'           => trim($this->toUtf8($r['ART_NOMBRE'] ?? '')),
+                    'GRUPO_ART_COD'        => trim($this->toUtf8($r['GRUPO_ART_COD'] ?? '')),
+                    'GRUPO_ART'            => trim($this->toUtf8($r['GRUPO_ART'] ?? '')),
                     'UNIDAD'               => trim($this->toUtf8($r['UNIDAD'] ?? '')),
+                    'MONEDA'               => $curMeta['code'],
+                    'MONEDA_TIPO'          => $curMeta['tipo'],
+                    'MONEDA_NOMBRE'        => $curMeta['nombre'],
+                    'MONEDA_ORIGEN'        => $curMeta['origen'],
+                    'TIPO_CAMBIO'          => $docRate,
+                    'IMPORTE_FC'           => $importeFc,
                     'MAD_CANT'             => $cant,
                     'MAD_COSTO'            => $costo,
                     'MAD_PRECIO'           => $precio,
@@ -875,7 +1007,6 @@ EOF;
             'rows' => $rows,
         ];
     }
-
     /* =========================================================================
      * DETALLE DE DOCUMENTOS (INVENTARIO, COMPRAS, VENTAS, PAGOS, PRODUCCIÓN Y ASIENTOS)
      * ========================================================================= */
@@ -977,23 +1108,26 @@ EOF;
 
         // 3. Documentos de Inventario, Compras y Ventas
         if (isset($allTables[$objType])) {
-            $cfg      = $allTables[$objType];
-            $tH       = $cfg['H'];
-            $tL       = $cfg['L'];
-            $refCol   = $cfg['hasNumAtCard'] ? 'IFNULL(h."NumAtCard", \'\')' : 'IFNULL(h."Ref2", \'\')';
-            $vatCol   = $cfg['hasMoney'] ? 'IFNULL(h."VatSum", 0)' : '0';
-            $totalCol = $cfg['isTransfer'] ? '0' : 'IFNULL(h."DocTotal", 0)';
-            $curCol   = $cfg['isTransfer'] ? '\'MXP\'' : 'IFNULL(h."DocCur", \'MXP\')';
-            $transCol = $cfg['hasTransId'] ? 'IFNULL(h."TransId", 0)' : '0';
-            $resCol   = in_array($objType, ['13', '18'], true) ? ', IFNULL(h."isIns", \'N\') AS "isIns", IFNULL(h."InvntSttus", \'\') AS "InvntSttus"' : ', \'N\' AS "isIns", \'\' AS "InvntSttus"';
-            $fromWhs  = $cfg['isTransfer'] ? 'IFNULL(l."FromWhsCod", \'\') AS "FromWhsCod",' : '\'\' AS "FromWhsCod",';
+            $cfg        = $allTables[$objType];
+            $tH         = $cfg['H'];
+            $tL         = $cfg['L'];
+            $refCol     = $cfg['hasNumAtCard'] ? 'IFNULL(h."NumAtCard", \'\')' : 'IFNULL(h."Ref2", \'\')';
+            $vatCol     = $cfg['hasMoney'] ? 'IFNULL(h."VatSum", 0)' : '0';
+            $totalCol   = $cfg['isTransfer'] ? '0' : 'IFNULL(h."DocTotal", 0)';
+            $totalFcCol = $cfg['isTransfer'] ? '0' : 'IFNULL(h."DocTotalFC", 0)';
+            $rateCol    = $cfg['isTransfer'] ? '1' : 'IFNULL(h."DocRate", 1)';
+            $curCol     = $cfg['isTransfer'] ? '\'MXP\'' : 'IFNULL(h."DocCur", \'MXP\')';
+            $transCol   = $cfg['hasTransId'] ? 'IFNULL(h."TransId", 0)' : '0';
+            $resCol     = in_array($objType, ['13', '18'], true) ? ', IFNULL(h."isIns", \'N\') AS "isIns", IFNULL(h."InvntSttus", \'\') AS "InvntSttus"' : ', \'N\' AS "isIns", \'\' AS "InvntSttus"';
+            $fromWhs    = $cfg['isTransfer'] ? 'IFNULL(l."FromWhsCod", \'\') AS "FromWhsCod",' : '\'\' AS "FromWhsCod",';
 
             $rsH = odbc_exec($conn, "
                 SELECT h.\"DocEntry\", h.\"DocNum\", {$transCol} AS \"TransId\", TO_VARCHAR(h.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
                        TO_VARCHAR(h.\"DocDueDate\", 'YYYY-MM-DD') AS \"DocDueDate\", IFNULL(h.\"CardCode\", '') AS \"CardCode\",
                        IFNULL(h.\"CardName\", '') AS \"CardName\", {$refCol} AS \"Referencia\", IFNULL(h.\"Comments\", '') AS \"Comments\",
                        IFNULL(h.\"DocStatus\", 'O') AS \"DocStatus\", IFNULL(h.\"CANCELED\", 'N') AS \"Canceled\", {$curCol} AS \"DocCur\",
-                       {$totalCol} AS \"DocTotal\", {$vatCol} AS \"VatSum\", IFNULL(b.\"BPLName\", '') AS \"BPLName\",
+                       {$totalCol} AS \"DocTotal\", {$totalFcCol} AS \"DocTotalFC\", {$rateCol} AS \"DocRate\",
+                       {$vatCol} AS \"VatSum\", IFNULL(b.\"BPLName\", '') AS \"BPLName\",
                        IFNULL(u1.\"U_NAME\", IFNULL(u1.\"USER_CODE\", '')) AS \"CreadoPor\",
                        IFNULL(u2.\"U_NAME\", IFNULL(u2.\"USER_CODE\", '')) AS \"ModificadoPor\" {$resCol}
                 FROM \"{$tH}\" h
@@ -1019,12 +1153,15 @@ EOF;
             $rsL      = odbc_exec($conn, "
                 SELECT l.\"LineNum\", IFNULL(l.\"ItemCode\", '') AS \"ItemCode\",
                        COALESCE(NULLIF(l.\"Dscription\", ''), IFNULL(it.\"ItemName\", ''), '') AS \"Dscription\",
+                       IFNULL(ig.\"ItmsGrpNam\", '') AS \"ItemGroup\",
                        IFNULL(l.\"Quantity\", 0) AS \"Quantity\", IFNULL(l.\"unitMsr\", '') AS \"UnitMsr\",
                        IFNULL(l.\"WhsCode\", '') AS \"WhsCode\", IFNULL(w.\"WhsName\", '') AS \"WhsName\", {$fromWhs}
-                       IFNULL(l.\"StockPrice\", 0) AS \"StockPrice\", IFNULL(l.\"Price\", 0) AS \"Price\", IFNULL(l.\"LineTotal\", 0) AS \"LineTotal\"
+                       IFNULL(l.\"StockPrice\", 0) AS \"StockPrice\", IFNULL(l.\"Price\", 0) AS \"Price\",
+                       IFNULL(l.\"LineTotal\", 0) AS \"LineTotal\", IFNULL(l.\"Currency\", '') AS \"LineCur\"
                 FROM \"{$tL}\" l
-                LEFT JOIN \"OWHS\" w ON w.\"WhsCode\" = l.\"WhsCode\"
-                LEFT JOIN \"OITM\" it ON it.\"ItemCode\" = l.\"ItemCode\"
+                LEFT JOIN \"OWHS\" w  ON w.\"WhsCode\"    = l.\"WhsCode\"
+                LEFT JOIN \"OITM\" it ON it.\"ItemCode\"  = l.\"ItemCode\"
+                LEFT JOIN \"OITB\" ig ON ig.\"ItmsGrpCod\" = it.\"ItmsGrpCod\"
                 WHERE l.\"DocEntry\" = {$docEntry} ORDER BY l.\"VisOrder\" ASC, l.\"LineNum\" ASC
             ");
             if ($rsL) {
@@ -1044,21 +1181,30 @@ EOF;
                     $lines[] = [
                         'itemCode'   => trim($this->toUtf8($r['ItemCode'] ?? '')),
                         'dscription' => trim($this->toUtf8($r['Dscription'] ?? '')),
+                        'itemGroup'  => trim($this->toUtf8($r['ItemGroup'] ?? '')),
                         'warehouse'  => $origW !== '' ? "{$origW} -> {$whsTxt}" : "{$whsTxt} - " . trim($this->toUtf8($r['WhsName'] ?? '')),
                         'quantity'   => $qty,
                         'uom'        => trim($this->toUtf8($r['UnitMsr'] ?? '')),
                         'cost'       => $cost,
                         'price'      => $price,
                         'lineTotal'  => $tot,
+                        'lineCur'    => trim($this->toUtf8($r['LineCur'] ?? '')),
                     ];
                 }
                 odbc_free_result($rsL);
             }
 
-            $docTotal = round((float) ($header['DocTotal'] ?? 0), 2) ?: round($sumLines, 2);
-            $vatSum   = round((float) ($header['VatSum'] ?? 0), 2);
-            $canc     = in_array($header['Canceled'] ?? 'N', ['Y', 'C'], true);
-            $cardCode = trim($this->toUtf8($header['CardCode'] ?? ''));
+            $docTotal   = round((float) ($header['DocTotal'] ?? 0), 2) ?: round($sumLines, 2);
+            $docTotalFc = round((float) ($header['DocTotalFC'] ?? 0), 2);
+            $docRate    = round((float) ($header['DocRate'] ?? 1), 6);
+            $vatSum     = round((float) ($header['VatSum'] ?? 0), 2);
+            $canc       = in_array($header['Canceled'] ?? 'N', ['Y', 'C'], true);
+            $cardCode   = trim($this->toUtf8($header['CardCode'] ?? ''));
+            $docCur     = trim($this->toUtf8($header['DocCur'] ?? 'MXP'));
+            $monedaTxt  = $docCur;
+            if ($docTotalFc > 0.005) {
+                $monedaTxt .= ' (T.C. ' . $this->fmt($docRate, 4) . ' | ME: $ ' . $this->fmt($docTotalFc, 2) . ')';
+            }
 
             $headerInfo = [
                 'Fecha'             => trim($this->toUtf8($header['DocDate'] ?? '')),
@@ -1067,7 +1213,7 @@ EOF;
                 'Sucursal'          => trim($this->toUtf8($header['BPLName'] ?? '')),
                 'Proveedor / Socio' => $cardCode !== '' ? "{$cardCode} - " . trim($this->toUtf8($header['CardName'] ?? '')) : '-',
                 'Referencia'        => trim($this->toUtf8($header['Referencia'] ?? '')),
-                'Moneda'            => trim($this->toUtf8($header['DocCur'] ?? 'MXP')),
+                'Moneda'            => $monedaTxt,
                 'Creado por'        => trim($this->toUtf8($header['CreadoPor'] ?? '')),
                 'Últ. Modif. por'   => trim($this->toUtf8($header['ModificadoPor'] ?? '')),
                 'Comentarios'       => trim($this->toUtf8($header['Comments'] ?? '')),
@@ -1103,7 +1249,8 @@ EOF;
                 SELECT p.\"DocEntry\", p.\"DocNum\", IFNULL(p.\"TransId\", 0) AS \"TransId\",
                        TO_VARCHAR(p.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\", TO_VARCHAR(p.\"DocDueDate\", 'YYYY-MM-DD') AS \"DocDueDate\",
                        p.\"CardCode\", p.\"CardName\", IFNULL(p.\"Comments\", '') AS \"Comments\", IFNULL(p.\"Canceled\", 'N') AS \"Canceled\",
-                       IFNULL(p.\"DocCurr\", 'MXP') AS \"DocCurr\", IFNULL(p.\"DocTotal\", 0) AS \"DocTotal\",
+                       IFNULL(p.\"DocCurr\", 'MXP') AS \"DocCurr\", IFNULL(p.\"DocRate\", 1) AS \"DocRate\",
+                       IFNULL(p.\"DocTotal\", 0) AS \"DocTotal\", IFNULL(p.\"DocTotalFC\", 0) AS \"DocTotalFC\",
                        IFNULL(p.\"CashSum\", 0) AS \"CashSum\", IFNULL(p.\"TrsfrSum\", 0) AS \"TrsfrSum\",
                        IFNULL(p.\"CheckSum\", 0) AS \"CheckSum\", IFNULL(p.\"CreditSum\", 0) AS \"CreditSum\",
                        IFNULL(p.\"NoDocSum\", 0) AS \"NoDocSum\", IFNULL(p.\"TrsfrRef\", '') AS \"TrsfrRef\",
@@ -1155,6 +1302,11 @@ EOF;
                 odbc_free_result($rsPL);
             }
 
+            $payCur     = trim($this->toUtf8($header['DocCurr'] ?? 'MXP'));
+            $payTotFc   = round((float) ($header['DocTotalFC'] ?? 0), 2);
+            $payRate    = round((float) ($header['DocRate'] ?? 1), 6);
+            $payMonTxt  = $payCur . ($payTotFc > 0.005 ? ' (T.C. ' . $this->fmt($payRate, 4) . ' | ME: $ ' . $this->fmt($payTotFc, 2) . ')' : '');
+
             return [
                 'mode' => 'PAYMENT', 'supportsLog' => true, 'objType' => $objType, 'tipo' => $meta['name'], 'badge' => $meta['badge'],
                 'docEntry' => (int) $header['DocEntry'], 'docNum' => trim($this->toUtf8($header['DocNum'] ?? '')),
@@ -1166,7 +1318,7 @@ EOF;
                     'Sucursal'        => trim($this->toUtf8($header['BPLName'] ?? '')),
                     'Ref. Transf.'    => trim($this->toUtf8($header['TrsfrRef'] ?? '')),
                     'Estatus'         => $header['Canceled'] === 'Y' ? 'CANCELADO' : 'APLICADO',
-                    'Moneda'          => trim($this->toUtf8($header['DocCurr'] ?? 'MXP')),
+                    'Moneda'          => $payMonTxt,
                     'Creado por'      => trim($this->toUtf8($header['CreadoPor'] ?? '')),
                     'Últ. Modif. por' => trim($this->toUtf8($header['ModificadoPor'] ?? '')),
                     'Comentarios'     => trim($this->toUtf8($header['Comments'] ?? '')),
@@ -1981,6 +2133,112 @@ EOF;
         ];
 
         return $map[$objType] ?? ['code' => "T{$objType}", 'name' => "Documento ({$objType})", 'badge' => 'secondary', 'icon' => 'fa-file', 'stage' => 5];
+    }
+
+    /* =========================================================================
+     * RESOLUCIÓN DE MONEDA SAP (ENCABEZADO, LÍNEA, OCRN Y MONEDA EXTRANJERA)
+     * ========================================================================= */
+    private function resolveCurrencyMeta(
+        string $docCur,
+        string $lineCur,
+        string $docCurName,
+        string $lineCurName,
+        float $importeFc,
+        float $docTotalFc,
+        float $docRate,
+        string $mainCurncy = 'MXP',
+        string $sysCurncy = 'USD'
+    ): array {
+        $docCode  = strtoupper(trim($docCur));
+        $lineCode = strtoupper(trim($lineCur));
+        $mainCode = strtoupper(trim($mainCurncy)) ?: 'MXP';
+        $sysCode  = strtoupper(trim($sysCurncy)) ?: 'USD';
+
+        $isUsd = static function (string $code, string $name): bool {
+            if ($code !== '') {
+                $usdCodes = ['USD', 'US$', 'DLL', 'DLLS', 'DLS', 'U$S', 'US', 'DOL', 'DOLAR', 'DÓLAR', 'DOLLAR'];
+                if (in_array($code, $usdCodes, true)) {
+                    return true;
+                }
+                if (str_contains($code, 'USD') || str_contains($code, 'US$') || str_contains($code, 'DLL') || str_contains($code, 'DLS')) {
+                    return true;
+                }
+            }
+            if ($name !== '' && preg_match('/D[OÓ]LAR|DOLLAR|USD|US\$|DLLS/iu', $name)) {
+                return true;
+            }
+            return false;
+        };
+
+        $isLocal = static function (string $code, string $name) use ($mainCode, $isUsd): bool {
+            if ($isUsd($code, $name)) {
+                return false;
+            }
+            if ($code === '' || $code === $mainCode) {
+                return true;
+            }
+            $localCodes = ['MXP', 'MXN', 'MN', 'M.N.', '$', 'PESO', 'PESOS'];
+            if (in_array($code, $localCodes, true)) {
+                return true;
+            }
+            if ($name !== '' && preg_match('/PESO|MXP|MXN|MONEDA NACIONAL/iu', $name)) {
+                return true;
+            }
+            return false;
+        };
+
+        $chosenCode = '';
+        $chosenName = '';
+        $origen     = 'LOCAL';
+
+        // 1. Prioridad: moneda extranjera en encabezado (DocCur / DocCurr)
+        if ($docCode !== '' && !$isLocal($docCode, $docCurName)) {
+            $chosenCode = $docCode;
+            $chosenName = $docCurName;
+            $origen     = 'ENCABEZADO';
+        // 2. Segunda prioridad: moneda extranjera en la línea (PCH1.Currency, POR1.Currency, etc.)
+        } elseif ($lineCode !== '' && !$isLocal($lineCode, $lineCurName)) {
+            $chosenCode = $lineCode;
+            $chosenName = $lineCurName;
+            $origen     = 'LINEA';
+        // 3. Evidencia de importes en moneda extranjera (TotalFrgn / DocTotalFC) con tipo de cambio != 1
+        } elseif ((abs($importeFc) > 0.005 || abs($docTotalFc) > 0.005) && abs($docRate - 1.0) > 0.0001) {
+            $chosenCode = $sysCode;
+            $chosenName = ($sysCode === 'USD') ? 'Dólares' : '';
+            $origen     = 'ME_FALLBACK';
+        // 4. Moneda local del documento / empresa
+        } else {
+            $chosenCode = $docCode !== '' ? $docCode : ($lineCode !== '' ? $lineCode : $mainCode);
+            $chosenName = $docCurName !== '' ? $docCurName : $lineCurName;
+            $origen     = 'LOCAL';
+        }
+
+        if ($isUsd($chosenCode, $chosenName)) {
+            $displayCode = $chosenCode !== '' ? $chosenCode : 'USD';
+            return [
+                'code'   => $displayCode,
+                'tipo'   => 'USD',
+                'nombre' => "Dólares ({$displayCode})",
+                'origen' => $origen,
+            ];
+        }
+
+        if ($isLocal($chosenCode, $chosenName)) {
+            $displayCode = ($chosenCode !== '' && $chosenCode !== '$') ? $chosenCode : ($mainCode !== '$' ? $mainCode : 'MXP');
+            return [
+                'code'   => $displayCode,
+                'tipo'   => 'MXP',
+                'nombre' => "Pesos ({$displayCode})",
+                'origen' => $origen,
+            ];
+        }
+
+        return [
+            'code'   => $chosenCode,
+            'tipo'   => 'OTRA',
+            'nombre' => $chosenName !== '' ? "{$chosenName} ({$chosenCode})" : $chosenCode,
+            'origen' => $origen,
+        ];
     }
 
     /* =========================================================================
