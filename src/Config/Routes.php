@@ -1253,17 +1253,19 @@ $routes->group('admin', function ($routes) {
             ], static function ($routes) {
                 $routes->get('', 'DeliveriesSAPController::index');
 
-                // Alta y Edición / Consulta
+                // Alta, Edición y Consulta de entregas históricas de SAP
                 $routes->get('newDelivery', 'DeliveriesSAPController::newDelivery', ['filter' => 'permission:deliveriesSAP-create']);
                 $routes->get('edit/(:segment)', 'DeliveriesSAPController::editDelivery/$1');
+                $routes->get('viewSAP/(:num)/(:num)', 'DeliveriesSAPController::viewSapDelivery/$1/$2');
 
-                // Contexto, sucursales, catálogos, clientes y artículos
+                // Contexto, sucursales (empresa + usuario), catálogos (choferes posID=77), bombas por almacén, clientes y artículos
                 $routes->post('getBranchesAjax', 'DeliveriesSAPController::getBranchesAjax');
                 $routes->post('getUserContextAjax', 'DeliveriesSAPController::getUserContextAjax');
                 $routes->post('getClientsSAPAjax', 'DeliveriesSAPController::getClientsSAPAjax');
                 $routes->post('getClientDataSAPAjax', 'DeliveriesSAPController::getClientDataSAPAjax');
                 $routes->post('getProductsSAPAjax', 'DeliveriesSAPController::getProductsSAPAjax');
                 $routes->post('getCatalogsSAPAjax', 'DeliveriesSAPController::getCatalogsSAPAjax');
+                $routes->post('getPumpsByWarehouseAjax', 'DeliveriesSAPController::getPumpsByWarehouseAjax');
 
                 // Copiar De (ORDR=17, OINV Reserva=13, OQUT=23)
                 $routes->post('getOpenBaseDocsSAPAjax', 'DeliveriesSAPController::getOpenBaseDocsSAPAjax');
@@ -1287,11 +1289,8 @@ $routes->group('admin', function ($routes) {
                 $routes->post('getDeliveryLogsAjax', 'DeliveriesSAPController::getDeliveryLogsAjax');
                 $routes->post('getRelationshipMapAjax', 'DeliveriesSAPController::getRelationshipMapAjax');
 
-                // Impresión Media Carta (control de 1 impresión vs permiso deliveriesSAP-reprint)
+                // Impresión Media Carta (Web y origen SAP con candado de 1 impresión)
                 $routes->get('printDelivery/(:num)', 'DeliveriesSAPController::printDelivery/$1');
-                
-                // Consulta solo lectura e Impresión directa para entregas de origen SAP (sin registro previo en MySQL)
-                $routes->get('viewSAP/(:num)/(:num)', 'DeliveriesSAPController::viewSapDelivery/$1/$2');
                 $routes->get('printSAP/(:num)/(:num)', 'DeliveriesSAPController::printSapDelivery/$1/$2');
             });
 });

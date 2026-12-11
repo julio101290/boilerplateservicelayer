@@ -11,11 +11,11 @@
         background-color: #1f6f50;
         color: #ffffff;
         white-space: nowrap;
-        font-size: 0.82rem;
+        font-size: 0.80rem;
     }
     #tblDeliveriesSAP td {
         vertical-align: middle;
-        font-size: 0.82rem;
+        font-size: 0.80rem;
     }
     .badge-concreto {
         background-color: #343a40 !important;
@@ -40,7 +40,7 @@
         font-size: 0.70rem;
     }
     .btn-of-chip {
-        font-size: 0.75rem;
+        font-size: 0.74rem;
         padding: 2px 7px;
         line-height: 1.3;
     }
@@ -94,6 +94,9 @@
             </div>
 
             <div class="btn-group flex-wrap mt-2 mt-md-0" role="group">
+                <button type="button" id="btnExportExcel" class="btn btn-outline-success btn-sm mr-1">
+                    <i class="fas fa-file-excel mr-1"></i> Exportar Excel
+                </button>
                 <?php if (!empty($canCreate)): ?>
                     <a href="<?= base_url('admin/deliveriesSAP/newDelivery') ?>" class="btn btn-success btn-sm">
                         <i class="fas fa-plus-circle mr-1"></i> Nueva Entrega SAP
@@ -178,6 +181,7 @@
                         <th>Origen / #</th>
                         <th>Tipo</th>
                         <th>Folio SAP / Base</th>
+                        <th>Referencia</th>
                         <th>Sucursal / Alm.</th>
                         <th>Cliente / Unidad</th>
                         <th>Fecha</th>
@@ -204,9 +208,7 @@
                 <button type="button" class="close text-white" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body" id="detailModalBody">
-                <div class="text-center py-4 text-muted">
-                    <i class="fas fa-spinner fa-spin fa-2x"></i>
-                </div>
+                <div class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin fa-2x"></i></div>
             </div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
@@ -226,9 +228,7 @@
                 <button type="button" class="close text-white" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body" id="ofModalBody">
-                <div class="text-center py-4 text-muted">
-                    <i class="fas fa-spinner fa-spin fa-2x"></i>
-                </div>
+                <div class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin fa-2x"></i></div>
             </div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
@@ -248,9 +248,7 @@
                 <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body" id="valesModalBody">
-                <div class="text-center py-4 text-muted">
-                    <i class="fas fa-spinner fa-spin fa-2x"></i>
-                </div>
+                <div class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin fa-2x"></i></div>
             </div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
@@ -270,9 +268,7 @@
                 <button type="button" class="close text-white" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body" id="relMapModalBody">
-                <div class="text-center py-4 text-muted">
-                    <i class="fas fa-spinner fa-spin fa-2x"></i>
-                </div>
+                <div class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin fa-2x"></i></div>
             </div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
@@ -292,9 +288,7 @@
                 <button type="button" class="close text-white" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body" id="logsModalBody">
-                <div class="text-center py-4 text-muted">
-                    <i class="fas fa-spinner fa-spin fa-2x"></i>
-                </div>
+                <div class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin fa-2x"></i></div>
             </div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
@@ -420,7 +414,7 @@
             }
         }
 
-        // Inicializar Select2 en filtros
+        // Inicializar Select2 en filtros (sucursales estrictamente por empresa seleccionada + acceso del usuario)
         if ($.fn.select2) {
             $('.select2-filter').select2({width: '100%'});
 
@@ -527,6 +521,15 @@
                             html += '<br><span class="badge badge-light border text-muted mt-1">' + escHtml(btLbl ? btLbl + ' ' : 'Base ') + '#' + escHtml(row.baseDocNum) + '</span>';
                         }
                         return html;
+                    }
+                },
+                {
+                    data: 'numAtCard',
+                    render: function (d) {
+                        var ref = String(d || '').trim();
+                        return ref !== ''
+                            ? '<span class="font-weight-bold text-dark">' + escHtml(ref) + '</span>'
+                            : '<small class="text-muted">-</small>';
                     }
                 },
                 {
@@ -696,7 +699,22 @@
             $('#fStatus').val('ALL').trigger('change.select2');
             $('#fDesde').val("<?= date('Y-m-01') ?>");
             $('#fHasta').val("<?= date('Y-m-d') ?>");
-            table.ajax.reload();
+            table.search('').ajax.reload();
+        });
+
+        // Exportar a Excel con los filtros y búsqueda activos
+        $('#btnExportExcel').on('click', function () {
+            var qs = $.param({
+                idEmpresa:    $('#fEmpresa').val() || 0,
+                idSucursal:   $('#fSucursal').val() || 0,
+                origin:       $('#fOrigin').val() || 'ALL',
+                deliveryType: $('#fType').val() || '',
+                status:       $('#fStatus').val() || 'ALL',
+                fechaDesde:   $('#fDesde').val() || '',
+                fechaHasta:   $('#fHasta').val() || '',
+                search:       table.search() || ''
+            });
+            window.location.href = "<?= base_url('admin/deliveriesSAP/exportExcel') ?>?" + qs;
         });
 
         // Impresión Media Carta
@@ -833,6 +851,7 @@
                     var html = '<div class="row">';
                     html += '<div class="col-md-6"><table class="table table-sm table-bordered mb-2">'
                         + '<tr><th width="35%">Cliente</th><td><strong>' + escHtml(d.cardCode) + '</strong> - ' + escHtml(d.cardName) + '</td></tr>'
+                        + '<tr><th>Referencia</th><td><strong>' + escHtml(d.numAtCard || '-') + '</strong></td></tr>'
                         + '<tr><th>Almacén / Proyecto</th><td><strong>' + escHtml(d.whsCode || '-') + '</strong> | Proy: ' + escHtml(d.proyecto || '-') + '</td></tr>'
                         + '<tr><th>Fechas / Hora</th><td>Contab: ' + escHtml(d.fecha) + ' | Ent: ' + escHtml(d.fechaEntrega) + ' | Hora Salida: <strong>' + escHtml(d.horaSalida || '-') + '</strong></td></tr>'
                         + '<tr><th>Folio Interno / Base</th><td>Int: <strong>' + escHtml(d.folioInterno || '0') + '</strong> | Base: ' + escHtml(d.baseDocNum || 'Directa') + '</td></tr>'
