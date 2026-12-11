@@ -1246,4 +1246,52 @@ $routes->group('admin', function ($routes) {
                 $routes->post('getOrderLogsAjax', 'PurchaseOrdersSAPController::getOrderLogsAjax');
                 $routes->post('getRelationshipMapAjax', 'PurchaseOrdersSAPController::getRelationshipMapAjax');
             });
+
+    $routes->group('deliveriesSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:deliveriesSAP-permission',
+            ], static function ($routes) {
+                $routes->get('', 'DeliveriesSAPController::index');
+
+                // Alta y Edición / Consulta
+                $routes->get('newDelivery', 'DeliveriesSAPController::newDelivery', ['filter' => 'permission:deliveriesSAP-create']);
+                $routes->get('edit/(:segment)', 'DeliveriesSAPController::editDelivery/$1');
+
+                // Contexto, sucursales, catálogos, clientes y artículos
+                $routes->post('getBranchesAjax', 'DeliveriesSAPController::getBranchesAjax');
+                $routes->post('getUserContextAjax', 'DeliveriesSAPController::getUserContextAjax');
+                $routes->post('getClientsSAPAjax', 'DeliveriesSAPController::getClientsSAPAjax');
+                $routes->post('getClientDataSAPAjax', 'DeliveriesSAPController::getClientDataSAPAjax');
+                $routes->post('getProductsSAPAjax', 'DeliveriesSAPController::getProductsSAPAjax');
+                $routes->post('getCatalogsSAPAjax', 'DeliveriesSAPController::getCatalogsSAPAjax');
+
+                // Copiar De (ORDR=17, OINV Reserva=13, OQUT=23)
+                $routes->post('getOpenBaseDocsSAPAjax', 'DeliveriesSAPController::getOpenBaseDocsSAPAjax');
+                $routes->post('getBaseDocLinesSAPAjax', 'DeliveriesSAPController::getBaseDocLinesSAPAjax');
+
+                // Flujo Concreto: Receta (OITT/ITT1), Generar+Cerrar OF completa, Buscar OF pendientes y Consultar OF enlazada
+                $routes->post('getBomForProductionAjax', 'DeliveriesSAPController::getBomForProductionAjax');
+                $routes->post('createProductionOrderAjax', 'DeliveriesSAPController::createProductionOrderAjax');
+                $routes->post('searchPendingProductionOrdersAjax', 'DeliveriesSAPController::searchPendingProductionOrdersAjax');
+                $routes->post('getLinkedProductionOrderAjax', 'DeliveriesSAPController::getLinkedProductionOrderAjax');
+
+                // Flujo Base Triturada: Vales disponibles y Vales usados (@VALESINFO)
+                $routes->post('getAvailableVouchersAjax', 'DeliveriesSAPController::getAvailableVouchersAjax');
+                $routes->post('getUsedVouchersAjax', 'DeliveriesSAPController::getUsedVouchersAjax');
+
+                // CRUD local, envío a SAP Service Layer, logs y mapa de relaciones
+                $routes->post('save', 'DeliveriesSAPController::save');
+                $routes->post('showDeliveryDetails', 'DeliveriesSAPController::showDeliveryDetails');
+                $routes->post('sendToSAP', 'DeliveriesSAPController::sendToSAP');
+                $routes->delete('delete/(:num)', 'DeliveriesSAPController::delete/$1');
+                $routes->post('getDeliveryLogsAjax', 'DeliveriesSAPController::getDeliveryLogsAjax');
+                $routes->post('getRelationshipMapAjax', 'DeliveriesSAPController::getRelationshipMapAjax');
+
+                // Impresión Media Carta (control de 1 impresión vs permiso deliveriesSAP-reprint)
+                $routes->get('printDelivery/(:num)', 'DeliveriesSAPController::printDelivery/$1');
+                
+                // Consulta solo lectura e Impresión directa para entregas de origen SAP (sin registro previo en MySQL)
+                $routes->get('viewSAP/(:num)/(:num)', 'DeliveriesSAPController::viewSapDelivery/$1/$2');
+                $routes->get('printSAP/(:num)/(:num)', 'DeliveriesSAPController::printSapDelivery/$1/$2');
+            });
 });
