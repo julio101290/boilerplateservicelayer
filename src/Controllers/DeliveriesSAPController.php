@@ -16,8 +16,8 @@ use julio101290\boilerplateservicelayer\Models\Link_sap_branchofficeModel;
 use julio101290\boilerplateservicelayer\Models\DeliveriesSAPModel;
 use julio101290\boilerplateservicelayer\Models\DeliveriesSAPLogModel;
 
-class DeliveriesSAPController extends BaseController {
-
+class DeliveriesSAPController extends BaseController
+{
     use ResponseTrait;
 
     protected DeliveriesSAPModel $deliveriesModel;
@@ -31,26 +31,28 @@ class DeliveriesSAPController extends BaseController {
     protected Link_sap_branchofficeModel $linkSapBranchOffice;
     protected $db;
 
-    public function __construct() {
+    public function __construct()
+    {
         helper(['menu', 'utilerias', 'auth']);
 
-        $this->deliveriesModel = new DeliveriesSAPModel();
-        $this->deliveryLogModel = new DeliveriesSAPLogModel();
-        $this->empresa = new EmpresasModel();
-        $this->sucursales = new BranchofficesModel();
+        $this->deliveriesModel     = new DeliveriesSAPModel();
+        $this->deliveryLogModel    = new DeliveriesSAPLogModel();
+        $this->empresa             = new EmpresasModel();
+        $this->sucursales          = new BranchofficesModel();
         $this->usuariosPorSucursal = new UsuariosSucursalModel();
-        $this->users = new UserModel();
-        $this->log = new LogModel();
-        $this->serviceLayerModel = new SapservicelayerModel();
+        $this->users               = new UserModel();
+        $this->log                 = new LogModel();
+        $this->serviceLayerModel   = new SapservicelayerModel();
         $this->linkSapBranchOffice = new Link_sap_branchofficeModel();
-        $this->db = \Config\Database::connect();
+        $this->db                  = \Config\Database::connect();
     }
 
     // =========================================================================
     // 1. EMPRESAS, SUCURSALES AUTORIZADAS POR USUARIO, BPLId Y BITÁCORA
     // =========================================================================
 
-    protected function getAuthorizedEmpresas(int $userId): array {
+    protected function getAuthorizedEmpresas(int $userId): array
+    {
         $res = $this->empresa->mdlEmpresasPorUsuario($userId);
         return is_array($res) ? $res : [];
     }
@@ -58,7 +60,8 @@ class DeliveriesSAPController extends BaseController {
     /**
      * Detecta la columna de empresa en `branchoffices` (`companie`).
      */
-    protected function resolveBranchCompanyColumn(): ?string {
+    protected function resolveBranchCompanyColumn(): ?string
+    {
         $fields = $this->sucursales->db->getFieldNames($this->sucursales->table);
         foreach (['companie', 'compania', 'idEmpresa', 'id_empresa', 'empresa_id'] as $candidate) {
             if (in_array($candidate, $fields, true)) {
@@ -72,7 +75,8 @@ class DeliveriesSAPController extends BaseController {
      * Devuelve los IDs de sucursales a las que el usuario tiene acceso activo
      * (`UsuariosSucursalModel.status = 'on'`) y que pertenecen a la empresa seleccionada.
      */
-    protected function getAuthorizedSucursalIds(int $userId, int $idEmpresa = 0): array {
+    protected function getAuthorizedSucursalIds(int $userId, int $idEmpresa = 0): array
+    {
         $authEmpIds = array_map('intval', array_column($this->getAuthorizedEmpresas($userId), 'id'));
         if (empty($authEmpIds)) {
             return [];
@@ -81,24 +85,24 @@ class DeliveriesSAPController extends BaseController {
             return [];
         }
 
-        $usrFields = $this->usuariosPorSucursal->db->getFieldNames($this->usuariosPorSucursal->table);
+        $usrFields  = $this->usuariosPorSucursal->db->getFieldNames($this->usuariosPorSucursal->table);
         $usrBuilder = $this->usuariosPorSucursal->builder();
         $usrBuilder->select('idSucursal')
-                ->where('idUsuario', $userId)
-                ->where('status', 'on');
+            ->where('idUsuario', $userId)
+            ->where('status', 'on');
 
         if (in_array('deleted_at', $usrFields, true)) {
             $usrBuilder->where('deleted_at IS NULL', null, false);
         }
 
-        $rows = $usrBuilder->get()->getResultArray();
+        $rows      = $usrBuilder->get()->getResultArray();
         $rawSucIds = array_values(array_unique(array_filter(array_map(static fn($r) => (int) ($r['idSucursal'] ?? 0), $rows))));
         if (empty($rawSucIds)) {
             return [];
         }
 
         $sucFields = $this->sucursales->db->getFieldNames($this->sucursales->table);
-        $compCol = $this->resolveBranchCompanyColumn();
+        $compCol   = $this->resolveBranchCompanyColumn();
 
         $b = $this->sucursales->builder();
         $b->select('id')->whereIn('id', $rawSucIds);
@@ -120,17 +124,18 @@ class DeliveriesSAPController extends BaseController {
     /**
      * Devuelve los BPLId de SAP enlazados a las sucursales autorizadas del usuario para una empresa.
      */
-    protected function getAuthorizedBplIds(int $userId, int $idEmpresa): array {
+    protected function getAuthorizedBplIds(int $userId, int $idEmpresa): array
+    {
         $sucIds = $this->getAuthorizedSucursalIds($userId, $idEmpresa);
         if (empty($sucIds)) {
             return [];
         }
 
         $links = $this->linkSapBranchOffice
-                ->where('deleted_at', null)
-                ->where('idEmpresa', $idEmpresa)
-                ->whereIn('idBranchOffice', $sucIds)
-                ->findAll();
+            ->where('deleted_at', null)
+            ->where('idEmpresa', $idEmpresa)
+            ->whereIn('idBranchOffice', $sucIds)
+            ->findAll();
 
         $bplIds = [];
         foreach ($links as $lk) {
@@ -143,16 +148,17 @@ class DeliveriesSAPController extends BaseController {
         return array_values(array_unique($bplIds));
     }
 
-    protected function resolveBplIdSAP(int $idEmpresa, int $idSucursal): int {
+    protected function resolveBplIdSAP(int $idEmpresa, int $idSucursal): int
+    {
         if ($idEmpresa <= 0 || $idSucursal <= 0) {
             return 0;
         }
 
         $enlace = $this->linkSapBranchOffice
-                ->where('idEmpresa', $idEmpresa)
-                ->where('idBranchOffice', $idSucursal)
-                ->where('deleted_at', null)
-                ->first();
+            ->where('idEmpresa', $idEmpresa)
+            ->where('idBranchOffice', $idSucursal)
+            ->where('deleted_at', null)
+            ->first();
 
         if ($enlace && $enlace['idBranchOfficeSAP'] !== null && $enlace['idBranchOfficeSAP'] !== '') {
             return (int) $enlace['idBranchOfficeSAP'];
@@ -161,12 +167,13 @@ class DeliveriesSAPController extends BaseController {
         return 0;
     }
 
-    protected function registrarBitacora(string $description, string $userName, string $module = 'DELIVERIES_SAP', int $idMovModule = 0): void {
+    protected function registrarBitacora(string $description, string $userName, string $module = 'DELIVERIES_SAP', int $idMovModule = 0): void
+    {
         try {
             $logData = [
                 'description' => $description,
-                'user' => $userName,
-                'module' => $module,
+                'user'        => $userName,
+                'module'      => $module,
                 'idMovModule' => $idMovModule,
             ];
 
@@ -184,10 +191,11 @@ class DeliveriesSAPController extends BaseController {
     }
 
     // =========================================================================
-    // 2. LISTADO HÍBRIDO (WEB + SAP ODLN), REFERENCIA (NumAtCard) Y EXCEL
+    // 2. LISTADO HÍBRIDO (WEB + SAP), REFERENCIA, PAGO/CONCILIACIÓN Y EXCEL
     // =========================================================================
 
-    public function index() {
+    public function index()
+    {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
@@ -197,40 +205,95 @@ class DeliveriesSAPController extends BaseController {
             return $this->getDeliveriesDatatableAjax();
         }
 
-        $uid = (int) user()->id;
+        $uid      = (int) user()->id;
         $empresas = $this->getAuthorizedEmpresas($uid);
 
         return view('julio101290\boilerplateservicelayer\Views\deliveriesSAP', [
-            'title' => 'Entregas de Mercancía SAP',
-            'subtitle' => 'Remisiones de Concreto (Fabricación OWOR) y Base Triturada (Vales)',
-            'empresas' => $empresas,
+            'title'      => 'Entregas de Mercancía SAP',
+            'subtitle'   => 'Remisiones de Concreto (Fabricación OWOR) y Base Triturada (Vales)',
+            'empresas'   => $empresas,
             'canViewAll' => has_permission('deliveriesSAP-view-all') || in_groups('super-admin'),
-            'canCreate' => has_permission('deliveriesSAP-create') || in_groups('super-admin'),
+            'canCreate'  => has_permission('deliveriesSAP-create') || in_groups('super-admin'),
             'canReprint' => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
         ]);
+    }
+
+    protected function defaultPaymentFields(bool $isDraftOrCanceled = false): array
+    {
+        return [
+            'paymentStatus'      => $isDraftOrCanceled ? 'NA' : 'UNPAID',
+            'paymentStatusLabel' => $isDraftOrCanceled ? 'N/A' : 'Pendiente',
+            'paymentSource'      => 'NONE',
+            'paymentSourceLabel' => '',
+            'paymentMethod'      => '',
+            'paymentDate'        => '',
+            'paymentDocs'        => '',
+            'invoiceDocs'        => '',
+            'paidAmount'         => 0.0,
+            'reconciledStatus'   => 'NA',
+            'reconciledLabel'    => '-',
+            'reconciledDate'     => '',
+            'reconciledNum'      => '',
+            'bankReconciled'     => null,
+        ];
+    }
+
+    protected function matchesPaymentFilter(array $row, string $filter): bool
+    {
+        $filter = strtoupper(trim($filter));
+        if ($filter === '' || $filter === 'ALL') {
+            return true;
+        }
+
+        $pSt   = strtoupper((string) ($row['paymentStatus'] ?? 'UNPAID'));
+        $pSrc  = strtoupper((string) ($row['paymentSource'] ?? 'NONE'));
+        $rSt   = strtoupper((string) ($row['reconciledStatus'] ?? 'NA'));
+        $bRec  = $row['bankReconciled'] ?? null;
+
+        switch ($filter) {
+            case 'PAID':
+                return $pSt === 'PAID';
+            case 'PAID_PAYMENT':
+                return in_array($pSt, ['PAID', 'PARTIAL'], true) && in_array($pSrc, ['PAGO', 'PAGO_ANTICIPO'], true);
+            case 'PAID_ADVANCE':
+                return in_array($pSt, ['PAID', 'PARTIAL'], true) && in_array($pSrc, ['ANTICIPO', 'PAGO_ANTICIPO'], true);
+            case 'PARTIAL':
+                return $pSt === 'PARTIAL';
+            case 'UNPAID':
+                return $pSt === 'UNPAID';
+            case 'RECONCILED':
+                return $rSt === 'SI';
+            case 'UNRECONCILED':
+                return in_array($pSt, ['PAID', 'PARTIAL'], true) && in_array($rSt, ['NO', 'PARCIAL'], true);
+            case 'BANK_RECONCILED':
+                return $bRec === true;
+            default:
+                return true;
+        }
     }
 
     /**
      * Consulta unificada (borradores Web + entregas SAP ODLN) reutilizada por
      * el DataTable y por la exportación a Excel.
      */
-    protected function collectHybridDeliveries(array $params, int $sapLimit = 500): array {
-        $fEmpresa = (int) ($params['idEmpresa'] ?? 0);
-        $fSucursal = (int) ($params['idSucursal'] ?? 0);
-        $fType = strtoupper(trim((string) ($params['deliveryType'] ?? '')));
-        $fStatus = strtoupper(trim((string) ($params['status'] ?? 'ALL')));
-        $fOrigin = strtoupper(trim((string) ($params['origin'] ?? 'ALL')));
-        $fDesde = trim((string) ($params['fechaDesde'] ?? ''));
-        $fHasta = trim((string) ($params['fechaHasta'] ?? ''));
+    protected function collectHybridDeliveries(array $params, int $sapLimit = 500): array
+    {
+        $fEmpresa    = (int) ($params['idEmpresa'] ?? 0);
+        $fSucursal   = (int) ($params['idSucursal'] ?? 0);
+        $fType       = strtoupper(trim((string) ($params['deliveryType'] ?? '')));
+        $fStatus     = strtoupper(trim((string) ($params['status'] ?? 'ALL')));
+        $fOrigin     = strtoupper(trim((string) ($params['origin'] ?? 'ALL')));
+        $fDesde      = trim((string) ($params['fechaDesde'] ?? ''));
+        $fHasta      = trim((string) ($params['fechaHasta'] ?? ''));
         $searchValue = trim((string) ($params['search'] ?? ''));
 
-        $canViewAll = has_permission('deliveriesSAP-view-all') || in_groups('super-admin');
-        $canReprint = has_permission('deliveriesSAP-reprint') || in_groups('super-admin');
-        $currentUid = (int) user()->id;
+        $canViewAll   = has_permission('deliveriesSAP-view-all') || in_groups('super-admin');
+        $canReprint   = has_permission('deliveriesSAP-reprint') || in_groups('super-admin');
+        $currentUid   = (int) user()->id;
         $currentUname = (string) user()->username;
 
         $authEmpresas = $this->getAuthorizedEmpresas($currentUid);
-        $authEmpIds = count($authEmpresas) === 0 ? [0] : array_map('intval', array_column($authEmpresas, 'id'));
+        $authEmpIds   = count($authEmpresas) === 0 ? [0] : array_map('intval', array_column($authEmpresas, 'id'));
         $targetEmpIds = ($fEmpresa > 0 && in_array($fEmpresa, $authEmpIds, true)) ? [$fEmpresa] : $authEmpIds;
 
         $authSucIds = $this->getAuthorizedSucursalIds($currentUid, $fEmpresa);
@@ -247,7 +310,7 @@ class DeliveriesSAPController extends BaseController {
         foreach ($this->linkSapBranchOffice->where('deleted_at', null)->whereIn('idEmpresa', $targetEmpIds)->findAll() as $lk) {
             $empId = (int) $lk['idEmpresa'];
             $bplId = (int) $lk['idBranchOfficeSAP'];
-            $bid = (int) $lk['idBranchOffice'];
+            $bid   = (int) $lk['idBranchOffice'];
             if ($bplId > 0 && isset($branchNames[$bid])) {
                 $bplToBranchName["{$empId}:{$bplId}"] = $branchNames[$bid];
             }
@@ -266,9 +329,9 @@ class DeliveriesSAPController extends BaseController {
 
             if (!$canViewAll) {
                 $draftBuilder->groupStart()
-                        ->where('idVendedor', $currentUid)
-                        ->orWhere('created_by', $currentUid)
-                        ->groupEnd();
+                    ->where('idVendedor', $currentUid)
+                    ->orWhere('created_by', $currentUid)
+                    ->groupEnd();
             }
             if ($fSucursal > 0) {
                 $draftBuilder->where('idSucursal', $fSucursal);
@@ -284,56 +347,56 @@ class DeliveriesSAPController extends BaseController {
             }
             if ($searchValue !== '') {
                 $draftBuilder->groupStart()
-                        ->like('cardCode', $searchValue)
-                        ->orLike('cardName', $searchValue)
-                        ->orLike('numAtCard', $searchValue)
-                        ->orLike('codigo', $searchValue)
-                        ->orLike('folioInterno', $searchValue)
-                        ->orLike('baseDocNum', $searchValue)
-                        ->orLike('docEntryOF', $searchValue)
-                        ->orLike('docNumOF', $searchValue)
-                        ->orLike('activoF', $searchValue)
-                        ->orLike('nombreVendedor', $searchValue)
-                        ->groupEnd();
+                    ->like('cardCode', $searchValue)
+                    ->orLike('cardName', $searchValue)
+                    ->orLike('numAtCard', $searchValue)
+                    ->orLike('codigo', $searchValue)
+                    ->orLike('folioInterno', $searchValue)
+                    ->orLike('baseDocNum', $searchValue)
+                    ->orLike('docEntryOF', $searchValue)
+                    ->orLike('docNumOF', $searchValue)
+                    ->orLike('activoF', $searchValue)
+                    ->orLike('nombreVendedor', $searchValue)
+                    ->groupEnd();
             }
 
             $draftRows = $draftBuilder->orderBy('id', 'DESC')->limit(500)->get()->getResultArray();
             foreach ($draftRows as $row) {
                 $valesArr = json_decode((string) ($row['jsonVales'] ?? '[]'), true);
-                $combined[] = [
-                    'id' => (int) $row['id'],
-                    'idEmpresa' => (int) $row['idEmpresa'],
-                    'UUID' => (string) $row['UUID'],
-                    'origin' => 'WEB',
-                    'codigo' => (int) $row['codigo'],
-                    'deliveryType' => (string) ($row['deliveryType'] ?? 'GENERAL'),
-                    'seriesName' => (string) ($row['seriesName'] ?? ''),
-                    'sapDocEntry' => 0,
-                    'sapDocNum' => 0,
-                    'sapSynced' => 0,
-                    'folioInterno' => (string) ($row['folioInterno'] ?? '0'),
-                    'numAtCard' => (string) ($row['numAtCard'] ?? ''),
-                    'baseType' => (int) ($row['baseType'] ?? 0),
-                    'baseDocNum' => (string) ($row['baseDocNum'] ?? ''),
-                    'sucursal' => $branchNames[(int) $row['idSucursal']] ?? ('Suc #' . $row['idSucursal']),
-                    'whsCode' => (string) ($row['whsCode'] ?? ''),
-                    'cardCode' => (string) $row['cardCode'],
-                    'cardName' => (string) ($row['cardName'] ?? ''),
-                    'fecha' => substr((string) ($row['fecha'] ?? ''), 0, 10),
-                    'total' => (float) ($row['total'] ?? 0),
-                    'moneda' => (string) ($row['moneda'] ?? 'MXP'),
-                    'activoF' => (string) ($row['activoF'] ?? ''),
-                    'docEntryOF' => (int) ($row['docEntryOF'] ?? 0),
-                    'docNumOF' => (int) ($row['docNumOF'] ?? 0),
-                    'ofStatus' => (string) ($row['ofStatus'] ?? ''),
-                    'valesCount' => is_array($valesArr) ? count($valesArr) : 0,
-                    'numImpresion' => 0,
-                    'canPrint' => false,
-                    'status' => 'BOR',
+                $combined[] = array_merge([
+                    'id'             => (int) $row['id'],
+                    'idEmpresa'      => (int) $row['idEmpresa'],
+                    'UUID'           => (string) $row['UUID'],
+                    'origin'         => 'WEB',
+                    'codigo'         => (int) $row['codigo'],
+                    'deliveryType'   => (string) ($row['deliveryType'] ?? 'GENERAL'),
+                    'seriesName'     => (string) ($row['seriesName'] ?? ''),
+                    'sapDocEntry'    => 0,
+                    'sapDocNum'      => 0,
+                    'sapSynced'      => 0,
+                    'folioInterno'   => (string) ($row['folioInterno'] ?? '0'),
+                    'numAtCard'      => (string) ($row['numAtCard'] ?? ''),
+                    'baseType'       => (int) ($row['baseType'] ?? 0),
+                    'baseDocNum'     => (string) ($row['baseDocNum'] ?? ''),
+                    'sucursal'       => $branchNames[(int) $row['idSucursal']] ?? ('Suc #' . $row['idSucursal']),
+                    'whsCode'        => (string) ($row['whsCode'] ?? ''),
+                    'cardCode'       => (string) $row['cardCode'],
+                    'cardName'       => (string) ($row['cardName'] ?? ''),
+                    'fecha'          => substr((string) ($row['fecha'] ?? ''), 0, 10),
+                    'total'          => (float) ($row['total'] ?? 0),
+                    'moneda'         => (string) ($row['moneda'] ?? 'MXP'),
+                    'activoF'        => (string) ($row['activoF'] ?? ''),
+                    'docEntryOF'     => (int) ($row['docEntryOF'] ?? 0),
+                    'docNumOF'       => (int) ($row['docNumOF'] ?? 0),
+                    'ofStatus'       => (string) ($row['ofStatus'] ?? ''),
+                    'valesCount'     => is_array($valesArr) ? count($valesArr) : 0,
+                    'numImpresion'   => 0,
+                    'canPrint'       => false,
+                    'status'         => 'BOR',
                     'nombreVendedor' => (string) ($row['nombreVendedor'] ?? ''),
-                    '_sortDate' => substr((string) ($row['fecha'] ?? '1970-01-01'), 0, 10),
-                    '_sortId' => 900000000 + (int) $row['id'],
-                ];
+                    '_sortDate'      => substr((string) ($row['fecha'] ?? '1970-01-01'), 0, 10),
+                    '_sortId'        => 900000000 + (int) $row['id'],
+                ], $this->defaultPaymentFields(true));
             }
         }
 
@@ -346,7 +409,7 @@ class DeliveriesSAPController extends BaseController {
                 }
 
                 if ($fSucursal > 0) {
-                    $bplOne = $this->resolveBplIdSAP($empId, $fSucursal);
+                    $bplOne       = $this->resolveBplIdSAP($empId, $fSucursal);
                     $bplFilterIds = $bplOne > 0 ? [$bplOne] : [];
                 } else {
                     $bplFilterIds = $this->getAuthorizedBplIds($currentUid, $empId);
@@ -357,16 +420,16 @@ class DeliveriesSAPController extends BaseController {
                 }
 
                 $empSapRows = $this->querySapDeliveriesForList($empId, [
-                    'bplIds' => $bplFilterIds,
-                    'type' => $fType,
-                    'status' => $fStatus,
+                    'bplIds'     => $bplFilterIds,
+                    'type'       => $fType,
+                    'status'     => $fStatus,
                     'fechaDesde' => $fDesde,
                     'fechaHasta' => $fHasta,
-                    'search' => $searchValue,
+                    'search'     => $searchValue,
                     'canViewAll' => $canViewAll,
-                    'userId' => $currentUid,
-                    'username' => $currentUname,
-                    'limit' => $sapLimit,
+                    'userId'     => $currentUid,
+                    'username'   => $currentUname,
+                    'limit'      => $sapLimit,
                 ]);
 
                 foreach ($empSapRows as $sr) {
@@ -374,7 +437,6 @@ class DeliveriesSAPController extends BaseController {
                 }
             }
 
-            // Cruce contra deliveries_sap (sapSynced = 1)
             $localMap = [];
             if (!empty($sapRows)) {
                 $byEmpEntries = [];
@@ -385,11 +447,11 @@ class DeliveriesSAPController extends BaseController {
                 foreach ($byEmpEntries as $empId => $entries) {
                     foreach (array_chunk(array_unique($entries), 500) as $chunk) {
                         $matched = $this->deliveriesModel
-                                ->where('deleted_at', null)
-                                ->where('idEmpresa', $empId)
-                                ->where('sapSynced', 1)
-                                ->whereIn('sapDocEntry', $chunk)
-                                ->findAll();
+                            ->where('deleted_at', null)
+                            ->where('idEmpresa', $empId)
+                            ->where('sapSynced', 1)
+                            ->whereIn('sapDocEntry', $chunk)
+                            ->findAll();
 
                         foreach ($matched as $m) {
                             $localMap["{$empId}:" . ((int) $m['sapDocEntry'])] = $m;
@@ -399,9 +461,9 @@ class DeliveriesSAPController extends BaseController {
             }
 
             foreach ($sapRows as $sr) {
-                $k = $sr['idEmpresa'] . ':' . $sr['sapDocEntry'];
+                $k        = $sr['idEmpresa'] . ':' . $sr['sapDocEntry'];
                 $localRow = $localMap[$k] ?? null;
-                $origin = $localRow ? 'WEB' : 'SAP';
+                $origin   = $localRow ? 'WEB' : 'SAP';
 
                 if ($fOrigin === 'WEB' && $origin !== 'WEB') {
                     continue;
@@ -414,58 +476,61 @@ class DeliveriesSAPController extends BaseController {
                 if ($localRow) {
                     $numImp = max($numImp, (int) ($localRow['numImpresion'] ?? 0));
                     if (
-                            (string) ($localRow['status'] ?? '') !== $sr['status'] ||
-                            (int) ($localRow['numImpresion'] ?? 0) !== $numImp ||
-                            (int) ($localRow['docEntryOF'] ?? 0) !== (int) $sr['docEntryOF']
+                        (string) ($localRow['status'] ?? '') !== $sr['status'] ||
+                        (int) ($localRow['numImpresion'] ?? 0) !== $numImp ||
+                        (int) ($localRow['docEntryOF'] ?? 0) !== (int) $sr['docEntryOF']
                     ) {
                         $this->deliveriesModel->update((int) $localRow['id'], [
-                            'status' => $sr['status'],
+                            'status'       => $sr['status'],
                             'numImpresion' => $numImp,
-                            'docEntryOF' => $sr['docEntryOF'] > 0 ? $sr['docEntryOF'] : null,
-                            'docNumOF' => $sr['docNumOF'] > 0 ? $sr['docNumOF'] : null,
-                            'ofStatus' => $sr['ofStatus'] !== '' ? $sr['ofStatus'] : null,
+                            'docEntryOF'   => $sr['docEntryOF'] > 0 ? $sr['docEntryOF'] : null,
+                            'docNumOF'     => $sr['docNumOF'] > 0 ? $sr['docNumOF'] : null,
+                            'ofStatus'     => $sr['ofStatus'] !== '' ? $sr['ofStatus'] : null,
                             'folioInterno' => $sr['folioInterno'],
                         ]);
                     }
                 }
 
-                $bplKey = $sr['idEmpresa'] . ':' . $sr['bplId'];
+                $bplKey   = $sr['idEmpresa'] . ':' . $sr['bplId'];
                 $sucLabel = $bplToBranchName[$bplKey] ?? ($sr['bplName'] !== '' ? $sr['bplName'] : ('BPL #' . $sr['bplId']));
+                $isCan    = ($sr['status'] === 'CAN');
 
-                $combined[] = [
-                    'id' => $localRow ? (int) $localRow['id'] : 0,
-                    'idEmpresa' => (int) $sr['idEmpresa'],
-                    'UUID' => $localRow ? (string) $localRow['UUID'] : '',
-                    'origin' => $origin,
-                    'codigo' => $localRow ? (int) $localRow['codigo'] : 0,
-                    'deliveryType' => $localRow ? (string) ($localRow['deliveryType'] ?? 'GENERAL') : ($sr['docEntryOF'] > 0 ? 'CONCRETO' : 'GENERAL'),
-                    'seriesName' => $sr['seriesName'],
-                    'sapDocEntry' => (int) $sr['sapDocEntry'],
-                    'sapDocNum' => (int) $sr['sapDocNum'],
-                    'sapSynced' => 1,
-                    'folioInterno' => $sr['folioInterno'],
-                    'numAtCard' => $sr['numAtCard'],
-                    'baseType' => $localRow ? (int) ($localRow['baseType'] ?? 0) : 0,
-                    'baseDocNum' => $localRow ? (string) ($localRow['baseDocNum'] ?? '') : '',
-                    'sucursal' => $sucLabel,
-                    'whsCode' => $sr['whsCode'],
-                    'cardCode' => $sr['cardCode'],
-                    'cardName' => $sr['cardName'],
-                    'fecha' => $sr['fecha'],
-                    'total' => (float) $sr['total'],
-                    'moneda' => $sr['moneda'],
-                    'activoF' => $sr['activoF'],
-                    'docEntryOF' => (int) $sr['docEntryOF'],
-                    'docNumOF' => (int) $sr['docNumOF'],
-                    'ofStatus' => $sr['ofStatus'],
-                    'valesCount' => 0,
-                    'numImpresion' => $numImp,
-                    'canPrint' => ($numImp === 0 || $canReprint),
-                    'status' => $sr['status'],
-                    'nombreVendedor' => $localRow ? (string) ($localRow['nombreVendedor'] ?? '') : ($sr['uUserName'] !== '' ? $sr['uUserName'] : $sr['sapUserName']),
-                    '_sortDate' => $sr['fecha'],
-                    '_sortId' => (int) $sr['sapDocEntry'],
-                ];
+                $combined[] = array_merge([
+                    'id'             => $localRow ? (int) $localRow['id'] : 0,
+                    'idEmpresa'      => (int) $sr['idEmpresa'],
+                    'UUID'           => $localRow ? (string) $localRow['UUID'] : '',
+                    'origin'         => $origin,
+                    'codigo'         => $localRow ? (int) $localRow['codigo'] : 0,
+                    'deliveryType'   => $localRow ? (string) ($localRow['deliveryType'] ?? 'GENERAL') : ($sr['docEntryOF'] > 0 ? 'CONCRETO' : 'GENERAL'),
+                    'seriesName'     => $sr['seriesName'],
+                    'sapDocEntry'    => (int) $sr['sapDocEntry'],
+                    'sapDocNum'      => (int) $sr['sapDocNum'],
+                    'sapSynced'      => 1,
+                    'folioInterno'   => $sr['folioInterno'],
+                    'numAtCard'      => $sr['numAtCard'],
+                    'baseType'       => $localRow ? (int) ($localRow['baseType'] ?? 0) : 0,
+                    'baseDocNum'     => $localRow ? (string) ($localRow['baseDocNum'] ?? '') : '',
+                    'sucursal'       => $sucLabel,
+                    'whsCode'        => $sr['whsCode'],
+                    'cardCode'       => $sr['cardCode'],
+                    'cardName'       => $sr['cardName'],
+                    'fecha'          => $sr['fecha'],
+                    'total'          => (float) $sr['total'],
+                    'moneda'         => $sr['moneda'],
+                    'activoF'        => $sr['activoF'],
+                    'docEntryOF'     => (int) $sr['docEntryOF'],
+                    'docNumOF'       => (int) $sr['docNumOF'],
+                    'ofStatus'       => $sr['ofStatus'],
+                    'valesCount'     => 0,
+                    'numImpresion'   => $numImp,
+                    'canPrint'       => (!$isCan) && ($numImp === 0 || $canReprint),
+                    'status'         => $sr['status'],
+                    'nombreVendedor' => $localRow
+                        ? (string) ($localRow['nombreVendedor'] ?? '')
+                        : ($sr['uUserName'] !== '' ? $sr['uUserName'] : $sr['sapUserName']),
+                    '_sortDate'      => $sr['fecha'],
+                    '_sortId'        => (int) $sr['sapDocEntry'],
+                ], $this->defaultPaymentFields($isCan));
             }
         }
 
@@ -480,33 +545,41 @@ class DeliveriesSAPController extends BaseController {
         return $combined;
     }
 
-    protected function getDeliveriesDatatableAjax() {
+    protected function getDeliveriesDatatableAjax()
+    {
         try {
-            $draw = (int) ($this->request->getGet('draw') ?? 1);
-            $start = max(0, (int) ($this->request->getGet('start') ?? 0));
+            $draw   = (int) ($this->request->getGet('draw') ?? 1);
+            $start  = max(0, (int) ($this->request->getGet('start') ?? 0));
             $length = (int) ($this->request->getGet('length') ?? 25);
             if ($length <= 0 || $length > 200) {
                 $length = 25;
             }
 
-            $searchArr = $this->request->getGet('search');
+            $searchArr   = $this->request->getGet('search');
             $searchValue = is_array($searchArr) ? trim((string) ($searchArr['value'] ?? '')) : '';
-            $canReprint = has_permission('deliveriesSAP-reprint') || in_groups('super-admin');
+            $fPayment    = strtoupper(trim((string) ($this->request->getGet('paymentStatus') ?? 'ALL')));
+            $canReprint  = has_permission('deliveriesSAP-reprint') || in_groups('super-admin');
 
             $combined = $this->collectHybridDeliveries([
-                'idEmpresa' => $this->request->getGet('idEmpresa'),
-                'idSucursal' => $this->request->getGet('idSucursal'),
+                'idEmpresa'    => $this->request->getGet('idEmpresa'),
+                'idSucursal'   => $this->request->getGet('idSucursal'),
                 'deliveryType' => $this->request->getGet('deliveryType'),
-                'status' => $this->request->getGet('status'),
-                'origin' => $this->request->getGet('origin'),
-                'fechaDesde' => $this->request->getGet('fechaDesde'),
-                'fechaHasta' => $this->request->getGet('fechaHasta'),
-                'search' => $searchValue,
-                    ], 500);
+                'status'       => $this->request->getGet('status'),
+                'origin'       => $this->request->getGet('origin'),
+                'fechaDesde'   => $this->request->getGet('fechaDesde'),
+                'fechaHasta'   => $this->request->getGet('fechaHasta'),
+                'search'       => $searchValue,
+            ], 500);
+
+            $needsFullPaymentFilter = ($fPayment !== '' && $fPayment !== 'ALL');
+            if ($needsFullPaymentFilter) {
+                $combined = $this->attachPaymentInfoBatch($combined);
+                $combined = array_values(array_filter($combined, fn($row) => $this->matchesPaymentFilter($row, $fPayment)));
+            }
 
             $totalFiltered = count($combined);
-            $pageSlice = array_slice($combined, $start, $length);
-            $pageSlice = $this->enrichSapDeliveryRows($pageSlice, $canReprint);
+            $pageSlice     = array_slice($combined, $start, $length);
+            $pageSlice     = $this->enrichSapDeliveryRows($pageSlice, $canReprint, !$needsFullPaymentFilter);
 
             foreach ($pageSlice as &$item) {
                 unset($item['_sortDate'], $item['_sortId']);
@@ -514,29 +587,29 @@ class DeliveriesSAPController extends BaseController {
             unset($item);
 
             return $this->response->setJSON([
-                        'draw' => $draw,
-                        'recordsTotal' => $totalFiltered,
-                        'recordsFiltered' => $totalFiltered,
-                        'data' => $pageSlice,
-                        'token' => csrf_hash(),
+                'draw'            => $draw,
+                'recordsTotal'    => $totalFiltered,
+                'recordsFiltered' => $totalFiltered,
+                'data'            => $pageSlice,
+                'token'           => csrf_hash(),
             ]);
         } catch (Throwable $e) {
             return $this->response->setJSON([
-                        'draw' => (int) ($this->request->getGet('draw') ?? 1),
-                        'recordsTotal' => 0,
-                        'recordsFiltered' => 0,
-                        'data' => [],
-                        'error' => $e->getMessage(),
-                        'token' => csrf_hash(),
+                'draw'            => (int) ($this->request->getGet('draw') ?? 1),
+                'recordsTotal'    => 0,
+                'recordsFiltered' => 0,
+                'data'            => [],
+                'error'           => $e->getMessage(),
+                'token'           => csrf_hash(),
             ]);
         }
     }
 
     /**
-     * Exporta el listado filtrado (Web + SAP, incluyendo Referencia numAtCard) a Excel.
-     * Usa PhpSpreadsheet (.xlsx) si está instalado o genera .xls compatible UTF-8 como respaldo.
+     * Exporta el listado filtrado (Web + SAP, Referencia, Pago/Anticipo y Conciliación) a Excel.
      */
-    public function exportExcel() {
+    public function exportExcel()
+    {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
@@ -544,18 +617,24 @@ class DeliveriesSAPController extends BaseController {
 
         try {
             $canReprint = has_permission('deliveriesSAP-reprint') || in_groups('super-admin');
-            $rows = $this->collectHybridDeliveries([
-                'idEmpresa' => $this->request->getGet('idEmpresa'),
-                'idSucursal' => $this->request->getGet('idSucursal'),
-                'deliveryType' => $this->request->getGet('deliveryType'),
-                'status' => $this->request->getGet('status'),
-                'origin' => $this->request->getGet('origin'),
-                'fechaDesde' => $this->request->getGet('fechaDesde'),
-                'fechaHasta' => $this->request->getGet('fechaHasta'),
-                'search' => $this->request->getGet('search'),
-                    ], 5000);
+            $fPayment   = strtoupper(trim((string) ($this->request->getGet('paymentStatus') ?? 'ALL')));
 
-            $rows = $this->enrichSapDeliveryRows($rows, $canReprint);
+            $rows = $this->collectHybridDeliveries([
+                'idEmpresa'    => $this->request->getGet('idEmpresa'),
+                'idSucursal'   => $this->request->getGet('idSucursal'),
+                'deliveryType' => $this->request->getGet('deliveryType'),
+                'status'       => $this->request->getGet('status'),
+                'origin'       => $this->request->getGet('origin'),
+                'fechaDesde'   => $this->request->getGet('fechaDesde'),
+                'fechaHasta'   => $this->request->getGet('fechaHasta'),
+                'search'       => $this->request->getGet('search'),
+            ], 5000);
+
+            $rows = $this->attachPaymentInfoBatch($rows);
+            if ($fPayment !== '' && $fPayment !== 'ALL') {
+                $rows = array_values(array_filter($rows, fn($row) => $this->matchesPaymentFilter($row, $fPayment)));
+            }
+            $rows = $this->enrichSapDeliveryRows($rows, $canReprint, false);
 
             $headers = [
                 'Origen',
@@ -573,6 +652,15 @@ class DeliveriesSAPController extends BaseController {
                 'Fecha',
                 'Moneda',
                 'Total',
+                'Estatus Pago',
+                'Origen Pago',
+                'Forma de Pago',
+                'Fecha Pago / Anticipo',
+                'Folio Pago / Anticipo',
+                'Factura(s)',
+                'Conciliado',
+                'Concil. Banco',
+                'Fecha Conciliación',
                 'FolioProd (DocEntry OF)',
                 'Folio OF',
                 'Vales',
@@ -590,7 +678,13 @@ class DeliveriesSAPController extends BaseController {
 
             $exportRows = [];
             foreach ($rows as $r) {
-                $folioSap = ((int) ($r['sapSynced'] ?? 0) === 1 && (int) ($r['sapDocNum'] ?? 0) > 0) ? (($r['seriesName'] !== '' ? ($r['seriesName'] . '-') : '') . $r['sapDocNum']) : 'Borrador';
+                $folioSap = ((int) ($r['sapSynced'] ?? 0) === 1 && (int) ($r['sapDocNum'] ?? 0) > 0)
+                    ? (($r['seriesName'] !== '' ? ($r['seriesName'] . '-') : '') . $r['sapDocNum'])
+                    : 'Borrador';
+
+                $bankLbl = ($r['bankReconciled'] === true)
+                    ? 'Sí'
+                    : (($r['bankReconciled'] === false) ? 'Pendiente' : '-');
 
                 $exportRows[] = [
                     (string) ($r['origin'] ?? 'SAP'),
@@ -608,6 +702,15 @@ class DeliveriesSAPController extends BaseController {
                     (string) ($r['fecha'] ?? ''),
                     (string) ($r['moneda'] ?? 'MXP'),
                     round((float) ($r['total'] ?? 0), 2),
+                    (string) ($r['paymentStatusLabel'] ?? 'Pendiente'),
+                    (string) ($r['paymentSourceLabel'] ?? ''),
+                    (string) ($r['paymentMethod'] ?? ''),
+                    (string) ($r['paymentDate'] ?? ''),
+                    (string) ($r['paymentDocs'] ?? ''),
+                    (string) ($r['invoiceDocs'] ?? ''),
+                    (string) ($r['reconciledLabel'] ?? '-'),
+                    $bankLbl,
+                    (string) ($r['reconciledDate'] ?? ''),
                     (int) ($r['docEntryOF'] ?? 0) > 0 ? (int) $r['docEntryOF'] : '',
                     (int) ($r['docNumOF'] ?? 0) > 0 ? (int) $r['docNumOF'] : '',
                     (int) ($r['valesCount'] ?? 0),
@@ -619,10 +722,9 @@ class DeliveriesSAPController extends BaseController {
 
             $stamp = date('Ymd_His');
 
-            // 1) Exportar XLSX nativo si PhpSpreadsheet está disponible
             if (class_exists('\PhpOffice\PhpSpreadsheet\Spreadsheet')) {
                 $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
-                $sheet = $spreadsheet->getActiveSheet();
+                $sheet       = $spreadsheet->getActiveSheet();
                 $sheet->setTitle('Entregas SAP');
 
                 $sheet->fromArray($headers, null, 'A1');
@@ -633,8 +735,8 @@ class DeliveriesSAPController extends BaseController {
                 $lastCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($headers));
                 $sheet->getStyle("A1:{$lastCol}1")->getFont()->setBold(true)->getColor()->setRGB('FFFFFF');
                 $sheet->getStyle("A1:{$lastCol}1")->getFill()
-                        ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
-                        ->getStartColor()->setRGB('1F6F50');
+                    ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                    ->getStartColor()->setRGB('1F6F50');
 
                 if (!empty($exportRows)) {
                     $lastRow = count($exportRows) + 1;
@@ -652,15 +754,14 @@ class DeliveriesSAPController extends BaseController {
                 $binary = (string) ob_get_clean();
 
                 return $this->response
-                                ->setStatusCode(200)
-                                ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-                                ->setHeader('Content-Disposition', "attachment; filename=\"Entregas_SAP_{$stamp}.xlsx\"")
-                                ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-                                ->setBody($binary);
+                    ->setStatusCode(200)
+                    ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                    ->setHeader('Content-Disposition', "attachment; filename=\"Entregas_SAP_{$stamp}.xlsx\"")
+                    ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                    ->setBody($binary);
             }
 
-            // 2) Respaldo universal Excel (.xls HTML UTF-8) si no existe PhpSpreadsheet
-            $html = '<html><head><meta charset="UTF-8"></head><body><table border="1">';
+            $html  = '<html><head><meta charset="UTF-8"></head><body><table border="1">';
             $html .= '<thead><tr style="background:#1f6f50;color:#ffffff;font-weight:bold;">';
             foreach ($headers as $h) {
                 $html .= '<th>' . esc($h) . '</th>';
@@ -677,37 +778,38 @@ class DeliveriesSAPController extends BaseController {
             $html .= '</tbody></table></body></html>';
 
             return $this->response
-                            ->setStatusCode(200)
-                            ->setHeader('Content-Type', 'application/vnd.ms-excel; charset=UTF-8')
-                            ->setHeader('Content-Disposition', "attachment; filename=\"Entregas_SAP_{$stamp}.xls\"")
-                            ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
-                            ->setBody("\xEF\xBB\xBF" . $html);
+                ->setStatusCode(200)
+                ->setHeader('Content-Type', 'application/vnd.ms-excel; charset=UTF-8')
+                ->setHeader('Content-Disposition', "attachment; filename=\"Entregas_SAP_{$stamp}.xls\"")
+                ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                ->setBody("\xEF\xBB\xBF" . $html);
         } catch (Throwable $e) {
             return $this->response
-                            ->setStatusCode(500)
-                            ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
-                            ->setBody('Error al exportar a Excel: ' . $e->getMessage());
+                ->setStatusCode(500)
+                ->setHeader('Content-Type', 'text/plain; charset=UTF-8')
+                ->setBody('Error al exportar a Excel: ' . $e->getMessage());
         }
     }
 
-    protected function querySapDeliveriesForList(int $idEmpresa, array $filters): array {
+    protected function querySapDeliveriesForList(int $idEmpresa, array $filters): array
+    {
         $rows = [];
         $conn = null;
         try {
-            $conn = $this->connectODBC($idEmpresa);
+            $conn  = $this->connectODBC($idEmpresa);
             $where = ' WHERE 1=1 ';
             $limit = max(50, min(5000, (int) ($filters['limit'] ?? 500)));
 
             if (!empty($filters['bplIds']) && is_array($filters['bplIds'])) {
                 $bplList = implode(',', array_unique(array_map('intval', $filters['bplIds'])));
-                $where .= " AND T0.\"BPLId\" IN ({$bplList}) ";
+                $where  .= " AND T0.\"BPLId\" IN ({$bplList}) ";
             }
             if (!empty($filters['fechaDesde'])) {
-                $dEsc = str_replace("'", "''", substr((string) $filters['fechaDesde'], 0, 10));
+                $dEsc   = str_replace("'", "''", substr((string) $filters['fechaDesde'], 0, 10));
                 $where .= " AND T0.\"DocDate\" >= '{$dEsc}' ";
             }
             if (!empty($filters['fechaHasta'])) {
-                $hEsc = str_replace("'", "''", substr((string) $filters['fechaHasta'], 0, 10));
+                $hEsc   = str_replace("'", "''", substr((string) $filters['fechaHasta'], 0, 10));
                 $where .= " AND T0.\"DocDate\" <= '{$hEsc}' ";
             }
 
@@ -720,9 +822,9 @@ class DeliveriesSAPController extends BaseController {
                 $where .= " AND IFNULL(T0.\"CANCELED\", 'N') = 'Y' ";
             }
 
-            $tp = strtoupper((string) ($filters['type'] ?? ''));
+            $tp           = strtoupper((string) ($filters['type'] ?? ''));
             $condConcreto = "(IFNULL(T0.\"U_DocEntryOF\", 0) > 0 OR EXISTS (SELECT 1 FROM \"DLN1\" L INNER JOIN \"OITM\" I ON I.\"ItemCode\" = L.\"ItemCode\" WHERE L.\"DocEntry\" = T0.\"DocEntry\" AND (I.\"ItmsGrpCod\" = 107 OR IFNULL(I.\"QryGroup12\", 'N') = 'Y')))";
-            $condBase = "(EXISTS (SELECT 1 FROM \"@VALESINFO\" V WHERE V.\"U_DOCENTRYUSO\" = T0.\"DocEntry\" AND IFNULL(V.\"U_OBJTYPEUSO\", 15) IN (0, 15)) OR EXISTS (SELECT 1 FROM \"DLN1\" L INNER JOIN \"OITM\" I ON I.\"ItemCode\" = L.\"ItemCode\" WHERE L.\"DocEntry\" = T0.\"DocEntry\" AND IFNULL(I.\"QryGroup4\", 'N') = 'Y'))";
+            $condBase     = "(EXISTS (SELECT 1 FROM \"@VALESINFO\" V WHERE V.\"U_DOCENTRYUSO\" = T0.\"DocEntry\" AND IFNULL(V.\"U_OBJTYPEUSO\", 15) IN (0, 15)) OR EXISTS (SELECT 1 FROM \"DLN1\" L INNER JOIN \"OITM\" I ON I.\"ItemCode\" = L.\"ItemCode\" WHERE L.\"DocEntry\" = T0.\"DocEntry\" AND IFNULL(I.\"QryGroup4\", 'N') = 'Y'))";
 
             if ($tp === 'CONCRETO') {
                 $where .= " AND {$condConcreto} ";
@@ -734,8 +836,8 @@ class DeliveriesSAPController extends BaseController {
 
             if (empty($filters['canViewAll'])) {
                 $empInfo = $this->resolveLinkedEmployeeInfo($idEmpresa, (int) ($filters['userId'] ?? 0));
-                $uEsc = str_replace("'", "''", (string) ($filters['username'] ?? ''));
-                $conds = ["UPPER(IFNULL(T0.\"U_userName\", '')) = UPPER('{$uEsc}')"];
+                $uEsc    = str_replace("'", "''", (string) ($filters['username'] ?? ''));
+                $conds   = ["UPPER(IFNULL(T0.\"U_userName\", '')) = UPPER('{$uEsc}')"];
                 if (!empty($empInfo['slpCode'])) {
                     $conds[] = 'T0."SlpCode" = ' . ((int) $empInfo['slpCode']);
                 }
@@ -747,7 +849,7 @@ class DeliveriesSAPController extends BaseController {
 
             $search = trim((string) ($filters['search'] ?? ''));
             if ($search !== '') {
-                $esc = str_replace("'", "''", $search);
+                $esc    = str_replace("'", "''", $search);
                 $where .= " AND (
                     CAST(T0.\"DocNum\" AS NVARCHAR(30)) LIKE '%{$esc}%'
                     OR UPPER(T0.\"CardCode\") LIKE UPPER('%{$esc}%')
@@ -796,32 +898,32 @@ class DeliveriesSAPController extends BaseController {
             if ($rs) {
                 while ($r = odbc_fetch_array($rs)) {
                     $canceled = strtoupper(trim((string) ($r['CANCELED'] ?? 'N')));
-                    $docSt = strtoupper(trim((string) ($r['DocStatus'] ?? 'O')));
-                    $status = $canceled === 'Y' ? 'CAN' : ($docSt === 'C' ? 'CER' : 'ABI');
+                    $docSt    = strtoupper(trim((string) ($r['DocStatus'] ?? 'O')));
+                    $status   = $canceled === 'Y' ? 'CAN' : ($docSt === 'C' ? 'CER' : 'ABI');
 
                     $rows[] = [
-                        'idEmpresa' => $idEmpresa,
-                        'sapDocEntry' => (int) ($r['DocEntry'] ?? 0),
-                        'sapDocNum' => (int) ($r['DocNum'] ?? 0),
-                        'fecha' => trim((string) ($r['DocDate'] ?? '')),
-                        'status' => $status,
-                        'cardCode' => trim($this->toUtf8($r['CardCode'] ?? '')),
-                        'cardName' => trim($this->toUtf8($r['CardName'] ?? '')),
-                        'numAtCard' => trim($this->toUtf8($r['NumAtCard'] ?? '')),
-                        'total' => (float) ($r['DocTotal'] ?? 0),
-                        'moneda' => trim($this->toUtf8($r['DocCur'] ?? 'MXP')) ?: 'MXP',
-                        'bplId' => (int) ($r['BPLId'] ?? 0),
-                        'bplName' => trim($this->toUtf8($r['BPLName'] ?? '')),
-                        'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
-                        'whsCode' => trim($this->toUtf8($r['U_WhsCode'] ?? '')),
+                        'idEmpresa'    => $idEmpresa,
+                        'sapDocEntry'  => (int) ($r['DocEntry'] ?? 0),
+                        'sapDocNum'    => (int) ($r['DocNum'] ?? 0),
+                        'fecha'        => trim((string) ($r['DocDate'] ?? '')),
+                        'status'       => $status,
+                        'cardCode'     => trim($this->toUtf8($r['CardCode'] ?? '')),
+                        'cardName'     => trim($this->toUtf8($r['CardName'] ?? '')),
+                        'numAtCard'    => trim($this->toUtf8($r['NumAtCard'] ?? '')),
+                        'total'        => (float) ($r['DocTotal'] ?? 0),
+                        'moneda'       => trim($this->toUtf8($r['DocCur'] ?? 'MXP')) ?: 'MXP',
+                        'bplId'        => (int) ($r['BPLId'] ?? 0),
+                        'bplName'      => trim($this->toUtf8($r['BPLName'] ?? '')),
+                        'seriesName'   => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                        'whsCode'      => trim($this->toUtf8($r['U_WhsCode'] ?? '')),
                         'folioInterno' => trim($this->toUtf8($r['U_FolioInterno'] ?? '0')),
-                        'activoF' => trim($this->toUtf8($r['U_ActivoF'] ?? '')),
+                        'activoF'      => trim($this->toUtf8($r['U_ActivoF'] ?? '')),
                         'numImpresion' => (int) ($r['U_NumImpresion'] ?? 0),
-                        'docEntryOF' => (int) ($r['U_DocEntryOF'] ?? 0),
-                        'docNumOF' => (int) ($r['OFDocNum'] ?? 0),
-                        'ofStatus' => trim((string) ($r['OFStatus'] ?? '')),
-                        'uUserName' => trim($this->toUtf8($r['U_userName'] ?? '')),
-                        'sapUserName' => trim($this->toUtf8($r['SapUserName'] ?? '')),
+                        'docEntryOF'   => (int) ($r['U_DocEntryOF'] ?? 0),
+                        'docNumOF'     => (int) ($r['OFDocNum'] ?? 0),
+                        'ofStatus'     => trim((string) ($r['OFStatus'] ?? '')),
+                        'uUserName'    => trim($this->toUtf8($r['U_userName'] ?? '')),
+                        'sapUserName'  => trim($this->toUtf8($r['SapUserName'] ?? '')),
                     ];
                 }
                 odbc_free_result($rs);
@@ -837,7 +939,8 @@ class DeliveriesSAPController extends BaseController {
         return $rows;
     }
 
-    protected function enrichSapDeliveryRows(array $pageRows, bool $canReprint): array {
+    protected function enrichSapDeliveryRows(array $pageRows, bool $canReprint, bool $includePayments = true): array
+    {
         $byEmp = [];
         foreach ($pageRows as $row) {
             if ((int) ($row['sapSynced'] ?? 0) === 1 && (int) ($row['sapDocEntry'] ?? 0) > 0) {
@@ -849,9 +952,9 @@ class DeliveriesSAPController extends BaseController {
             return $pageRows;
         }
 
-        $lineMeta = [];
-        $valesMeta = [];
-        $localImp = [];
+        $lineMeta   = [];
+        $valesMeta  = [];
+        $localImp   = [];
         $allEntries = [];
 
         foreach ($byEmp as $entries) {
@@ -862,13 +965,13 @@ class DeliveriesSAPController extends BaseController {
         if (!empty($allEntries)) {
             foreach (array_chunk(array_unique($allEntries), 500) as $chunk) {
                 $logRows = $this->deliveryLogModel->builder()
-                        ->select('sapDocEntry, COUNT(*) AS cnt')
-                        ->where('sapObjType', 15)
-                        ->whereIn('action', ['PRINT', 'REPRINT'])
-                        ->whereIn('sapDocEntry', $chunk)
-                        ->groupBy('sapDocEntry')
-                        ->get()
-                        ->getResultArray();
+                    ->select('sapDocEntry, COUNT(*) AS cnt')
+                    ->where('sapObjType', 15)
+                    ->whereIn('action', ['PRINT', 'REPRINT'])
+                    ->whereIn('sapDocEntry', $chunk)
+                    ->groupBy('sapDocEntry')
+                    ->get()
+                    ->getResultArray();
                 foreach ($logRows as $lr) {
                     $localImp[(int) $lr['sapDocEntry']] = (int) $lr['cnt'];
                 }
@@ -900,10 +1003,10 @@ class DeliveriesSAPController extends BaseController {
                         while ($rl = odbc_fetch_array($rsL)) {
                             $lineMeta["{$empId}:" . ((int) $rl['DocEntry'])] = [
                                 'hasConcreto' => ((int) ($rl['HasConcreto'] ?? 0)) === 1,
-                                'hasVales' => ((int) ($rl['HasVales'] ?? 0)) === 1,
-                                'baseType' => (int) ($rl['BaseType'] ?? 0),
-                                'baseRef' => trim($this->toUtf8($rl['BaseRef'] ?? '')),
-                                'lineWhs' => trim($this->toUtf8($rl['LineWhs'] ?? '')),
+                                'hasVales'    => ((int) ($rl['HasVales'] ?? 0)) === 1,
+                                'baseType'    => (int) ($rl['BaseType'] ?? 0),
+                                'baseRef'     => trim($this->toUtf8($rl['BaseRef'] ?? '')),
+                                'lineWhs'     => trim($this->toUtf8($rl['LineWhs'] ?? '')),
                             ];
                         }
                         odbc_free_result($rsL);
@@ -924,7 +1027,6 @@ class DeliveriesSAPController extends BaseController {
                     }
                 }
             } catch (Throwable $ignore) {
-                
             } finally {
                 if ($conn) {
                     @odbc_close($conn);
@@ -936,10 +1038,10 @@ class DeliveriesSAPController extends BaseController {
             if ((int) ($row['sapSynced'] ?? 0) !== 1) {
                 continue;
             }
-            $de = (int) $row['sapDocEntry'];
+            $de  = (int) $row['sapDocEntry'];
             $key = ((int) $row['idEmpresa']) . ':' . $de;
-            $lm = $lineMeta[$key] ?? null;
-            $vc = $valesMeta[$key] ?? 0;
+            $lm  = $lineMeta[$key] ?? null;
+            $vc  = $valesMeta[$key] ?? 0;
 
             $row['valesCount'] = $vc;
 
@@ -965,133 +1067,894 @@ class DeliveriesSAPController extends BaseController {
 
             $impTotal = max((int) $row['numImpresion'], (int) ($localImp[$de] ?? 0));
             $row['numImpresion'] = $impTotal;
-            $row['canPrint'] = ($row['status'] !== 'CAN') && ($impTotal === 0 || $canReprint);
+            $row['canPrint']     = ($row['status'] !== 'CAN') && ($impTotal === 0 || $canReprint);
         }
         unset($row);
+
+        if ($includePayments) {
+            $pageRows = $this->attachPaymentInfoBatch($pageRows);
+        }
 
         return $pageRows;
     }
 
-// =========================================================================
+    // =========================================================================
+    // 2B. RESOLUCIÓN EN LOTE DE PAGOS, ANTICIPOS, FORMA/FECHA Y CONCILIACIÓN
+    // =========================================================================
+
+    /**
+     * Determina la forma de pago legible a partir de los importes registrados en ORCT.
+     */
+    protected function resolveOrctPaymentMethods(array $orctRow): array
+    {
+        $methods = [];
+        if ((float) ($orctRow['CashSum'] ?? 0) > 0.0001) {
+            $methods[] = 'Efectivo';
+        }
+        if ((float) ($orctRow['TrsfrSum'] ?? 0) > 0.0001) {
+            $methods[] = 'Transferencia';
+        }
+        if ((float) ($orctRow['CheckSum'] ?? 0) > 0.0001) {
+            $methods[] = 'Cheque';
+        }
+        if ((float) ($orctRow['CreditSum'] ?? 0) > 0.0001) {
+            $methods[] = 'Tarjeta';
+        }
+        if ((float) ($orctRow['BoeSum'] ?? 0) > 0.0001) {
+            $methods[] = 'Letra/Pagaré';
+        }
+
+        if (empty($methods)) {
+            $payMth = trim($this->toUtf8($orctRow['PayMth'] ?? ''));
+            if ($payMth !== '') {
+                $methods[] = $payMth;
+            }
+        }
+
+        return $methods;
+    }
+
+    /**
+     * Adjunta en lote (solo lectura por ODBC) el estado de pago, origen (Pago / Anticipo),
+     * forma de pago, fecha y estado de conciliación interna (OITR/ITR1) + bancaria (JDT1.ExtrMatch)
+     * para cada entrega sincronizada en SAP.
+     */
+    protected function attachPaymentInfoBatch(array $rows): array
+    {
+        $byEmp = [];
+        foreach ($rows as $idx => $row) {
+            if (
+                (int) ($row['sapSynced'] ?? 0) === 1
+                && (int) ($row['sapDocEntry'] ?? 0) > 0
+                && strtoupper((string) ($row['status'] ?? '')) !== 'CAN'
+            ) {
+                $empId = (int) ($row['idEmpresa'] ?? 0);
+                if ($empId > 0) {
+                    $byEmp[$empId][$idx] = (int) $row['sapDocEntry'];
+                }
+            }
+        }
+
+        if (empty($byEmp)) {
+            return $rows;
+        }
+
+        foreach ($byEmp as $empId => $idxToDln) {
+            $uniqueDlns = array_values(array_unique(array_values($idxToDln)));
+            $conn       = null;
+
+            try {
+                $conn = $this->connectODBC($empId);
+
+                // Estructuras en memoria para esta empresa
+                $dlnToInvEntries = []; // dlnEntry => [invEntry => true]
+                $dlnToOvEntries  = []; // dlnEntry => [ovEntry => true]
+                $invoices        = []; // invEntry => [...]
+                $invToDpEntries  = []; // invEntry => [dpEntry => true]
+                $ovToDpEntries   = []; // ovEntry  => [dpEntry => true]
+                $downPayments    = []; // dpEntry  => [...]
+
+                // -------------------------------------------------------------
+                // PASO 1: Vincular Entregas (ODLN) <-> Facturas (OINV) y OV (ORDR)
+                // -------------------------------------------------------------
+                foreach (array_chunk($uniqueDlns, 250) as $chunk) {
+                    $inList = implode(',', $chunk);
+
+                    // 1A) Entregas facturadas posteriormente: INV1.BaseType = 15
+                    $rsInv1 = @odbc_exec($conn, "
+                        SELECT DISTINCT
+                            L.\"BaseEntry\" AS \"DlnEntry\",
+                            H.\"DocEntry\"  AS \"InvEntry\",
+                            H.\"DocNum\"    AS \"InvNum\",
+                            IFNULL(S.\"SeriesName\", '') AS \"SeriesName\",
+                            TO_VARCHAR(H.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                            H.\"DocStatus\",
+                            IFNULL(H.\"isIns\", 'N')      AS \"isIns\",
+                            IFNULL(H.\"DocTotal\", 0)     AS \"DocTotal\",
+                            IFNULL(H.\"PaidToDate\", 0)   AS \"PaidToDate\",
+                            IFNULL(H.\"DpmAmnt\", 0)      AS \"DpmAmnt\",
+                            IFNULL(H.\"DpmVat\", 0)       AS \"DpmVat\",
+                            IFNULL(H.\"TransId\", 0)      AS \"TransId\"
+                        FROM \"INV1\" L
+                        INNER JOIN \"OINV\" H ON H.\"DocEntry\" = L.\"DocEntry\"
+                        LEFT JOIN \"NNM1\" S ON S.\"Series\" = H.\"Series\"
+                        WHERE L.\"BaseType\" = 15
+                          AND L.\"BaseEntry\" IN ({$inList})
+                          AND IFNULL(H.\"CANCELED\", 'N') = 'N'
+                    ");
+                    if ($rsInv1) {
+                        while ($r = odbc_fetch_array($rsInv1)) {
+                            $dln = (int) $r['DlnEntry'];
+                            $inv = (int) $r['InvEntry'];
+                            $dlnToInvEntries[$dln][$inv] = true;
+                            $invoices[$inv] = [
+                                'docEntry'   => $inv,
+                                'docNum'     => (int) $r['InvNum'],
+                                'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                                'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                'docStatus'  => strtoupper(trim((string) ($r['DocStatus'] ?? 'O'))),
+                                'isIns'      => strtoupper(trim((string) ($r['isIns'] ?? 'N'))),
+                                'docTotal'   => (float) ($r['DocTotal'] ?? 0),
+                                'paidToDate' => (float) ($r['PaidToDate'] ?? 0),
+                                'dpmGross'   => (float) ($r['DpmAmnt'] ?? 0) + (float) ($r['DpmVat'] ?? 0),
+                                'transId'    => (int) ($r['TransId'] ?? 0),
+                            ];
+                        }
+                        odbc_free_result($rsInv1);
+                    }
+
+                    // 1B) Entregas copiadas desde Factura de Reserva (BaseType = 13)
+                    $rsRes = @odbc_exec($conn, "
+                        SELECT DISTINCT
+                            L.\"DocEntry\"  AS \"DlnEntry\",
+                            H.\"DocEntry\"  AS \"InvEntry\",
+                            H.\"DocNum\"    AS \"InvNum\",
+                            IFNULL(S.\"SeriesName\", '') AS \"SeriesName\",
+                            TO_VARCHAR(H.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                            H.\"DocStatus\",
+                            IFNULL(H.\"isIns\", 'N')      AS \"isIns\",
+                            IFNULL(H.\"DocTotal\", 0)     AS \"DocTotal\",
+                            IFNULL(H.\"PaidToDate\", 0)   AS \"PaidToDate\",
+                            IFNULL(H.\"DpmAmnt\", 0)      AS \"DpmAmnt\",
+                            IFNULL(H.\"DpmVat\", 0)       AS \"DpmVat\",
+                            IFNULL(H.\"TransId\", 0)      AS \"TransId\"
+                        FROM \"DLN1\" L
+                        INNER JOIN \"OINV\" H ON H.\"DocEntry\" = L.\"BaseEntry\"
+                        LEFT JOIN \"NNM1\" S ON S.\"Series\" = H.\"Series\"
+                        WHERE L.\"DocEntry\" IN ({$inList})
+                          AND L.\"BaseType\" = 13
+                          AND IFNULL(H.\"CANCELED\", 'N') = 'N'
+                    ");
+                    if ($rsRes) {
+                        while ($r = odbc_fetch_array($rsRes)) {
+                            $dln = (int) $r['DlnEntry'];
+                            $inv = (int) $r['InvEntry'];
+                            $dlnToInvEntries[$dln][$inv] = true;
+                            if (!isset($invoices[$inv])) {
+                                $invoices[$inv] = [
+                                    'docEntry'   => $inv,
+                                    'docNum'     => (int) $r['InvNum'],
+                                    'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                                    'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                    'docStatus'  => strtoupper(trim((string) ($r['DocStatus'] ?? 'O'))),
+                                    'isIns'      => strtoupper(trim((string) ($r['isIns'] ?? 'N'))),
+                                    'docTotal'   => (float) ($r['DocTotal'] ?? 0),
+                                    'paidToDate' => (float) ($r['PaidToDate'] ?? 0),
+                                    'dpmGross'   => (float) ($r['DpmAmnt'] ?? 0) + (float) ($r['DpmVat'] ?? 0),
+                                    'transId'    => (int) ($r['TransId'] ?? 0),
+                                ];
+                            }
+                        }
+                        odbc_free_result($rsRes);
+                    }
+
+                    // 1C) Órdenes de Venta origen (DLN1.BaseType = 17 o ODLN.U_DocEntryOV) para detectar Anticipos en OV
+                    $rsOv = @odbc_exec($conn, "
+                        SELECT DISTINCT \"DocEntry\" AS \"DlnEntry\", \"BaseEntry\" AS \"OvEntry\"
+                        FROM \"DLN1\"
+                        WHERE \"DocEntry\" IN ({$inList})
+                          AND \"BaseType\" = 17
+                          AND IFNULL(\"BaseEntry\", 0) > 0
+                        UNION
+                        SELECT DISTINCT \"DocEntry\" AS \"DlnEntry\", \"U_DocEntryOV\" AS \"OvEntry\"
+                        FROM \"ODLN\"
+                        WHERE \"DocEntry\" IN ({$inList})
+                          AND IFNULL(\"U_DocEntryOV\", 0) > 0
+                    ");
+                    if ($rsOv) {
+                        while ($r = odbc_fetch_array($rsOv)) {
+                            $dlnToOvEntries[(int) $r['DlnEntry']][(int) $r['OvEntry']] = true;
+                        }
+                        odbc_free_result($rsOv);
+                    }
+                }
+
+                // -------------------------------------------------------------
+                // PASO 2: Anticipos (ODPI) ligados a Facturas (INV9) o a OV (DPI1)
+                // -------------------------------------------------------------
+                $allInvEntries = array_keys($invoices);
+                if (!empty($allInvEntries)) {
+                    foreach (array_chunk($allInvEntries, 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsInv9 = @odbc_exec($conn, "
+                            SELECT DISTINCT
+                                I9.\"DocEntry\"  AS \"InvEntry\",
+                                D.\"DocEntry\"   AS \"DpEntry\",
+                                D.\"DocNum\"     AS \"DpNum\",
+                                IFNULL(S.\"SeriesName\", '') AS \"SeriesName\",
+                                TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                                D.\"DocStatus\",
+                                IFNULL(D.\"DocTotal\", 0)   AS \"DocTotal\",
+                                IFNULL(D.\"PaidToDate\", 0) AS \"PaidToDate\",
+                                IFNULL(I9.\"DrawnSum\", 0) + IFNULL(I9.\"Vat\", 0) AS \"DrawnGross\",
+                                IFNULL(D.\"TransId\", 0)    AS \"TransId\"
+                            FROM \"INV9\" I9
+                            INNER JOIN \"ODPI\" D ON D.\"DocEntry\" = I9.\"BaseAbs\"
+                            LEFT JOIN \"NNM1\" S ON S.\"Series\" = D.\"Series\"
+                            WHERE I9.\"DocEntry\" IN ({$inList})
+                              AND IFNULL(I9.\"ObjType\", 203) = 203
+                              AND IFNULL(D.\"CANCELED\", 'N') = 'N'
+                        ");
+                        if ($rsInv9) {
+                            while ($r = odbc_fetch_array($rsInv9)) {
+                                $inv = (int) $r['InvEntry'];
+                                $dp  = (int) $r['DpEntry'];
+                                $invToDpEntries[$inv][$dp] = (float) ($r['DrawnGross'] ?? 0);
+                                $downPayments[$dp] = [
+                                    'docEntry'   => $dp,
+                                    'docNum'     => (int) $r['DpNum'],
+                                    'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                                    'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                    'docStatus'  => strtoupper(trim((string) ($r['DocStatus'] ?? 'O'))),
+                                    'docTotal'   => (float) ($r['DocTotal'] ?? 0),
+                                    'paidToDate' => (float) ($r['PaidToDate'] ?? 0),
+                                    'transId'    => (int) ($r['TransId'] ?? 0),
+                                ];
+                            }
+                            odbc_free_result($rsInv9);
+                        }
+                    }
+                }
+
+                $allOvEntries = [];
+                foreach ($dlnToOvEntries as $ovSet) {
+                    foreach (array_keys($ovSet) as $ovId) {
+                        $allOvEntries[$ovId] = true;
+                    }
+                }
+                if (!empty($allOvEntries)) {
+                    foreach (array_chunk(array_keys($allOvEntries), 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsDpi  = @odbc_exec($conn, "
+                            SELECT DISTINCT
+                                L.\"BaseEntry\" AS \"OvEntry\",
+                                D.\"DocEntry\"  AS \"DpEntry\",
+                                D.\"DocNum\"    AS \"DpNum\",
+                                IFNULL(S.\"SeriesName\", '') AS \"SeriesName\",
+                                TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                                D.\"DocStatus\",
+                                IFNULL(D.\"DocTotal\", 0)   AS \"DocTotal\",
+                                IFNULL(D.\"PaidToDate\", 0) AS \"PaidToDate\",
+                                IFNULL(D.\"TransId\", 0)    AS \"TransId\"
+                            FROM \"DPI1\" L
+                            INNER JOIN \"ODPI\" D ON D.\"DocEntry\" = L.\"DocEntry\"
+                            LEFT JOIN \"NNM1\" S ON S.\"Series\" = D.\"Series\"
+                            WHERE L.\"BaseType\" = 17
+                              AND L.\"BaseEntry\" IN ({$inList})
+                              AND IFNULL(D.\"CANCELED\", 'N') = 'N'
+                        ");
+                        if ($rsDpi) {
+                            while ($r = odbc_fetch_array($rsDpi)) {
+                                $ov = (int) $r['OvEntry'];
+                                $dp = (int) $r['DpEntry'];
+                                $ovToDpEntries[$ov][$dp] = true;
+                                if (!isset($downPayments[$dp])) {
+                                    $downPayments[$dp] = [
+                                        'docEntry'   => $dp,
+                                        'docNum'     => (int) $r['DpNum'],
+                                        'seriesName' => trim($this->toUtf8($r['SeriesName'] ?? '')),
+                                        'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                        'docStatus'  => strtoupper(trim((string) ($r['DocStatus'] ?? 'O'))),
+                                        'docTotal'   => (float) ($r['DocTotal'] ?? 0),
+                                        'paidToDate' => (float) ($r['PaidToDate'] ?? 0),
+                                        'transId'    => (int) ($r['TransId'] ?? 0),
+                                    ];
+                                }
+                            }
+                            odbc_free_result($rsDpi);
+                        }
+                    }
+                }
+
+                // -------------------------------------------------------------
+                // PASO 3: Pagos Recibidos (ORCT / RCT2) contra Facturas (13) y Anticipos (203)
+                // -------------------------------------------------------------
+                $invPayments = []; // invEntry => [rctEntry => [...]]
+                $dpPayments  = []; // dpEntry  => [rctEntry => [...]]
+                $allOrcts    = []; // rctEntry => ['transId' => int, 'docNum' => int, ...]
+
+                if (!empty($allInvEntries)) {
+                    foreach (array_chunk($allInvEntries, 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsRct  = @odbc_exec($conn, "
+                            SELECT
+                                R2.\"DocEntry\"  AS \"TargetEntry\",
+                                R2.\"SumApplied\" AS \"SumApplied\",
+                                P.\"DocEntry\"   AS \"RctEntry\",
+                                P.\"DocNum\"     AS \"RctNum\",
+                                TO_VARCHAR(P.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                                IFNULL(P.\"TransId\", 0)   AS \"TransId\",
+                                IFNULL(P.\"CashSum\", 0)   AS \"CashSum\",
+                                IFNULL(P.\"TrsfrSum\", 0)  AS \"TrsfrSum\",
+                                IFNULL(P.\"CheckSum\", 0)  AS \"CheckSum\",
+                                IFNULL(P.\"CreditSum\", 0) AS \"CreditSum\",
+                                IFNULL(P.\"BoeSum\", 0)    AS \"BoeSum\",
+                                IFNULL(P.\"PayMth\", '')   AS \"PayMth\"
+                            FROM \"RCT2\" R2
+                            INNER JOIN \"ORCT\" P ON P.\"DocEntry\" = R2.\"DocNum\"
+                            WHERE R2.\"InvType\" = 13
+                              AND R2.\"DocEntry\" IN ({$inList})
+                              AND IFNULL(P.\"Canceled\", 'N') = 'N'
+                        ");
+                        if ($rsRct) {
+                            while ($r = odbc_fetch_array($rsRct)) {
+                                $inv  = (int) $r['TargetEntry'];
+                                $rct  = (int) $r['RctEntry'];
+                                $item = [
+                                    'rctEntry'   => $rct,
+                                    'rctNum'     => (int) $r['RctNum'],
+                                    'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                    'sumApplied' => (float) ($r['SumApplied'] ?? 0),
+                                    'transId'    => (int) ($r['TransId'] ?? 0),
+                                    'methods'    => $this->resolveOrctPaymentMethods($r),
+                                    'isAdvance'  => false,
+                                ];
+                                $invPayments[$inv][$rct] = $item;
+                                $allOrcts[$rct]          = $item;
+                            }
+                            odbc_free_result($rsRct);
+                        }
+                    }
+                }
+
+                $allDpEntries = array_keys($downPayments);
+                if (!empty($allDpEntries)) {
+                    foreach (array_chunk($allDpEntries, 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsRctD = @odbc_exec($conn, "
+                            SELECT
+                                R2.\"DocEntry\"  AS \"TargetEntry\",
+                                R2.\"SumApplied\" AS \"SumApplied\",
+                                P.\"DocEntry\"   AS \"RctEntry\",
+                                P.\"DocNum\"     AS \"RctNum\",
+                                TO_VARCHAR(P.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                                IFNULL(P.\"TransId\", 0)   AS \"TransId\",
+                                IFNULL(P.\"CashSum\", 0)   AS \"CashSum\",
+                                IFNULL(P.\"TrsfrSum\", 0)  AS \"TrsfrSum\",
+                                IFNULL(P.\"CheckSum\", 0)  AS \"CheckSum\",
+                                IFNULL(P.\"CreditSum\", 0) AS \"CreditSum\",
+                                IFNULL(P.\"BoeSum\", 0)    AS \"BoeSum\",
+                                IFNULL(P.\"PayMth\", '')   AS \"PayMth\"
+                            FROM \"RCT2\" R2
+                            INNER JOIN \"ORCT\" P ON P.\"DocEntry\" = R2.\"DocNum\"
+                            WHERE R2.\"InvType\" = 203
+                              AND R2.\"DocEntry\" IN ({$inList})
+                              AND IFNULL(P.\"Canceled\", 'N') = 'N'
+                        ");
+                        if ($rsRctD) {
+                            while ($r = odbc_fetch_array($rsRctD)) {
+                                $dp   = (int) $r['TargetEntry'];
+                                $rct  = (int) $r['RctEntry'];
+                                $item = [
+                                    'rctEntry'   => $rct,
+                                    'rctNum'     => (int) $r['RctNum'],
+                                    'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                    'sumApplied' => (float) ($r['SumApplied'] ?? 0),
+                                    'transId'    => (int) ($r['TransId'] ?? 0),
+                                    'methods'    => $this->resolveOrctPaymentMethods($r),
+                                    'isAdvance'  => true,
+                                ];
+                                $dpPayments[$dp][$rct] = $item;
+                                $allOrcts[$rct]        = $item;
+                            }
+                            odbc_free_result($rsRctD);
+                        }
+                    }
+                }
+
+                // -------------------------------------------------------------
+                // PASO 4: Conciliación interna (OITR / ITR1) para Facturas (13) y Anticipos (203)
+                // También recupera Pagos a Cuenta (ORCT SrcObjTyp=24) aplicados por reconciliación manual
+                // -------------------------------------------------------------
+                $docRecons       = []; // "13:invEntry" o "203:dpEntry" => ['reconNums' => [...], 'maxDate' => 'YYYY-MM-DD']
+                $reconToTargets  = []; // reconNum => [['type' => 13|203, 'entry' => int], ...]
+
+                foreach ([13 => $allInvEntries, 203 => $allDpEntries] as $srcType => $docList) {
+                    if (empty($docList)) {
+                        continue;
+                    }
+                    foreach (array_chunk($docList, 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsRec  = @odbc_exec($conn, "
+                            SELECT DISTINCT
+                                I1.\"SrcObjAbs\" AS \"TargetEntry\",
+                                R.\"ReconNum\",
+                                TO_VARCHAR(R.\"ReconDate\", 'YYYY-MM-DD') AS \"ReconDate\"
+                            FROM \"ITR1\" I1
+                            INNER JOIN \"OITR\" R ON R.\"ReconNum\" = I1.\"ReconNum\"
+                            WHERE I1.\"SrcObjTyp\" = '{$srcType}'
+                              AND I1.\"SrcObjAbs\" IN ({$inList})
+                              AND IFNULL(R.\"Canceled\", 'N') = 'N'
+                        ");
+                        if ($rsRec) {
+                            while ($r = odbc_fetch_array($rsRec)) {
+                                $tEnt   = (int) $r['TargetEntry'];
+                                $recNum = (int) $r['ReconNum'];
+                                $recDt  = trim((string) ($r['ReconDate'] ?? ''));
+                                $k      = "{$srcType}:{$tEnt}";
+
+                                if (!isset($docRecons[$k])) {
+                                    $docRecons[$k] = ['reconNums' => [], 'maxDate' => ''];
+                                }
+                                $docRecons[$k]['reconNums'][$recNum] = true;
+                                if ($recDt !== '' && $recDt > $docRecons[$k]['maxDate']) {
+                                    $docRecons[$k]['maxDate'] = $recDt;
+                                }
+                                $reconToTargets[$recNum][] = ['type' => $srcType, 'entry' => $tEnt];
+                            }
+                            odbc_free_result($rsRec);
+                        }
+                    }
+                }
+
+                // Buscar contrapartidas ORCT (SrcObjTyp = '24') en las reconciliaciones encontradas (pagos a cuenta / anticipos en cuenta)
+                $allReconNums = array_keys($reconToTargets);
+                if (!empty($allReconNums)) {
+                    foreach (array_chunk($allReconNums, 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsRecP = @odbc_exec($conn, "
+                            SELECT DISTINCT
+                                I1.\"ReconNum\",
+                                I1.\"ReconSum\",
+                                P.\"DocEntry\"   AS \"RctEntry\",
+                                P.\"DocNum\"     AS \"RctNum\",
+                                TO_VARCHAR(P.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                                IFNULL(P.\"TransId\", 0)   AS \"TransId\",
+                                IFNULL(P.\"CashSum\", 0)   AS \"CashSum\",
+                                IFNULL(P.\"TrsfrSum\", 0)  AS \"TrsfrSum\",
+                                IFNULL(P.\"CheckSum\", 0)  AS \"CheckSum\",
+                                IFNULL(P.\"CreditSum\", 0) AS \"CreditSum\",
+                                IFNULL(P.\"BoeSum\", 0)    AS \"BoeSum\",
+                                IFNULL(P.\"PayMth\", '')   AS \"PayMth\",
+                                IFNULL(P.\"NoDocSum\", 0)  AS \"NoDocSum\"
+                            FROM \"ITR1\" I1
+                            INNER JOIN \"ORCT\" P ON P.\"DocEntry\" = I1.\"SrcObjAbs\"
+                            WHERE I1.\"ReconNum\" IN ({$inList})
+                              AND I1.\"SrcObjTyp\" = '24'
+                              AND IFNULL(P.\"Canceled\", 'N') = 'N'
+                        ");
+                        if ($rsRecP) {
+                            while ($r = odbc_fetch_array($rsRecP)) {
+                                $recNum   = (int) $r['ReconNum'];
+                                $rct      = (int) $r['RctEntry'];
+                                $onAcct   = ((float) ($r['NoDocSum'] ?? 0)) > 0.0001;
+                                $itemBase = [
+                                    'rctEntry'   => $rct,
+                                    'rctNum'     => (int) $r['RctNum'],
+                                    'docDate'    => trim((string) ($r['DocDate'] ?? '')),
+                                    'sumApplied' => (float) ($r['ReconSum'] ?? 0),
+                                    'transId'    => (int) ($r['TransId'] ?? 0),
+                                    'methods'    => $this->resolveOrctPaymentMethods($r),
+                                    'isAdvance'  => $onAcct,
+                                ];
+                                $allOrcts[$rct] = $itemBase;
+
+                                foreach (($reconToTargets[$recNum] ?? []) as $tgt) {
+                                    if ($tgt['type'] === 13 && !isset($invPayments[$tgt['entry']][$rct])) {
+                                        $invPayments[$tgt['entry']][$rct] = $itemBase;
+                                    } elseif ($tgt['type'] === 203 && !isset($dpPayments[$tgt['entry']][$rct])) {
+                                        $itemAdv = $itemBase;
+                                        $itemAdv['isAdvance'] = true;
+                                        $dpPayments[$tgt['entry']][$rct] = $itemAdv;
+                                    }
+                                }
+                            }
+                            odbc_free_result($rsRecP);
+                        }
+                    }
+                }
+
+                // -------------------------------------------------------------
+                // PASO 5: Conciliación bancaria / externa de los pagos (JDT1.ExtrMatch > 0)
+                // -------------------------------------------------------------
+                $transIdsToCheck = [];
+                foreach ($allOrcts as $p) {
+                    if (!empty($p['transId'])) {
+                        $transIdsToCheck[(int) $p['transId']] = true;
+                    }
+                }
+
+                $transBankRec = []; // transId => bool (true si tiene línea contable/banco con ExtrMatch > 0)
+                if (!empty($transIdsToCheck)) {
+                    foreach (array_chunk(array_keys($transIdsToCheck), 250) as $chunk) {
+                        $inList = implode(',', $chunk);
+                        $rsJdt  = @odbc_exec($conn, "
+                            SELECT
+                                J.\"TransId\",
+                                MAX(CASE WHEN IFNULL(J.\"ExtrMatch\", 0) > 0 THEN 1 ELSE 0 END) AS \"HasBankRec\"
+                            FROM \"JDT1\" J
+                            WHERE J.\"TransId\" IN ({$inList})
+                              AND J.\"Account\" = J.\"ShortName\"
+                              AND IFNULL(J.\"Debit\", 0) > 0
+                            GROUP BY J.\"TransId\"
+                        ");
+                        if ($rsJdt) {
+                            while ($r = odbc_fetch_array($rsJdt)) {
+                                $transBankRec[(int) $r['TransId']] = ((int) ($r['HasBankRec'] ?? 0)) === 1;
+                            }
+                            odbc_free_result($rsJdt);
+                        }
+                    }
+                }
+
+                // -------------------------------------------------------------
+                // PASO 6: Consolidar estado final por cada entrega
+                // -------------------------------------------------------------
+                foreach ($idxToDln as $rowIdx => $dlnEntry) {
+                    $invIds = array_keys($dlnToInvEntries[$dlnEntry] ?? []);
+                    $ovIds  = array_keys($dlnToOvEntries[$dlnEntry] ?? []);
+
+                    // Reunir anticipos de las facturas (INV9) + anticipos de la OV origen (DPI1)
+                    $dpIdsMap = [];
+                    foreach ($invIds as $invId) {
+                        foreach (array_keys($invToDpEntries[$invId] ?? []) as $dpId) {
+                            $dpIdsMap[$dpId] = true;
+                        }
+                    }
+                    foreach ($ovIds as $ovId) {
+                        foreach (array_keys($ovToDpEntries[$ovId] ?? []) as $dpId) {
+                            $dpIdsMap[$dpId] = true;
+                        }
+                    }
+                    $dpIds = array_keys($dpIdsMap);
+
+                    $invDocLabels  = [];
+                    $payDocLabels  = [];
+                    $methodsSet    = [];
+                    $paymentDates  = [];
+                    $reconNumsSet  = [];
+                    $reconDates    = [];
+                    $bankRecFlags  = [];
+
+                    $hasDirectPay  = false;
+                    $hasAdvancePay = false;
+                    $paidTotal     = 0.0;
+                    $invTotalGross = 0.0;
+                    $invOpenTotal  = 0.0;
+                    $reconciledCnt = 0;
+                    $reconcilable  = 0;
+
+                    foreach ($invIds as $invId) {
+                        $inv = $invoices[$invId] ?? null;
+                        if (!$inv) {
+                            continue;
+                        }
+                        $pref           = $inv['isIns'] === 'Y' ? 'Res ' : 'Fac ';
+                        $invDocLabels[] = $pref . ($inv['seriesName'] !== '' ? ($inv['seriesName'] . '-') : '#') . $inv['docNum'];
+
+                        $openAmt        = max(0.0, $inv['docTotal'] - $inv['paidToDate']);
+                        $invTotalGross += ($inv['docTotal'] + $inv['dpmGross']);
+                        $invOpenTotal  += $openAmt;
+                        $paidTotal     += ($inv['paidToDate'] + $inv['dpmGross']);
+
+                        if ($inv['dpmGross'] > 0.0001) {
+                            $hasAdvancePay = true;
+                        }
+
+                        if (!empty($invPayments[$invId])) {
+                            foreach ($invPayments[$invId] as $p) {
+                                if ($p['isAdvance']) {
+                                    $hasAdvancePay  = true;
+                                    $payDocLabels['PA-' . $p['rctNum']] = 'Pag.Cta #' . $p['rctNum'];
+                                } else {
+                                    $hasDirectPay   = true;
+                                    $payDocLabels['P-' . $p['rctNum']]  = 'Pago #' . $p['rctNum'];
+                                }
+                                foreach ($p['methods'] as $m) {
+                                    $methodsSet[$m] = true;
+                                }
+                                if ($p['docDate'] !== '') {
+                                    $paymentDates[] = $p['docDate'];
+                                }
+                                if (!empty($p['transId']) && array_key_exists($p['transId'], $transBankRec)) {
+                                    $bankRecFlags[] = $transBankRec[$p['transId']];
+                                }
+                            }
+                        }
+
+                        if ($inv['paidToDate'] > 0.0001 || $inv['dpmGross'] > 0.0001 || $inv['docStatus'] === 'C') {
+                            $reconcilable++;
+                            $rk = "13:{$invId}";
+                            if (!empty($docRecons[$rk])) {
+                                $reconciledCnt++;
+                                foreach (array_keys($docRecons[$rk]['reconNums']) as $rn) {
+                                    $reconNumsSet[$rn] = true;
+                                }
+                                if ($docRecons[$rk]['maxDate'] !== '') {
+                                    $reconDates[] = $docRecons[$rk]['maxDate'];
+                                }
+                            }
+                        }
+                    }
+
+                    // Procesar Anticipos (ODPI) y sus pagos
+                    $dpPaidOnly = 0.0;
+                    foreach ($dpIds as $dpId) {
+                        $dp = $downPayments[$dpId] ?? null;
+                        if (!$dp) {
+                            continue;
+                        }
+                        if ($dp['paidToDate'] > 0.0001 || !empty($dpPayments[$dpId])) {
+                            $hasAdvancePay = true;
+                            $dpPaidOnly   += $dp['paidToDate'];
+                            $payDocLabels['A-' . $dp['docNum']] = 'Ant #' . $dp['docNum'];
+
+                            if (!empty($dpPayments[$dpId])) {
+                                foreach ($dpPayments[$dpId] as $p) {
+                                    $payDocLabels['P-' . $p['rctNum']] = 'Pago #' . $p['rctNum'];
+                                    foreach ($p['methods'] as $m) {
+                                        $methodsSet[$m] = true;
+                                    }
+                                    if ($p['docDate'] !== '') {
+                                        $paymentDates[] = $p['docDate'];
+                                    }
+                                    if (!empty($p['transId']) && array_key_exists($p['transId'], $transBankRec)) {
+                                        $bankRecFlags[] = $transBankRec[$p['transId']];
+                                    }
+                                }
+                            } elseif ($dp['docDate'] !== '') {
+                                $paymentDates[] = $dp['docDate'];
+                            }
+
+                            $reconcilable++;
+                            $rk = "203:{$dpId}";
+                            if (!empty($docRecons[$rk])) {
+                                $reconciledCnt++;
+                                foreach (array_keys($docRecons[$rk]['reconNums']) as $rn) {
+                                    $reconNumsSet[$rn] = true;
+                                }
+                                if ($docRecons[$rk]['maxDate'] !== '') {
+                                    $reconDates[] = $docRecons[$rk]['maxDate'];
+                                }
+                            }
+                        }
+                    }
+
+                    // Determinar estatus de pago de la entrega
+                    $deliveryTotal = (float) ($rows[$rowIdx]['total'] ?? 0);
+                    $payStatus     = 'UNPAID';
+                    $payStatusLbl  = 'Pendiente';
+
+                    if (!empty($invIds)) {
+                        if ($invOpenTotal <= 0.01 && ($paidTotal > 0.0001 || $reconciledCnt > 0)) {
+                            $payStatus    = 'PAID';
+                            $payStatusLbl = 'Pagada';
+                        } elseif ($paidTotal > 0.0001) {
+                            $payStatus    = 'PARTIAL';
+                            $payStatusLbl = 'Parcial';
+                        } elseif ($dpPaidOnly > 0.0001) {
+                            $paidTotal    = $dpPaidOnly;
+                            $payStatus    = ($deliveryTotal > 0 && $dpPaidOnly >= ($deliveryTotal - 0.01)) ? 'PAID' : 'PARTIAL';
+                            $payStatusLbl = $payStatus === 'PAID' ? 'Pagada' : 'Parcial';
+                        }
+                    } elseif ($dpPaidOnly > 0.0001) {
+                        // Entrega aún sin factura pero cubierta por Anticipo pagado en la OV
+                        $paidTotal    = $dpPaidOnly;
+                        $payStatus    = ($deliveryTotal > 0 && $dpPaidOnly >= ($deliveryTotal - 0.01)) ? 'PAID' : 'PARTIAL';
+                        $payStatusLbl = $payStatus === 'PAID' ? 'Pagada' : 'Parcial';
+                    }
+
+                    // Origen del pago
+                    $paySource    = 'NONE';
+                    $paySourceLbl = '';
+                    if ($payStatus !== 'UNPAID') {
+                        if ($hasDirectPay && $hasAdvancePay) {
+                            $paySource    = 'PAGO_ANTICIPO';
+                            $paySourceLbl = 'Pago + Anticipo';
+                        } elseif ($hasAdvancePay) {
+                            $paySource    = 'ANTICIPO';
+                            $paySourceLbl = 'Anticipo';
+                        } elseif ($hasDirectPay) {
+                            $paySource    = 'PAGO';
+                            $paySourceLbl = 'Pago Cliente';
+                        } else {
+                            $paySource    = 'CONCILIACION';
+                            $paySourceLbl = 'Conciliación / NC';
+                        }
+                    }
+
+                    // Conciliación interna y bancaria
+                    $recStatus = 'NA';
+                    $recLabel  = '-';
+                    if ($payStatus !== 'UNPAID') {
+                        if ($reconciledCnt > 0 && $reconciledCnt >= $reconcilable) {
+                            $recStatus = 'SI';
+                            $recLabel  = 'Conciliado';
+                        } elseif ($reconciledCnt > 0) {
+                            $recStatus = 'PARCIAL';
+                            $recLabel  = 'Parcial';
+                        } else {
+                            $recStatus = 'NO';
+                            $recLabel  = 'Sin conciliar';
+                        }
+                    }
+
+                    $bankRec = null;
+                    if (!empty($bankRecFlags)) {
+                        $bankRec = !in_array(false, $bankRecFlags, true);
+                    }
+
+                    $latestPayDate = '';
+                    if (!empty($paymentDates)) {
+                        rsort($paymentDates);
+                        $latestPayDate = $paymentDates[0];
+                    }
+
+                    $latestRecDate = '';
+                    if (!empty($reconDates)) {
+                        rsort($reconDates);
+                        $latestRecDate = $reconDates[0];
+                    }
+
+                    $rows[$rowIdx]['paymentStatus']      = $payStatus;
+                    $rows[$rowIdx]['paymentStatusLabel'] = $payStatusLbl;
+                    $rows[$rowIdx]['paymentSource']      = $paySource;
+                    $rows[$rowIdx]['paymentSourceLabel'] = $paySourceLbl;
+                    $rows[$rowIdx]['paymentMethod']      = implode(' / ', array_keys($methodsSet));
+                    $rows[$rowIdx]['paymentDate']        = $latestPayDate;
+                    $rows[$rowIdx]['paymentDocs']        = implode(', ', array_values($payDocLabels));
+                    $rows[$rowIdx]['invoiceDocs']        = implode(', ', array_unique($invDocLabels));
+                    $rows[$rowIdx]['paidAmount']         = round($paidTotal, 2);
+                    $rows[$rowIdx]['reconciledStatus']   = $recStatus;
+                    $rows[$rowIdx]['reconciledLabel']    = $recLabel;
+                    $rows[$rowIdx]['reconciledDate']     = $latestRecDate;
+                    $rows[$rowIdx]['reconciledNum']      = implode(', ', array_keys($reconNumsSet));
+                    $rows[$rowIdx]['bankReconciled']     = $bankRec;
+                }
+            } catch (Throwable $e) {
+                log_message('warning', "DeliveriesSAPController::attachPaymentInfoBatch (Emp {$empId}) -> " . $e->getMessage());
+            } finally {
+                if ($conn) {
+                    @odbc_close($conn);
+                }
+            }
+        }
+
+        return $rows;
+    }
+
+    // =========================================================================
     // 3. FORMULARIOS: NUEVA ENTREGA, EDITAR Y CONSULTA HISTÓRICA SAP
     // =========================================================================
 
-    public function newDelivery() {
+    public function newDelivery()
+    {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $uid = (int) user()->id;
-        $empresas = $this->getAuthorizedEmpresas($uid);
+        $uid        = (int) user()->id;
+        $empresas   = $this->getAuthorizedEmpresas($uid);
         $defaultEmp = !empty($empresas[0]['id']) ? (int) $empresas[0]['id'] : 0;
-        $today = date('Y-m-d');
+        $today      = date('Y-m-d');
 
         $delivery = [
-            'id' => 0,
-            'UUID' => '',
-            'idEmpresa' => $defaultEmp,
-            'idSucursal' => 0,
-            'bplIdSAP' => 0,
-            'deliveryType' => 'GENERAL',
-            'sapObjType' => 15,
-            'seriesSAP' => 0,
-            'seriesName' => '',
-            'codigo' => 0,
-            'folioInterno' => '0',
-            'tipoVenta' => 'C',
-            'whsCode' => '',
-            'idPriceList' => 0,
-            'namePriceList' => '',
-            'idVendedor' => $uid,
-            'nombreVendedor' => trim((string) ((user()->firstname ?? '') . ' ' . (user()->lastname ?? ''))) ?: (string) user()->username,
-            'slpCodeSAP' => '',
-            'ownerCodeSAP' => '',
-            'cardCode' => '',
-            'cardName' => '',
-            'rfc' => '',
-            'cntctCode' => '',
-            'numAtCard' => '',
-            'moneda' => 'MXP',
-            'tipoCambio' => 1.000000,
-            'fecha' => $today,
-            'fechaEntrega' => $today,
-            'fechaDocumento' => $today,
-            'horaSalida' => date('Hi'),
-            'proyecto' => '',
-            'payToCode' => '',
-            'shipToCode' => '',
-            'activoF' => '',
-            'nombreOlla' => '',
-            'chofer' => '',
-            'nombreChofer' => '',
-            'bomba' => '',
-            'empBomba' => '',
-            'empBombaName' => '',
-            'autorizador' => '',
+            'id'                => 0,
+            'UUID'              => '',
+            'idEmpresa'         => $defaultEmp,
+            'idSucursal'        => 0,
+            'bplIdSAP'          => 0,
+            'deliveryType'      => 'GENERAL',
+            'sapObjType'        => 15,
+            'seriesSAP'         => 0,
+            'seriesName'        => '',
+            'codigo'            => 0,
+            'folioInterno'      => '0',
+            'tipoVenta'         => 'C',
+            'whsCode'           => '',
+            'idPriceList'       => 0,
+            'namePriceList'     => '',
+            'idVendedor'        => $uid,
+            'nombreVendedor'    => trim((string) ((user()->firstname ?? '') . ' ' . (user()->lastname ?? ''))) ?: (string) user()->username,
+            'slpCodeSAP'        => '',
+            'ownerCodeSAP'      => '',
+            'cardCode'          => '',
+            'cardName'          => '',
+            'rfc'               => '',
+            'cntctCode'         => '',
+            'numAtCard'         => '',
+            'moneda'            => 'MXP',
+            'tipoCambio'        => 1.000000,
+            'fecha'             => $today,
+            'fechaEntrega'      => $today,
+            'fechaDocumento'    => $today,
+            'horaSalida'        => date('Hi'),
+            'proyecto'          => '',
+            'payToCode'         => '',
+            'shipToCode'        => '',
+            'activoF'           => '',
+            'nombreOlla'        => '',
+            'chofer'            => '',
+            'nombreChofer'      => '',
+            'bomba'             => '',
+            'empBomba'          => '',
+            'empBombaName'      => '',
+            'autorizador'       => '',
             'nombreAutorizador' => '',
-            'authorized' => 'U',
-            'placa' => '',
-            'vehiculo' => '',
-            'conductor' => '',
-            'reveni' => '',
-            'gravaMM' => '',
-            'resistencia' => '',
-            'quantityC' => '',
-            'aceptaDesv' => 'N',
-            'cancelarFlag' => 'N',
-            'docEntryOF' => '',
-            'docNumOF' => '',
-            'ofStatus' => '',
-            'jsonVales' => '[]',
-            'vale' => '',
-            'valeUsado' => '',
-            'docEntryOV' => '',
-            'baseType' => '',
-            'baseEntry' => '',
-            'baseDocNum' => '',
-            'porcIva' => 16.00,
-            'descuentoPrcnt' => 0.0000,
-            'descuentoSum' => 0.00,
-            'neto' => 0.00,
-            'impuesto' => 0.00,
-            'total' => 0.00,
-            'observaciones' => '',
-            'productos' => '[]',
-            'numImpresion' => 0,
-            'status' => 'BOR',
-            'sapSynced' => 0,
-            'sapDocEntry' => 0,
-            'sapDocNum' => 0,
+            'authorized'        => 'U',
+            'placa'             => '',
+            'vehiculo'          => '',
+            'conductor'         => '',
+            'reveni'            => '',
+            'gravaMM'           => '',
+            'resistencia'       => '',
+            'quantityC'         => '',
+            'aceptaDesv'        => 'N',
+            'cancelarFlag'      => 'N',
+            'docEntryOF'        => '',
+            'docNumOF'          => '',
+            'ofStatus'          => '',
+            'jsonVales'         => '[]',
+            'vale'              => '',
+            'valeUsado'         => '',
+            'docEntryOV'        => '',
+            'baseType'          => '',
+            'baseEntry'         => '',
+            'baseDocNum'        => '',
+            'porcIva'           => 16.00,
+            'descuentoPrcnt'    => 0.0000,
+            'descuentoSum'      => 0.00,
+            'neto'              => 0.00,
+            'impuesto'          => 0.00,
+            'total'             => 0.00,
+            'observaciones'     => '',
+            'productos'         => '[]',
+            'numImpresion'      => 0,
+            'status'            => 'BOR',
+            'sapSynced'         => 0,
+            'sapDocEntry'       => 0,
+            'sapDocNum'         => 0,
         ];
 
         return view('julio101290\boilerplateservicelayer\Views\newDeliverySAP', [
-            'title' => 'Nueva Entrega de Mercancía SAP',
-            'delivery' => $delivery,
-            'empresas' => $empresas,
+            'title'          => 'Nueva Entrega de Mercancía SAP',
+            'delivery'       => $delivery,
+            'empresas'       => $empresas,
             'nombreSucursal' => '',
-            'isReadOnly' => false,
-            'canProduction' => has_permission('deliveriesSAP-production') || in_groups('super-admin'),
-            'canVouchers' => has_permission('deliveriesSAP-vouchers') || in_groups('super-admin'),
-            'canSendSap' => has_permission('deliveriesSAP-send-sap') || in_groups('super-admin'),
-            'canReprint' => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
+            'isReadOnly'     => false,
+            'canProduction'  => has_permission('deliveriesSAP-production') || in_groups('super-admin'),
+            'canVouchers'    => has_permission('deliveriesSAP-vouchers') || in_groups('super-admin'),
+            'canSendSap'     => has_permission('deliveriesSAP-send-sap') || in_groups('super-admin'),
+            'canReprint'     => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
         ]);
     }
 
-    public function editDelivery(string $uuid) {
+    public function editDelivery(string $uuid)
+    {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $uid = (int) user()->id;
-        $empresas = $this->getAuthorizedEmpresas($uid);
+        $uid        = (int) user()->id;
+        $empresas   = $this->getAuthorizedEmpresas($uid);
         $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
 
         $delivery = $this->deliveriesModel
-                ->whereIn('idEmpresa', $empresasID)
-                ->where('UUID', $uuid)
-                ->first();
+            ->whereIn('idEmpresa', $empresasID)
+            ->where('UUID', $uuid)
+            ->first();
 
         if (!$delivery) {
             return redirect()->to(base_url('admin/deliveriesSAP'))->with('error', 'Entrega no encontrada o sin acceso.');
@@ -1104,37 +1967,38 @@ class DeliveriesSAPController extends BaseController {
 
         $canViewAll = has_permission('deliveriesSAP-view-all') || in_groups('super-admin');
         if (
-                !$canViewAll &&
-                (int) $delivery['idVendedor'] !== $uid &&
-                (int) ($delivery['created_by'] ?? 0) !== $uid
+            !$canViewAll &&
+            (int) $delivery['idVendedor'] !== $uid &&
+            (int) ($delivery['created_by'] ?? 0) !== $uid
         ) {
             return redirect()->to(base_url('admin/deliveriesSAP'))->with('error', 'No tienes permiso para ver esta entrega.');
         }
 
-        $sucursal = !empty($delivery['idSucursal']) ? $this->sucursales->find((int) $delivery['idSucursal']) : null;
+        $sucursal       = !empty($delivery['idSucursal']) ? $this->sucursales->find((int) $delivery['idSucursal']) : null;
         $nombreSucursal = $sucursal ? trim((string) (($sucursal['key'] ?? '') . ' ' . ($sucursal['name'] ?? ''))) : '';
 
         return view('julio101290\boilerplateservicelayer\Views\newDeliverySAP', [
-            'title' => 'Entrega SAP #' . ($delivery['sapDocNum'] ?: $delivery['codigo']),
-            'delivery' => $delivery,
-            'empresas' => $empresas,
+            'title'          => 'Entrega SAP #' . ($delivery['sapDocNum'] ?: $delivery['codigo']),
+            'delivery'       => $delivery,
+            'empresas'       => $empresas,
             'nombreSucursal' => $nombreSucursal,
-            'isReadOnly' => ((int) ($delivery['sapSynced'] ?? 0) === 1),
-            'canProduction' => has_permission('deliveriesSAP-production') || in_groups('super-admin'),
-            'canVouchers' => has_permission('deliveriesSAP-vouchers') || in_groups('super-admin'),
-            'canSendSap' => has_permission('deliveriesSAP-send-sap') || in_groups('super-admin'),
-            'canReprint' => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
+            'isReadOnly'     => ((int) ($delivery['sapSynced'] ?? 0) === 1),
+            'canProduction'  => has_permission('deliveriesSAP-production') || in_groups('super-admin'),
+            'canVouchers'    => has_permission('deliveriesSAP-vouchers') || in_groups('super-admin'),
+            'canSendSap'     => has_permission('deliveriesSAP-send-sap') || in_groups('super-admin'),
+            'canReprint'     => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
         ]);
     }
 
-    public function viewSapDelivery(int $idEmpresa, int $docEntry) {
+    public function viewSapDelivery(int $idEmpresa, int $docEntry)
+    {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
         }
 
-        $uid = (int) user()->id;
-        $empresas = $this->getAuthorizedEmpresas($uid);
+        $uid        = (int) user()->id;
+        $empresas   = $this->getAuthorizedEmpresas($uid);
         $empresasID = count($empresas) === 0 ? [0] : array_map('intval', array_column($empresas, 'id'));
 
         if (!in_array($idEmpresa, $empresasID, true) || $docEntry <= 0) {
@@ -1142,10 +2006,10 @@ class DeliveriesSAPController extends BaseController {
         }
 
         $existing = $this->deliveriesModel
-                ->where('idEmpresa', $idEmpresa)
-                ->where('sapSynced', 1)
-                ->where('sapDocEntry', $docEntry)
-                ->first();
+            ->where('idEmpresa', $idEmpresa)
+            ->where('sapSynced', 1)
+            ->where('sapDocEntry', $docEntry)
+            ->first();
         if ($existing && !empty($existing['UUID'])) {
             return redirect()->to(base_url('admin/deliveriesSAP/edit/' . $existing['UUID']));
         }
@@ -1157,25 +2021,26 @@ class DeliveriesSAPController extends BaseController {
         }
 
         $authBpls = $this->getAuthorizedBplIds($uid, $idEmpresa);
-        $docBpl = (int) ($snap['delivery']['bplIdSAP'] ?? 0);
+        $docBpl   = (int) ($snap['delivery']['bplIdSAP'] ?? 0);
         if ($docBpl > 0 && !in_array($docBpl, $authBpls, true)) {
             return redirect()->to(base_url('admin/deliveriesSAP'))->with('error', 'No tienes acceso autorizado a la sucursal de esta entrega SAP.');
         }
 
         return view('julio101290\boilerplateservicelayer\Views\newDeliverySAP', [
-            'title' => 'Entrega SAP #' . $snap['delivery']['sapDocNum'] . ' (Origen SAP)',
-            'delivery' => $snap['delivery'],
-            'empresas' => $empresas,
+            'title'          => 'Entrega SAP #' . $snap['delivery']['sapDocNum'] . ' (Origen SAP)',
+            'delivery'       => $snap['delivery'],
+            'empresas'       => $empresas,
             'nombreSucursal' => $snap['nombreSucursal'],
-            'isReadOnly' => true,
-            'canProduction' => false,
-            'canVouchers' => true,
-            'canSendSap' => false,
-            'canReprint' => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
+            'isReadOnly'     => true,
+            'canProduction'  => false,
+            'canVouchers'    => true,
+            'canSendSap'     => false,
+            'canReprint'     => has_permission('deliveriesSAP-reprint') || in_groups('super-admin'),
         ]);
     }
 
-    protected function loadDeliverySnapshotFromSAP(int $idEmpresa, int $docEntry): array {
+    protected function loadDeliverySnapshotFromSAP(int $idEmpresa, int $docEntry): array
+    {
         $conn = $this->connectODBC($idEmpresa);
         try {
             $sqlHdr = "
@@ -1239,7 +2104,7 @@ class DeliveriesSAPController extends BaseController {
             ";
 
             $rsH = odbc_exec($conn, $sqlHdr);
-            $rH = $rsH ? odbc_fetch_array($rsH) : null;
+            $rH  = $rsH ? odbc_fetch_array($rsH) : null;
             if ($rsH) {
                 odbc_free_result($rsH);
             }
@@ -1247,11 +2112,11 @@ class DeliveriesSAPController extends BaseController {
                 throw new Exception("No se encontró la Entrega DocEntry {$docEntry} en SAP (ODLN).");
             }
 
-            $lines = [];
+            $lines    = [];
             $baseType = 0;
-            $baseEnt = 0;
-            $baseNum = '';
-            $rsL = odbc_exec($conn, "
+            $baseEnt  = 0;
+            $baseNum  = '';
+            $rsL      = odbc_exec($conn, "
                 SELECT
                     L.\"LineNum\", L.\"ItemCode\", IFNULL(L.\"Dscription\", '') AS \"Dscription\",
                     IFNULL(L.\"Quantity\", 0) AS \"Quantity\",
@@ -1283,31 +2148,31 @@ class DeliveriesSAPController extends BaseController {
                     $bt = (int) ($rl['BaseType'] ?? -1);
                     if ($baseType === 0 && in_array($bt, [17, 13, 23], true)) {
                         $baseType = $bt;
-                        $baseEnt = (int) ($rl['BaseEntry'] ?? 0);
-                        $baseNum = trim($this->toUtf8($rl['BaseRef'] ?? ''));
+                        $baseEnt  = (int) ($rl['BaseEntry'] ?? 0);
+                        $baseNum  = trim($this->toUtf8($rl['BaseRef'] ?? ''));
                     }
                     $grp = (int) ($rl['ItmsGrpCod'] ?? 0);
                     $lines[] = [
-                        'clave' => trim($this->toUtf8($rl['ItemCode'] ?? '')),
+                        'clave'       => trim($this->toUtf8($rl['ItemCode'] ?? '')),
                         'descripcion' => trim($this->toUtf8($rl['Dscription'] ?? '')),
-                        'uom' => trim($this->toUtf8($rl['Uom'] ?? 'PZA')),
-                        'whsCode' => trim($this->toUtf8($rl['WhsCode'] ?? '')),
-                        'cantidad' => round((float) ($rl['Quantity'] ?? 0), 4),
-                        'precio' => round((float) ($rl['Price'] ?? 0), 4),
-                        'descuento' => round((float) ($rl['DiscPrcnt'] ?? 0), 4),
-                        'taxCode' => trim($this->toUtf8($rl['TaxCode'] ?? '')),
-                        'taxRate' => (float) ($rl['VatPrcnt'] ?? 16),
-                        'proyecto' => trim($this->toUtf8($rl['Project'] ?? '')),
-                        'ocrCode' => trim($this->toUtf8($rl['OcrCode'] ?? '')),
-                        'ocrCode2' => trim($this->toUtf8($rl['OcrCode2'] ?? '')),
-                        'ocrCode3' => trim($this->toUtf8($rl['OcrCode3'] ?? '')),
-                        'itmsGrpCod' => $grp,
-                        'isConcreto' => ($grp === 107 || strtoupper(trim((string) ($rl['QryGroup12'] ?? 'N'))) === 'Y'),
-                        'usesVales' => (strtoupper(trim((string) ($rl['QryGroup4'] ?? 'N'))) === 'Y'),
-                        'total' => round((float) ($rl['LineTotal'] ?? 0), 2),
-                        'baseType' => $bt > 0 ? $bt : null,
-                        'baseEntry' => (int) ($rl['BaseEntry'] ?? 0) ?: null,
-                        'baseLine' => ((int) ($rl['BaseLine'] ?? -1) >= 0) ? (int) $rl['BaseLine'] : null,
+                        'uom'         => trim($this->toUtf8($rl['Uom'] ?? 'PZA')),
+                        'whsCode'     => trim($this->toUtf8($rl['WhsCode'] ?? '')),
+                        'cantidad'    => round((float) ($rl['Quantity'] ?? 0), 4),
+                        'precio'      => round((float) ($rl['Price'] ?? 0), 4),
+                        'descuento'   => round((float) ($rl['DiscPrcnt'] ?? 0), 4),
+                        'taxCode'     => trim($this->toUtf8($rl['TaxCode'] ?? '')),
+                        'taxRate'     => (float) ($rl['VatPrcnt'] ?? 16),
+                        'proyecto'    => trim($this->toUtf8($rl['Project'] ?? '')),
+                        'ocrCode'     => trim($this->toUtf8($rl['OcrCode'] ?? '')),
+                        'ocrCode2'    => trim($this->toUtf8($rl['OcrCode2'] ?? '')),
+                        'ocrCode3'    => trim($this->toUtf8($rl['OcrCode3'] ?? '')),
+                        'itmsGrpCod'  => $grp,
+                        'isConcreto'  => ($grp === 107 || strtoupper(trim((string) ($rl['QryGroup12'] ?? 'N'))) === 'Y'),
+                        'usesVales'   => (strtoupper(trim((string) ($rl['QryGroup4'] ?? 'N'))) === 'Y'),
+                        'total'       => round((float) ($rl['LineTotal'] ?? 0), 2),
+                        'baseType'    => $bt > 0 ? $bt : null,
+                        'baseEntry'   => (int) ($rl['BaseEntry'] ?? 0) ?: null,
+                        'baseLine'    => ((int) ($rl['BaseLine'] ?? -1) >= 0) ? (int) $rl['BaseLine'] : null,
                     ];
                 }
                 odbc_free_result($rsL);
@@ -1330,18 +2195,18 @@ class DeliveriesSAPController extends BaseController {
             odbc_close($conn);
         }
 
-        $bplId = (int) ($rH['BPLId'] ?? 0);
-        $idSucursal = 0;
+        $bplId          = (int) ($rH['BPLId'] ?? 0);
+        $idSucursal     = 0;
         $nombreSucursal = trim($this->toUtf8($rH['BPLName'] ?? ''));
         if ($bplId > 0) {
             $lk = $this->linkSapBranchOffice
-                    ->where('deleted_at', null)
-                    ->where('idEmpresa', $idEmpresa)
-                    ->where('idBranchOfficeSAP', $bplId)
-                    ->first();
+                ->where('deleted_at', null)
+                ->where('idEmpresa', $idEmpresa)
+                ->where('idBranchOfficeSAP', $bplId)
+                ->first();
             if ($lk && !empty($lk['idBranchOffice'])) {
                 $idSucursal = (int) $lk['idBranchOffice'];
-                $suc = $this->sucursales->find($idSucursal);
+                $suc        = $this->sucursales->find($idSucursal);
                 if ($suc) {
                     $nombreSucursal = trim((string) (($suc['key'] ?? '') . ' ' . ($suc['name'] ?? '')));
                 }
@@ -1349,100 +2214,100 @@ class DeliveriesSAPController extends BaseController {
         }
 
         $localPrintCnt = (int) $this->deliveryLogModel->builder()
-                        ->where('sapObjType', 15)
-                        ->where('sapDocEntry', $docEntry)
-                        ->whereIn('action', ['PRINT', 'REPRINT'])
-                        ->countAllResults();
+            ->where('sapObjType', 15)
+            ->where('sapDocEntry', $docEntry)
+            ->whereIn('action', ['PRINT', 'REPRINT'])
+            ->countAllResults();
 
-        $docTotal = (float) ($rH['DocTotal'] ?? 0);
-        $vatSum = (float) ($rH['VatSum'] ?? 0);
-        $neto = round($docTotal - $vatSum, 2);
-        $docEntryOF = (int) ($rH['U_DocEntryOF'] ?? 0);
-        $canceled = strtoupper(trim((string) ($rH['CANCELED'] ?? 'N')));
-        $docSt = strtoupper(trim((string) ($rH['DocStatus'] ?? 'O')));
-        $status = $canceled === 'Y' ? 'CAN' : ($docSt === 'C' ? 'CER' : 'ABI');
+        $docTotal     = (float) ($rH['DocTotal'] ?? 0);
+        $vatSum       = (float) ($rH['VatSum'] ?? 0);
+        $neto         = round($docTotal - $vatSum, 2);
+        $docEntryOF   = (int) ($rH['U_DocEntryOF'] ?? 0);
+        $canceled     = strtoupper(trim((string) ($rH['CANCELED'] ?? 'N')));
+        $docSt        = strtoupper(trim((string) ($rH['DocStatus'] ?? 'O')));
+        $status       = $canceled === 'Y' ? 'CAN' : ($docSt === 'C' ? 'CER' : 'ABI');
         $deliveryType = $this->detectDeliveryType($lines, $docEntryOF, $valesCodes);
 
         $delivery = [
-            'id' => 0,
-            'UUID' => '',
-            'idEmpresa' => $idEmpresa,
-            'idSucursal' => $idSucursal,
-            'bplIdSAP' => $bplId,
-            'deliveryType' => $deliveryType,
-            'sapObjType' => 15,
-            'seriesSAP' => (int) ($rH['Series'] ?? 0),
-            'seriesName' => trim($this->toUtf8($rH['SeriesName'] ?? '')),
-            'codigo' => 0,
-            'folioInterno' => trim($this->toUtf8($rH['U_FolioInterno'] ?? '0')),
-            'tipoVenta' => trim($this->toUtf8($rH['U_TipoVenta'] ?? 'C')) ?: 'C',
-            'whsCode' => trim($this->toUtf8($rH['U_WhsCode'] ?? '')) ?: ($lines[0]['whsCode'] ?? ''),
-            'idPriceList' => 0,
-            'namePriceList' => trim($this->toUtf8($rH['U_ListName'] ?? '')),
-            'idVendedor' => 0,
-            'nombreVendedor' => trim($this->toUtf8($rH['CreatorName'] ?? '')),
-            'slpCodeSAP' => !empty($rH['SlpCode']) ? (int) $rH['SlpCode'] : '',
-            'ownerCodeSAP' => !empty($rH['OwnerCode']) ? (int) $rH['OwnerCode'] : '',
-            'cardCode' => trim($this->toUtf8($rH['CardCode'] ?? '')),
-            'cardName' => trim($this->toUtf8($rH['CardName'] ?? '')),
-            'rfc' => trim($this->toUtf8($rH['RFC'] ?? '')),
-            'cntctCode' => !empty($rH['CntctCode']) ? (int) $rH['CntctCode'] : '',
-            'numAtCard' => trim($this->toUtf8($rH['NumAtCard'] ?? '')),
-            'moneda' => trim($this->toUtf8($rH['DocCur'] ?? 'MXP')) ?: 'MXP',
-            'tipoCambio' => (float) ($rH['DocRate'] ?? 1) ?: 1.0,
-            'fecha' => trim((string) ($rH['DocDate'] ?? '')),
-            'fechaEntrega' => trim((string) ($rH['DocDueDate'] ?? '')),
-            'fechaDocumento' => trim((string) ($rH['TaxDate'] ?? '')),
-            'horaSalida' => !empty($rH['U_HoraSalida']) ? (string) $rH['U_HoraSalida'] : '',
-            'proyecto' => trim($this->toUtf8($rH['Project'] ?? '')),
-            'payToCode' => trim($this->toUtf8($rH['PayToCode'] ?? '')),
-            'shipToCode' => trim($this->toUtf8($rH['ShipToCode'] ?? '')),
-            'activoF' => trim($this->toUtf8($rH['U_ActivoF'] ?? '')),
-            'nombreOlla' => trim($this->toUtf8($rH['U_NombreOlla'] ?? '')),
-            'chofer' => !empty($rH['U_Chofer']) ? (int) $rH['U_Chofer'] : '',
-            'nombreChofer' => preg_replace('/\s+/', ' ', trim($this->toUtf8($rH['NombreChofer'] ?? ''))),
-            'bomba' => trim($this->toUtf8($rH['U_Bomba'] ?? '')),
-            'empBomba' => !empty($rH['U_EmpBomba']) ? (int) $rH['U_EmpBomba'] : '',
-            'empBombaName' => trim($this->toUtf8($rH['U_EmpBombaName'] ?? '')),
-            'autorizador' => !empty($rH['U_Autorizador']) ? (int) $rH['U_Autorizador'] : '',
+            'id'                => 0,
+            'UUID'              => '',
+            'idEmpresa'         => $idEmpresa,
+            'idSucursal'        => $idSucursal,
+            'bplIdSAP'          => $bplId,
+            'deliveryType'      => $deliveryType,
+            'sapObjType'        => 15,
+            'seriesSAP'         => (int) ($rH['Series'] ?? 0),
+            'seriesName'        => trim($this->toUtf8($rH['SeriesName'] ?? '')),
+            'codigo'            => 0,
+            'folioInterno'      => trim($this->toUtf8($rH['U_FolioInterno'] ?? '0')),
+            'tipoVenta'         => trim($this->toUtf8($rH['U_TipoVenta'] ?? 'C')) ?: 'C',
+            'whsCode'           => trim($this->toUtf8($rH['U_WhsCode'] ?? '')) ?: ($lines[0]['whsCode'] ?? ''),
+            'idPriceList'       => 0,
+            'namePriceList'     => trim($this->toUtf8($rH['U_ListName'] ?? '')),
+            'idVendedor'        => 0,
+            'nombreVendedor'    => trim($this->toUtf8($rH['CreatorName'] ?? '')),
+            'slpCodeSAP'        => !empty($rH['SlpCode']) ? (int) $rH['SlpCode'] : '',
+            'ownerCodeSAP'      => !empty($rH['OwnerCode']) ? (int) $rH['OwnerCode'] : '',
+            'cardCode'          => trim($this->toUtf8($rH['CardCode'] ?? '')),
+            'cardName'          => trim($this->toUtf8($rH['CardName'] ?? '')),
+            'rfc'               => trim($this->toUtf8($rH['RFC'] ?? '')),
+            'cntctCode'         => !empty($rH['CntctCode']) ? (int) $rH['CntctCode'] : '',
+            'numAtCard'         => trim($this->toUtf8($rH['NumAtCard'] ?? '')),
+            'moneda'            => trim($this->toUtf8($rH['DocCur'] ?? 'MXP')) ?: 'MXP',
+            'tipoCambio'        => (float) ($rH['DocRate'] ?? 1) ?: 1.0,
+            'fecha'             => trim((string) ($rH['DocDate'] ?? '')),
+            'fechaEntrega'      => trim((string) ($rH['DocDueDate'] ?? '')),
+            'fechaDocumento'    => trim((string) ($rH['TaxDate'] ?? '')),
+            'horaSalida'        => !empty($rH['U_HoraSalida']) ? (string) $rH['U_HoraSalida'] : '',
+            'proyecto'          => trim($this->toUtf8($rH['Project'] ?? '')),
+            'payToCode'         => trim($this->toUtf8($rH['PayToCode'] ?? '')),
+            'shipToCode'        => trim($this->toUtf8($rH['ShipToCode'] ?? '')),
+            'activoF'           => trim($this->toUtf8($rH['U_ActivoF'] ?? '')),
+            'nombreOlla'        => trim($this->toUtf8($rH['U_NombreOlla'] ?? '')),
+            'chofer'            => !empty($rH['U_Chofer']) ? (int) $rH['U_Chofer'] : '',
+            'nombreChofer'      => preg_replace('/\s+/', ' ', trim($this->toUtf8($rH['NombreChofer'] ?? ''))),
+            'bomba'             => trim($this->toUtf8($rH['U_Bomba'] ?? '')),
+            'empBomba'          => !empty($rH['U_EmpBomba']) ? (int) $rH['U_EmpBomba'] : '',
+            'empBombaName'      => trim($this->toUtf8($rH['U_EmpBombaName'] ?? '')),
+            'autorizador'       => !empty($rH['U_Autorizador']) ? (int) $rH['U_Autorizador'] : '',
             'nombreAutorizador' => trim($this->toUtf8($rH['U_NombreEmpleado'] ?? '')),
-            'authorized' => trim((string) ($rH['U_Authorized'] ?? 'U')),
-            'placa' => trim($this->toUtf8($rH['U_Placa'] ?? '')),
-            'vehiculo' => trim($this->toUtf8($rH['U_Vehiculo'] ?? '')),
-            'conductor' => trim($this->toUtf8($rH['U_Conductor'] ?? '')),
-            'reveni' => trim($this->toUtf8($rH['U_Reveni'] ?? '')),
-            'gravaMM' => trim($this->toUtf8($rH['U_GravaMM'] ?? '')),
-            'resistencia' => trim($this->toUtf8($rH['U_Resistencia'] ?? '')),
-            'quantityC' => $rH['U_QuantityC'] ?? '',
-            'aceptaDesv' => trim((string) ($rH['U_AceptaDesv'] ?? 'N')),
-            'cancelarFlag' => trim((string) ($rH['U_Cancelar'] ?? 'N')),
-            'docEntryOF' => $docEntryOF > 0 ? $docEntryOF : '',
-            'docNumOF' => (int) ($rH['OFDocNum'] ?? 0) ?: '',
-            'ofStatus' => trim((string) ($rH['OFStatus'] ?? '')),
-            'jsonVales' => json_encode($valesCodes, JSON_UNESCAPED_UNICODE),
-            'docEntryOV' => (int) ($rH['U_DocEntryOV'] ?? 0) ?: '',
-            'baseType' => $baseType ?: '',
-            'baseEntry' => $baseEnt ?: '',
-            'baseDocNum' => $baseNum,
-            'porcIva' => 16.00,
-            'descuentoPrcnt' => (float) ($rH['DiscPrcnt'] ?? 0),
-            'descuentoSum' => (float) ($rH['DiscSum'] ?? 0),
-            'neto' => $neto,
-            'impuesto' => round($vatSum, 2),
-            'total' => round($docTotal, 2),
-            'observaciones' => trim($this->toUtf8($rH['Comments'] ?? '')),
-            'productos' => json_encode($lines, JSON_UNESCAPED_UNICODE),
-            'numImpresion' => max((int) ($rH['U_NumImpresion'] ?? 0), $localPrintCnt),
-            'status' => $status,
-            'sapSynced' => 1,
-            'sapDocEntry' => $docEntry,
-            'sapDocNum' => (int) ($rH['DocNum'] ?? 0),
+            'authorized'        => trim((string) ($rH['U_Authorized'] ?? 'U')),
+            'placa'             => trim($this->toUtf8($rH['U_Placa'] ?? '')),
+            'vehiculo'          => trim($this->toUtf8($rH['U_Vehiculo'] ?? '')),
+            'conductor'         => trim($this->toUtf8($rH['U_Conductor'] ?? '')),
+            'reveni'            => trim($this->toUtf8($rH['U_Reveni'] ?? '')),
+            'gravaMM'           => trim($this->toUtf8($rH['U_GravaMM'] ?? '')),
+            'resistencia'       => trim($this->toUtf8($rH['U_Resistencia'] ?? '')),
+            'quantityC'         => $rH['U_QuantityC'] ?? '',
+            'aceptaDesv'        => trim((string) ($rH['U_AceptaDesv'] ?? 'N')),
+            'cancelarFlag'      => trim((string) ($rH['U_Cancelar'] ?? 'N')),
+            'docEntryOF'        => $docEntryOF > 0 ? $docEntryOF : '',
+            'docNumOF'          => (int) ($rH['OFDocNum'] ?? 0) ?: '',
+            'ofStatus'          => trim((string) ($rH['OFStatus'] ?? '')),
+            'jsonVales'         => json_encode($valesCodes, JSON_UNESCAPED_UNICODE),
+            'docEntryOV'        => (int) ($rH['U_DocEntryOV'] ?? 0) ?: '',
+            'baseType'          => $baseType ?: '',
+            'baseEntry'         => $baseEnt ?: '',
+            'baseDocNum'        => $baseNum,
+            'porcIva'           => 16.00,
+            'descuentoPrcnt'    => (float) ($rH['DiscPrcnt'] ?? 0),
+            'descuentoSum'      => (float) ($rH['DiscSum'] ?? 0),
+            'neto'              => $neto,
+            'impuesto'          => round($vatSum, 2),
+            'total'             => round($docTotal, 2),
+            'observaciones'     => trim($this->toUtf8($rH['Comments'] ?? '')),
+            'productos'         => json_encode($lines, JSON_UNESCAPED_UNICODE),
+            'numImpresion'      => max((int) ($rH['U_NumImpresion'] ?? 0), $localPrintCnt),
+            'status'            => $status,
+            'sapSynced'         => 1,
+            'sapDocEntry'       => $docEntry,
+            'sapDocNum'         => (int) ($rH['DocNum'] ?? 0),
         ];
 
         return [
-            'delivery' => $delivery,
-            'productos' => $lines,
-            'vales' => $valesCodes,
+            'delivery'       => $delivery,
+            'productos'      => $lines,
+            'vales'          => $valesCodes,
             'nombreSucursal' => $nombreSucursal,
         ];
     }
@@ -1451,7 +2316,8 @@ class DeliveriesSAPController extends BaseController {
     // 4. HELPERS ODBC (SOLO LECTURA) / SERVICE LAYER (ESCRITURA)
     // =========================================================================
 
-    protected function toUtf8($value): string {
+    protected function toUtf8($value): string
+    {
         if ($value === null) {
             return '';
         }
@@ -1462,7 +2328,8 @@ class DeliveriesSAPController extends BaseController {
         return $str;
     }
 
-    protected function getSapConfig(int $idEmpresa): array {
+    protected function getSapConfig(int $idEmpresa): array
+    {
         $row = null;
         if ($idEmpresa > 0 && in_array('idEmpresa', $this->serviceLayerModel->db->getFieldNames($this->serviceLayerModel->table), true)) {
             $row = $this->serviceLayerModel->where('idEmpresa', $idEmpresa)->first();
@@ -1476,13 +2343,14 @@ class DeliveriesSAPController extends BaseController {
         return $row;
     }
 
-    protected function connectODBC(int $idEmpresa) {
-        $cfg = $this->getSapConfig($idEmpresa);
+    protected function connectODBC(int $idEmpresa)
+    {
+        $cfg  = $this->getSapConfig($idEmpresa);
         $conn = @odbc_connect(
-                        (string) ($cfg['nameODBC'] ?? ''),
-                        (string) ($cfg['userODBC'] ?? ''),
-                        (string) ($cfg['passwordODBC'] ?? '')
-                );
+            (string) ($cfg['nameODBC'] ?? ''),
+            (string) ($cfg['userODBC'] ?? ''),
+            (string) ($cfg['passwordODBC'] ?? '')
+        );
 
         if (!$conn) {
             throw new Exception('Error conexión ODBC: ' . odbc_errormsg());
@@ -1498,13 +2366,14 @@ class DeliveriesSAPController extends BaseController {
         return $conn;
     }
 
-    protected function openServiceLayerSession(int $idEmpresa): array {
-        $cfg = $this->getSapConfig($idEmpresa);
-        $baseUrl = rtrim(trim((string) ($cfg['urlServiceLayer'] ?? $cfg['url'] ?? '')), '/');
+    protected function openServiceLayerSession(int $idEmpresa): array
+    {
+        $cfg       = $this->getSapConfig($idEmpresa);
+        $baseUrl   = rtrim(trim((string) ($cfg['urlServiceLayer'] ?? $cfg['url'] ?? '')), '/');
         $companyDB = trim((string) ($cfg['companyDB'] ?? ''));
-        $userName = trim((string) ($cfg['userSAP'] ?? $cfg['user'] ?? $cfg['username'] ?? ''));
-        $password = (string) ($cfg['passwordSAP'] ?? $cfg['password'] ?? '');
-        $port = trim((string) ($cfg['portServiceLayer'] ?? $cfg['port'] ?? ''));
+        $userName  = trim((string) ($cfg['userSAP'] ?? $cfg['user'] ?? $cfg['username'] ?? ''));
+        $password  = (string) ($cfg['passwordSAP'] ?? $cfg['password'] ?? '');
+        $port      = trim((string) ($cfg['portServiceLayer'] ?? $cfg['port'] ?? ''));
 
         if ($baseUrl === '' || $companyDB === '' || $userName === '') {
             throw new Exception('Configuración de SAP Service Layer incompleta.');
@@ -1521,51 +2390,52 @@ class DeliveriesSAPController extends BaseController {
 
         $ch = curl_init($baseUrl . '/Login');
         curl_setopt_array($ch, [
-            CURLOPT_POST => true,
+            CURLOPT_POST           => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_COOKIEJAR => $cookieFile,
-            CURLOPT_COOKIEFILE => $cookieFile,
-            CURLOPT_TIMEOUT => 45,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-            CURLOPT_POSTFIELDS => json_encode([
+            CURLOPT_COOKIEJAR      => $cookieFile,
+            CURLOPT_COOKIEFILE     => $cookieFile,
+            CURLOPT_TIMEOUT        => 45,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS     => json_encode([
                 'CompanyDB' => $companyDB,
-                'UserName' => $userName,
-                'Password' => $password,
+                'UserName'  => $userName,
+                'Password'  => $password,
             ]),
         ]);
 
-        $raw = curl_exec($ch);
+        $raw  = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
+        $err  = curl_error($ch);
         curl_close($ch);
 
         if ($raw === false || $code < 200 || $code >= 300) {
             @unlink($cookieFile);
             $decoded = json_decode((string) $raw, true);
-            $sapMsg = $decoded['error']['message']['value'] ?? ($err ?: "HTTP {$code}");
+            $sapMsg  = $decoded['error']['message']['value'] ?? ($err ?: "HTTP {$code}");
             throw new Exception("Error al iniciar sesión en SAP Service Layer ({$code}): {$sapMsg}");
         }
 
         return [
-            'baseUrl' => $baseUrl,
+            'baseUrl'    => $baseUrl,
             'cookieFile' => $cookieFile,
         ];
     }
 
-    protected function callServiceLayerWithSession(array $session, string $method, string $endpoint, ?array $payload = null): array {
-        $url = rtrim($session['baseUrl'], '/') . '/' . ltrim($endpoint, '/');
-        $ch = curl_init($url);
+    protected function callServiceLayerWithSession(array $session, string $method, string $endpoint, ?array $payload = null): array
+    {
+        $url  = rtrim($session['baseUrl'], '/') . '/' . ltrim($endpoint, '/');
+        $ch   = curl_init($url);
         $opts = [
-            CURLOPT_CUSTOMREQUEST => strtoupper($method),
+            CURLOPT_CUSTOMREQUEST  => strtoupper($method),
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => false,
-            CURLOPT_COOKIEFILE => $session['cookieFile'],
-            CURLOPT_COOKIEJAR => $session['cookieFile'],
-            CURLOPT_TIMEOUT => 90,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_COOKIEFILE     => $session['cookieFile'],
+            CURLOPT_COOKIEJAR      => $session['cookieFile'],
+            CURLOPT_TIMEOUT        => 90,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
         ];
 
         if ($payload !== null) {
@@ -1573,9 +2443,9 @@ class DeliveriesSAPController extends BaseController {
         }
 
         curl_setopt_array($ch, $opts);
-        $raw = curl_exec($ch);
+        $raw  = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
+        $err  = curl_error($ch);
         curl_close($ch);
 
         if ($raw === false) {
@@ -1585,27 +2455,28 @@ class DeliveriesSAPController extends BaseController {
         $decoded = json_decode($raw, true);
         if ($code < 200 || $code >= 300) {
             $sapCode = $decoded['error']['code'] ?? '';
-            $sapMsg = $decoded['error']['message']['value'] ?? ($raw ?: "HTTP {$code}");
-            $prefix = $sapCode !== '' ? "{$sapCode} - " : '';
+            $sapMsg  = $decoded['error']['message']['value'] ?? ($raw ?: "HTTP {$code}");
+            $prefix  = $sapCode !== '' ? "{$sapCode} - " : '';
             throw new Exception("SAP rechazó {$method} {$endpoint} ({$code}): {$prefix}{$sapMsg}");
         }
 
         return is_array($decoded) ? $decoded : [];
     }
 
-    protected function closeServiceLayerSession(array $session): void {
+    protected function closeServiceLayerSession(array $session): void
+    {
         if (empty($session['cookieFile'])) {
             return;
         }
         try {
             $ch = curl_init(rtrim($session['baseUrl'], '/') . '/Logout');
             curl_setopt_array($ch, [
-                CURLOPT_POST => true,
+                CURLOPT_POST           => true,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_SSL_VERIFYPEER => false,
                 CURLOPT_SSL_VERIFYHOST => false,
-                CURLOPT_COOKIEFILE => $session['cookieFile'],
-                CURLOPT_TIMEOUT => 10,
+                CURLOPT_COOKIEFILE     => $session['cookieFile'],
+                CURLOPT_TIMEOUT        => 10,
             ]);
             @curl_exec($ch);
             curl_close($ch);
@@ -1614,7 +2485,8 @@ class DeliveriesSAPController extends BaseController {
         }
     }
 
-    protected function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, ?array $payload = null): array {
+    protected function requestServiceLayer(int $idEmpresa, string $method, string $endpoint, ?array $payload = null): array
+    {
         $session = $this->openServiceLayerSession($idEmpresa);
         try {
             return $this->callServiceLayerWithSession($session, $method, $endpoint, $payload);
@@ -1623,15 +2495,16 @@ class DeliveriesSAPController extends BaseController {
         }
     }
 
-    protected function resolveLinkedEmployeeInfo(int $idEmpresa, int $userId): array {
+    protected function resolveLinkedEmployeeInfo(int $idEmpresa, int $userId): array
+    {
         $info = ['slpCode' => null, 'ownerCode' => null];
 
         if ($this->db->tableExists('employes_link')) {
             $row = $this->db->table('employes_link')
-                    ->where('idUser', $userId)
-                    ->orderBy('id', 'DESC')
-                    ->get()
-                    ->getRowArray();
+                ->where('idUser', $userId)
+                ->orderBy('id', 'DESC')
+                ->get()
+                ->getRowArray();
 
             if ($row) {
                 $empId = (int) ($row['idEmployeSAP'] ?? $row['empID'] ?? 0);
@@ -1651,7 +2524,6 @@ class DeliveriesSAPController extends BaseController {
                             odbc_close($conn);
                         }
                     } catch (Throwable $ignore) {
-                        
                     }
                 }
             }
@@ -1660,8 +2532,9 @@ class DeliveriesSAPController extends BaseController {
         return $info;
     }
 
-    protected function generateUuidV4(): string {
-        $bytes = random_bytes(16);
+    protected function generateUuidV4(): string
+    {
+        $bytes    = random_bytes(16);
         $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
         $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
         return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
@@ -1690,7 +2563,6 @@ class DeliveriesSAPController extends BaseController {
                 return $this->response->setJSON(['results' => [], 'token' => csrf_hash()]);
             }
 
-            // Sucursales autorizadas al usuario para la empresa seleccionada (o sus empresas si allowAll=1)
             $allowedSucIds = $this->getAuthorizedSucursalIds($uid, $idEmpresa);
             if (empty($allowedSucIds)) {
                 return $this->response->setJSON(['results' => [], 'token' => csrf_hash()]);
@@ -2028,10 +2900,7 @@ class DeliveriesSAPController extends BaseController {
                 $code = trim($this->toUtf8($r['ItemCode'] ?? ''));
                 $name = trim($this->toUtf8($r['ItemName'] ?? ''));
                 if ($code !== '') {
-                    $pumps[] = [
-                        'code' => $code,
-                        'name' => $name,
-                    ];
+                    $pumps[] = ['code' => $code, 'name' => $name];
                 }
             }
             odbc_free_result($rs);
@@ -2040,9 +2909,6 @@ class DeliveriesSAPController extends BaseController {
         return $pumps;
     }
 
-    /**
-     * Endpoint dinámico para recargar el combo de Bomba al cambiar el Almacén (ODLN.U_WhsCode).
-     */
     public function getPumpsByWarehouseAjax()
     {
         try {
@@ -2079,16 +2945,16 @@ class DeliveriesSAPController extends BaseController {
             }
 
             $catalogs = [
-                'series'       => [], // ODLN (15)
-                'seriesOF'     => [], // OWOR (202)
+                'series'       => [],
+                'seriesOF'     => [],
                 'warehouses'   => [],
                 'priceLists'   => [],
                 'taxCodes'     => [],
                 'projects'     => [],
                 'salesPersons' => [],
-                'employees'    => [], // OHEM (Propietario, Operador Bomba, Autorizador)
-                'drivers'      => [], // OHEM + HEM10 + OHPS (posID = 77 y BPLId de la sucursal)
-                'pumps'        => [], // OITM + @MAQUINARIAXALMACEN + @MAQUINARIAXALMACEND (%BOMBA%)
+                'employees'    => [],
+                'drivers'      => [],
+                'pumps'        => [],
                 'dim1'         => [],
                 'dim2'         => [],
                 'dim3'         => [],
@@ -2096,7 +2962,6 @@ class DeliveriesSAPController extends BaseController {
 
             $conn = $this->connectODBC($idEmpresa);
             try {
-                // 1) Series Entrega (ObjectCode 15)
                 $whereSer = " WHERE \"ObjectCode\" = '15' AND \"Locked\" = 'N' " . ($bplIdSAP > 0 ? " AND \"BPLId\" = {$bplIdSAP} " : '');
                 $rs = @odbc_exec($conn, "SELECT \"Series\", \"SeriesName\", \"NextNumber\" FROM \"NNM1\" {$whereSer} ORDER BY \"Series\" ASC");
                 if ($rs) {
@@ -2110,7 +2975,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 2) Series Orden de Fabricación (ObjectCode 202)
                 $whereSerOF = " WHERE \"ObjectCode\" = '202' AND \"Locked\" = 'N' " . ($bplIdSAP > 0 ? " AND (\"BPLId\" = {$bplIdSAP} OR IFNULL(\"BPLId\", 0) = 0) " : '');
                 $rs = @odbc_exec($conn, "SELECT \"Series\", \"SeriesName\", \"NextNumber\" FROM \"NNM1\" {$whereSerOF} ORDER BY \"Series\" ASC");
                 if ($rs) {
@@ -2124,7 +2988,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 3) Almacenes (OWHS)
                 $whereWhs = " WHERE \"Locked\" = 'N' " . ($bplIdSAP > 0 ? " AND \"BPLid\" = {$bplIdSAP} " : '');
                 $rs = @odbc_exec($conn, "SELECT \"WhsCode\", \"WhsName\" FROM \"OWHS\" {$whereWhs} ORDER BY \"WhsCode\" ASC");
                 if ($rs) {
@@ -2137,7 +3000,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 4) Listas de precios (OPLN)
                 $rs = @odbc_exec($conn, 'SELECT "ListNum", "ListName" FROM "OPLN" ORDER BY "ListNum" ASC');
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
@@ -2149,7 +3011,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 5) Impuestos de venta (OSTC)
                 $rs = @odbc_exec($conn, "SELECT \"Code\", \"Name\", IFNULL(\"Rate\", 0) AS \"Rate\" FROM \"OSTC\" WHERE \"ValidForAR\" = 'Y' AND IFNULL(\"Lock\", 'N') = 'N' ORDER BY \"Code\" ASC");
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
@@ -2162,7 +3023,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 6) Proyectos (OPRJ)
                 $rs = @odbc_exec($conn, "SELECT \"PrjCode\", \"PrjName\" FROM \"OPRJ\" WHERE IFNULL(\"Active\", 'Y') = 'Y' ORDER BY \"PrjCode\" ASC");
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
@@ -2174,7 +3034,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 7) Empleados de ventas (OSLP)
                 $rs = @odbc_exec($conn, "SELECT \"SlpCode\", \"SlpName\" FROM \"OSLP\" WHERE IFNULL(\"Active\", 'Y') = 'Y' ORDER BY \"SlpName\" ASC");
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
@@ -2186,7 +3045,6 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 8) Empleados generales OHEM (Propietario, Operador Bomba, Autorizador)
                 $rs = @odbc_exec($conn, "SELECT \"empID\", TRIM(IFNULL(\"firstName\", '') || ' ' || IFNULL(\"middleName\", '') || ' ' || IFNULL(\"lastName\", '')) AS \"FullName\" FROM \"OHEM\" WHERE IFNULL(\"Active\", 'Y') = 'Y' ORDER BY \"FullName\" ASC");
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
@@ -2198,14 +3056,11 @@ class DeliveriesSAPController extends BaseController {
                     odbc_free_result($rs);
                 }
 
-                // 9) Choferes filtrados por puesto posID = 77 y BPLId de la sucursal
+                // Choferes filtrados por puesto posID = 77 y BPLId de la sucursal
                 if ($bplIdSAP > 0) {
                     $rsDrv = @odbc_exec($conn, "
                         SELECT DISTINCT
-                            T0.\"empID\",
-                            T0.\"firstName\",
-                            T0.\"middleName\",
-                            T0.\"lastName\",
+                            T0.\"empID\", T0.\"firstName\", T0.\"middleName\", T0.\"lastName\",
                             IFNULL(T2.\"descriptio\", '') AS \"descriptio\"
                         FROM \"OHEM\" T0
                         INNER JOIN \"HEM10\" T1 ON T0.\"empID\" = T1.\"empID\"
@@ -2231,12 +3086,10 @@ class DeliveriesSAPController extends BaseController {
                     }
                 }
 
-                // 10) Bombas del almacén seleccionado (si ya viene whsCode)
                 if ($whsCode !== '') {
                     $catalogs['pumps'] = $this->fetchPumpsByWarehouse($conn, $whsCode);
                 }
 
-                // 11) Dimensiones 1, 2, 3 (OOCR)
                 $rs = @odbc_exec($conn, "SELECT \"OcrCode\", \"OcrName\", \"DimCode\" FROM \"OOCR\" WHERE IFNULL(\"Active\", 'Y') = 'Y' AND \"DimCode\" IN (1, 2, 3) ORDER BY \"DimCode\", \"OcrCode\" ASC");
                 if ($rs) {
                     while ($r = odbc_fetch_array($rs)) {
@@ -2260,7 +3113,7 @@ class DeliveriesSAPController extends BaseController {
         }
     }
 
-// =========================================================================
+    // =========================================================================
     // 6. COPIAR DE: ORDEN DE VENTA (17), FACTURA RESERVA (13) Y OFERTA (23)
     // =========================================================================
 
@@ -2436,7 +3289,6 @@ class DeliveriesSAPController extends BaseController {
                     throw new Exception("El documento base #{$rH['DocNum']} ya está CERRADO en SAP.");
                 }
 
-                // Resolver OV origen (indispensable para filtrar vales @VALESINFO si se copia desde Factura de Reserva)
                 $originOvEntry = ($baseType === 17) ? (int) $rH['DocEntry'] : 0;
                 $originOvNum   = ($baseType === 17) ? (string) $rH['DocNum'] : '';
 
@@ -2588,7 +3440,7 @@ class DeliveriesSAPController extends BaseController {
     }
 
     // =========================================================================
-    // 7. CRUD LOCAL, DETALLE HÍBRIDO, LOGS HÍBRIDOS Y MAPA DE RELACIONES
+    // 7. CRUD LOCAL, DETALLE (CON PAGO/CONCILIACIÓN), LOGS Y MAPA DE RELACIONES
     // =========================================================================
 
     protected function detectDeliveryType(array $lines, int $docEntryOF, array $vales): string
@@ -2903,38 +3755,57 @@ class DeliveriesSAPController extends BaseController {
             $idEmpresa   = (int) ($this->request->getPost('idEmpresa') ?? 0);
             $sapDocEntry = (int) ($this->request->getPost('sapDocEntry') ?? 0);
 
+            $delivery  = null;
+            $productos = [];
+            $vales     = [];
+
             if ($idDelivery > 0) {
                 $delivery = $this->deliveriesModel->find($idDelivery);
                 if (!$delivery) {
                     throw new Exception('Entrega no encontrada.');
                 }
-
-                return $this->response->setJSON([
-                    'error'     => false,
-                    'delivery'  => $delivery,
-                    'productos' => json_decode((string) ($delivery['productos'] ?? '[]'), true) ?: [],
-                    'vales'     => json_decode((string) ($delivery['jsonVales'] ?? '[]'), true) ?: [],
-                    'token'     => csrf_hash(),
-                ]);
-            }
-
-            if ($idEmpresa > 0 && $sapDocEntry > 0) {
+                $productos = json_decode((string) ($delivery['productos'] ?? '[]'), true) ?: [];
+                $vales     = json_decode((string) ($delivery['jsonVales'] ?? '[]'), true) ?: [];
+            } elseif ($idEmpresa > 0 && $sapDocEntry > 0) {
                 $authEmpIds = array_map('intval', array_column($this->getAuthorizedEmpresas((int) user()->id), 'id'));
                 if (!in_array($idEmpresa, $authEmpIds, true)) {
                     throw new Exception('Sin acceso autorizado a esta empresa.');
                 }
-
-                $snap = $this->loadDeliverySnapshotFromSAP($idEmpresa, $sapDocEntry);
-                return $this->response->setJSON([
-                    'error'     => false,
-                    'delivery'  => $snap['delivery'],
-                    'productos' => $snap['productos'],
-                    'vales'     => $snap['vales'],
-                    'token'     => csrf_hash(),
-                ]);
+                $snap      = $this->loadDeliverySnapshotFromSAP($idEmpresa, $sapDocEntry);
+                $delivery  = $snap['delivery'];
+                $productos = $snap['productos'];
+                $vales     = $snap['vales'];
+            } else {
+                throw new Exception('Parámetros insuficientes para consultar la entrega.');
             }
 
-            throw new Exception('Parámetros insuficientes para consultar la entrega.');
+            // Resolver estado de pago, anticipo, forma/fecha y conciliación en vivo
+            $paymentInfo = $this->defaultPaymentFields(true);
+            if (
+                (int) ($delivery['sapSynced'] ?? 0) === 1
+                && (int) ($delivery['sapDocEntry'] ?? 0) > 0
+                && strtoupper((string) ($delivery['status'] ?? '')) !== 'CAN'
+            ) {
+                $stub = array_merge([
+                    'idEmpresa'   => (int) ($delivery['idEmpresa'] ?? $idEmpresa),
+                    'sapSynced'   => 1,
+                    'sapDocEntry' => (int) $delivery['sapDocEntry'],
+                    'status'      => (string) ($delivery['status'] ?? 'ABI'),
+                    'total'       => (float) ($delivery['total'] ?? 0),
+                ], $this->defaultPaymentFields(false));
+
+                $resolved    = $this->attachPaymentInfoBatch([$stub]);
+                $paymentInfo = $resolved[0] ?? $this->defaultPaymentFields(false);
+            }
+
+            return $this->response->setJSON([
+                'error'     => false,
+                'delivery'  => $delivery,
+                'productos' => $productos,
+                'vales'     => $vales,
+                'payment'   => $paymentInfo,
+                'token'     => csrf_hash(),
+            ]);
         } catch (Throwable $e) {
             return $this->response->setJSON(['error' => true, 'message' => $e->getMessage(), 'token' => csrf_hash()]);
         }
@@ -3949,14 +4820,10 @@ class DeliveriesSAPController extends BaseController {
         }
     }
 
-// =========================================================================
+    // =========================================================================
     // 10. FLUJO BASE TRITURADA (VALES @VALESINFO) + ENVÍO ODLN A SERVICE LAYER
     // =========================================================================
 
-    /**
-     * Resuelve DocEntry y DocNum de la Orden de Venta (ORDR) origen, incluso
-     * cuando la Entrega se copió desde una Factura de Reserva (BaseType = 13).
-     */
     protected function resolveOriginSalesOrder($conn, int $baseType, int $baseEntry, int $docEntryOV = 0): array
     {
         $result = ['docEntryOV' => 0, 'docNumOV' => ''];
@@ -4003,10 +4870,6 @@ class DeliveriesSAPController extends BaseController {
         return $result;
     }
 
-    /**
-     * Consulta vales disponibles en @VALESINFO (impresos, activos y sin uso)
-     * para la Orden de Venta y artículo de Base Triturada seleccionados.
-     */
     public function getAvailableVouchersAjax()
     {
         try {
@@ -4034,7 +4897,6 @@ class DeliveriesSAPController extends BaseController {
                 }
             }
 
-            // Detectar vales apartados en otros borradores web no sincronizados
             $otherDraftsMap = [];
             $draftBuilder   = $this->deliveriesModel
                 ->select('id, codigo, jsonVales')
@@ -4088,8 +4950,7 @@ class DeliveriesSAPController extends BaseController {
 
                 $sql = "
                     SELECT
-                        v.\"Code\",
-                        v.\"U_ITEMCODE\",
+                        v.\"Code\", v.\"U_ITEMCODE\",
                         IFNULL(o.\"ItemName\", '') AS \"ItemName\",
                         IFNULL(v.\"U_WHSCODE\", '') AS \"U_WHSCODE\",
                         v.\"U_VALE\" AS \"RawVale\",
@@ -4133,19 +4994,10 @@ class DeliveriesSAPController extends BaseController {
                 'token'      => csrf_hash(),
             ]);
         } catch (Throwable $e) {
-            return $this->response->setJSON([
-                'error'    => true,
-                'message'  => $e->getMessage(),
-                'vouchers' => [],
-                'token'    => csrf_hash(),
-            ]);
+            return $this->response->setJSON(['error' => true, 'message' => $e->getMessage(), 'vouchers' => [], 'token' => csrf_hash()]);
         }
     }
 
-    /**
-     * Consulta los vales usados por una entrega (soporta entregas Web y entregas
-     * históricas de origen SAP recibiendo idEmpresa + sapDocEntry).
-     */
     public function getUsedVouchersAjax()
     {
         try {
@@ -4185,8 +5037,7 @@ class DeliveriesSAPController extends BaseController {
                 if ($sapSynced === 1 && $sapDocEntry > 0) {
                     $sql = "
                         SELECT
-                            T0.\"Code\",
-                            T0.\"U_ITEMCODE\",
+                            T0.\"Code\", T0.\"U_ITEMCODE\",
                             IFNULL(T1.\"ItemName\", '') AS \"ItemName\",
                             (IFNULL(T0.\"U_WHSCODE\", '') || '-' || CAST(T0.\"U_VALE\" AS NVARCHAR(50))) AS \"ValeDisplay\",
                             IFNULL(T0.\"U_CANT\", 0) AS \"U_CANT\",
@@ -4264,10 +5115,6 @@ class DeliveriesSAPController extends BaseController {
         }
     }
 
-    /**
-     * Valida y envía la Entrega de Mercancía (ODLN) a SAP Service Layer
-     * (`POST /DeliveryNotes`), soportando Concreto (`U_DocEntryOF`) y Base Triturada (`U_JsonVales`).
-     */
     public function sendToSAP()
     {
         $session = null;
@@ -4345,9 +5192,7 @@ class DeliveriesSAPController extends BaseController {
                 $valesClean = array_values(array_unique($valesClean));
             }
 
-            // =================================================================
             // VALIDACIONES PREVIAS POR ODBC (SOLO LECTURA)
-            // =================================================================
             $conn = $this->connectODBC($idEmpresa);
             try {
                 // 1) Cliente asignado a la sucursal (CRD8)
@@ -4573,9 +5418,7 @@ class DeliveriesSAPController extends BaseController {
                 odbc_close($conn);
             }
 
-            // =================================================================
             // PAYLOAD DE DELIVERYNOTES (ODLN) PARA SAP SERVICE LAYER
-            // =================================================================
             $docLines = [];
             foreach ($productos as $prod) {
                 $lineWhs = trim((string) ($prod['whsCode'] ?? '')) ?: $whsCode;
@@ -4728,9 +5571,7 @@ class DeliveriesSAPController extends BaseController {
                 $payload['U_JsonVales'] = json_encode($valesClean, JSON_UNESCAPED_UNICODE);
             }
 
-            // =================================================================
             // ENVÍO A SAP SERVICE LAYER (POST /DeliveryNotes)
-            // =================================================================
             $session  = $this->openServiceLayerSession($idEmpresa);
             $sapRes   = $this->callServiceLayerWithSession($session, 'POST', 'DeliveryNotes', $payload);
             $docEntry = (int) ($sapRes['DocEntry'] ?? 0);
@@ -4740,7 +5581,7 @@ class DeliveriesSAPController extends BaseController {
                 throw new Exception('SAP Service Layer no devolvió DocEntry al crear la Entrega.');
             }
 
-            // Verificar si PostTransactionNotice ya marcó U_DOCENTRYUSO; si no, marcar vía Service Layer
+            // Verificar si PostTransactionNotice marcó U_DOCENTRYUSO; si no, marcar vía Service Layer
             $valesSyncWarn = '';
             if (!empty($valesClean)) {
                 $pendingMark = [];
@@ -4875,7 +5716,7 @@ class DeliveriesSAPController extends BaseController {
         }
     }
 
-    // =========================================================================
+// =========================================================================
     // 11. IMPRESIÓN MEDIA CARTA PREIMPRESA (WEB + ORIGEN SAP) Y CANDADO 1 IMP.
     // =========================================================================
 
@@ -4926,7 +5767,7 @@ class DeliveriesSAPController extends BaseController {
     }
 
     /**
-     * Impresión Media Carta directa para entregas de origen SAP (sin fila en `deliveries_sap`).
+     * Impresión Media Carta directa para entregas de origen SAP (sin fila previa en `deliveries_sap`).
      */
     public function printSapDelivery(int $idEmpresa, int $docEntry)
     {
@@ -4969,7 +5810,6 @@ class DeliveriesSAPController extends BaseController {
             $printData = $this->fetchDeliveryPrintData($idEmpresa, $docEntry);
             $hdr       = $printData['header'];
 
-            // Validar acceso a la sucursal SAP (BPLId) cuando es entrega histórica sin registro local
             if ($localDelivery === null && (int) ($hdr['bplId'] ?? 0) > 0) {
                 $authBpls = $this->getAuthorizedBplIds($uid, $idEmpresa);
                 if (!in_array((int) $hdr['bplId'], $authBpls, true)) {

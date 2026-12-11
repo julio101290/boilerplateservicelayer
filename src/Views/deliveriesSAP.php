@@ -11,11 +11,11 @@
         background-color: #1f6f50;
         color: #ffffff;
         white-space: nowrap;
-        font-size: 0.80rem;
+        font-size: 0.78rem;
     }
     #tblDeliveriesSAP td {
         vertical-align: middle;
-        font-size: 0.80rem;
+        font-size: 0.78rem;
     }
     .badge-concreto {
         background-color: #343a40 !important;
@@ -38,6 +38,45 @@
         background-color: #495057 !important;
         color: #ffffff !important;
         font-size: 0.70rem;
+    }
+    .badge-pay-paid {
+        background-color: #198754 !important;
+        color: #ffffff !important;
+    }
+    .badge-pay-partial {
+        background-color: #fd7e14 !important;
+        color: #ffffff !important;
+    }
+    .badge-pay-unpaid {
+        background-color: #dc3545 !important;
+        color: #ffffff !important;
+    }
+    .badge-pay-source {
+        background-color: #e9ecef !important;
+        color: #212529 !important;
+        border: 1px solid #ced4da;
+    }
+    .badge-rec-yes {
+        background-color: #0dcaf0 !important;
+        color: #052c65 !important;
+    }
+    .badge-rec-bank {
+        background-color: #146c43 !important;
+        color: #ffffff !important;
+    }
+    .badge-rec-pending {
+        background-color: #fff3cd !important;
+        color: #664d03 !important;
+        border: 1px solid #ffecb5;
+    }
+    .pay-cell-wrap {
+        min-width: 155px;
+        line-height: 1.32;
+    }
+    .pay-meta-line {
+        font-size: 0.72rem;
+        color: #495057;
+        display: block;
     }
     .btn-of-chip {
         font-size: 0.74rem;
@@ -107,9 +146,9 @@
     </div>
 
     <div class="card-body pb-2">
-        <!-- FILTROS HÍBRIDOS (WEB + SAP) -->
-        <div class="row mb-3">
-            <div class="col-lg-2 col-md-4 col-sm-6 mb-2">
+        <!-- FILTROS HÍBRIDOS (WEB + SAP + PAGO / CONCILIACIÓN) -->
+        <div class="row">
+            <div class="col-lg-3 col-md-4 col-sm-6 mb-2">
                 <label class="small font-weight-bold mb-1">Empresa</label>
                 <select id="fEmpresa" class="form-control form-control-sm select2-filter" style="width:100%;">
                     <option value="0">-- Todas --</option>
@@ -120,21 +159,27 @@
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-lg-2 col-md-4 col-sm-6 mb-2">
+            <div class="col-lg-3 col-md-4 col-sm-6 mb-2">
                 <label class="small font-weight-bold mb-1">Sucursal</label>
                 <select id="fSucursal" class="form-control form-control-sm" style="width:100%;">
                     <option value="0">-- Todas --</option>
                 </select>
             </div>
-            <div class="col-lg-1 col-md-4 col-sm-6 mb-2">
-                <label class="small font-weight-bold mb-1">Origen</label>
-                <select id="fOrigin" class="form-control form-control-sm select2-filter" style="width:100%;">
-                    <option value="ALL">Todos</option>
-                    <option value="WEB">Web</option>
-                    <option value="SAP">SAP</option>
+            <div class="col-lg-3 col-md-4 col-sm-6 mb-2">
+                <label class="small font-weight-bold mb-1">Pago / Conciliación</label>
+                <select id="fPayment" class="form-control form-control-sm select2-filter" style="width:100%;">
+                    <option value="ALL">-- Todos --</option>
+                    <option value="PAID">Pagada (Total)</option>
+                    <option value="PAID_PAYMENT">Pagada por Pago Cliente</option>
+                    <option value="PAID_ADVANCE">Pagada por Anticipo</option>
+                    <option value="PARTIAL">Pago Parcial</option>
+                    <option value="UNPAID">Pendiente de Pago</option>
+                    <option value="RECONCILED">Conciliado (SAP)</option>
+                    <option value="UNRECONCILED">Pagada Sin Conciliar</option>
+                    <option value="BANK_RECONCILED">Conciliación Bancaria OK</option>
                 </select>
             </div>
-            <div class="col-lg-2 col-md-4 col-sm-6 mb-2">
+            <div class="col-lg-3 col-md-4 col-sm-6 mb-2">
                 <label class="small font-weight-bold mb-1">Tipo Material</label>
                 <select id="fType" class="form-control form-control-sm select2-filter" style="width:100%;">
                     <option value="">-- Todos --</option>
@@ -143,7 +188,18 @@
                     <option value="GENERAL">General</option>
                 </select>
             </div>
-            <div class="col-lg-1 col-md-4 col-sm-6 mb-2">
+        </div>
+
+        <div class="row mb-3">
+            <div class="col-lg-2 col-md-4 col-sm-6 mb-2">
+                <label class="small font-weight-bold mb-1">Origen</label>
+                <select id="fOrigin" class="form-control form-control-sm select2-filter" style="width:100%;">
+                    <option value="ALL">Todos</option>
+                    <option value="WEB">Web</option>
+                    <option value="SAP">SAP</option>
+                </select>
+            </div>
+            <div class="col-lg-2 col-md-4 col-sm-6 mb-2">
                 <label class="small font-weight-bold mb-1">Estatus</label>
                 <select id="fStatus" class="form-control form-control-sm select2-filter" style="width:100%;">
                     <option value="ALL">Todos</option>
@@ -153,11 +209,11 @@
                     <option value="CAN">Cancelada</option>
                 </select>
             </div>
-            <div class="col-lg-2 col-md-6 col-sm-6 mb-2">
+            <div class="col-lg-4 col-md-6 col-sm-6 mb-2">
                 <label class="small font-weight-bold mb-1">Desde</label>
                 <input type="date" id="fDesde" class="form-control form-control-sm" value="<?= date('Y-m-01') ?>">
             </div>
-            <div class="col-lg-2 col-md-6 col-sm-6 mb-2">
+            <div class="col-lg-4 col-md-6 col-sm-6 mb-2">
                 <label class="small font-weight-bold mb-1">Hasta</label>
                 <div class="input-group input-group-sm">
                     <input type="date" id="fHasta" class="form-control form-control-sm" value="<?= date('Y-m-d') ?>">
@@ -186,6 +242,7 @@
                         <th>Cliente / Unidad</th>
                         <th>Fecha</th>
                         <th class="text-right">Total</th>
+                        <th>Pago / Concil.</th>
                         <th>OF / Vales</th>
                         <th>Estatus / Imp.</th>
                         <th class="text-center">Acciones</th>
@@ -197,7 +254,7 @@
     </div>
 </div>
 
-<!-- MODAL 1: DETALLE RÁPIDO DE ENTREGA -->
+<!-- MODAL 1: DETALLE RÁPIDO DE ENTREGA (CON RESUMEN DE PAGO Y CONCILIACIÓN) -->
 <div class="modal fade" id="modalDeliveryDetail" tabindex="-1" role="dialog" aria-hidden="true">
     <div class="modal-dialog modal-xl" role="document">
         <div class="modal-content">
@@ -405,6 +462,68 @@
             }
         }
 
+        function renderPaymentCell(row) {
+            var pSt = String(row.paymentStatus || 'NA').toUpperCase();
+            if (pSt === 'NA') {
+                return '<small class="text-muted">N/A</small>';
+            }
+
+            var html = '<div class="pay-cell-wrap">';
+
+            // 1) Estatus principal de pago
+            if (pSt === 'PAID') {
+                html += '<span class="badge badge-pay-paid"><i class="fas fa-check-circle mr-1"></i>' + escHtml(row.paymentStatusLabel || 'Pagada') + '</span>';
+            } else if (pSt === 'PARTIAL') {
+                html += '<span class="badge badge-pay-partial"><i class="fas fa-adjust mr-1"></i>' + escHtml(row.paymentStatusLabel || 'Parcial') + '</span>';
+            } else {
+                html += '<span class="badge badge-pay-unpaid"><i class="fas fa-clock mr-1"></i>' + escHtml(row.paymentStatusLabel || 'Pendiente') + '</span>';
+            }
+
+            // 2) Origen: Pago Cliente / Anticipo / Pago + Anticipo
+            if (row.paymentSourceLabel) {
+                html += ' <span class="badge badge-pay-source">' + escHtml(row.paymentSourceLabel) + '</span>';
+            }
+
+            // 3) Forma de pago (Efectivo, Transferencia, Cheque, Tarjeta)
+            if (row.paymentMethod) {
+                html += '<span class="pay-meta-line"><i class="fas fa-wallet mr-1 text-muted"></i><strong>' + escHtml(row.paymentMethod) + '</strong></span>';
+            }
+
+            // 4) Fecha de pago o anticipo
+            if (row.paymentDate) {
+                html += '<span class="pay-meta-line"><i class="far fa-calendar-check mr-1 text-muted"></i>' + escHtml(row.paymentDate) + '</span>';
+            }
+
+            // 5) Folios de pago / anticipo / factura
+            if (row.paymentDocs) {
+                html += '<span class="pay-meta-line text-muted" title="Documentos de pago/anticipo">' + escHtml(row.paymentDocs) + '</span>';
+            } else if (row.invoiceDocs && pSt === 'UNPAID') {
+                html += '<span class="pay-meta-line text-muted" title="Factura vinculada">' + escHtml(row.invoiceDocs) + '</span>';
+            }
+
+            // 6) Conciliación interna (OITR) y bancaria (JDT1.ExtrMatch)
+            var rSt = String(row.reconciledStatus || 'NA').toUpperCase();
+            if (rSt !== 'NA') {
+                var recTitle = row.reconciledDate ? ('Fecha concil.: ' + row.reconciledDate + (row.reconciledNum ? ' | #' + row.reconciledNum : '')) : '';
+                if (rSt === 'SI') {
+                    html += '<span class="badge badge-rec-yes mt-1" title="' + escHtml(recTitle) + '"><i class="fas fa-check-double mr-1"></i>Conciliado</span>';
+                } else if (rSt === 'PARCIAL') {
+                    html += '<span class="badge badge-rec-pending mt-1" title="' + escHtml(recTitle) + '"><i class="fas fa-exclamation-circle mr-1"></i>Concil. Parcial</span>';
+                } else {
+                    html += '<span class="badge badge-rec-pending mt-1"><i class="fas fa-hourglass-half mr-1"></i>Sin conciliar</span>';
+                }
+
+                if (row.bankReconciled === true) {
+                    html += ' <span class="badge badge-rec-bank mt-1" title="Conciliado en banco (JDT1.ExtrMatch)"><i class="fas fa-university mr-1"></i>Banco OK</span>';
+                } else if (row.bankReconciled === false) {
+                    html += ' <span class="badge badge-light border text-muted mt-1" title="Pendiente de conciliación bancaria">Banco Pend.</span>';
+                }
+            }
+
+            html += '</div>';
+            return html;
+        }
+
         function baseTypeLabel(bt) {
             switch (parseInt(bt || 0, 10)) {
                 case 17: return 'OV';
@@ -451,7 +570,7 @@
             ordering: false,
             pageLength: 25,
             language: {
-                processing: 'Consultando Web + SAP...',
+                processing: 'Consultando Web + SAP (incl. pagos y conciliación)...',
                 search: 'Buscar:',
                 lengthMenu: 'Mostrar _MENU_ registros',
                 info: 'Mostrando _START_ a _END_ de _TOTAL_ registros',
@@ -471,13 +590,14 @@
                 url: "<?= base_url('admin/deliveriesSAP') ?>",
                 type: 'GET',
                 data: function (d) {
-                    d.idEmpresa    = $('#fEmpresa').val();
-                    d.idSucursal   = $('#fSucursal').val();
-                    d.origin       = $('#fOrigin').val();
-                    d.deliveryType = $('#fType').val();
-                    d.status       = $('#fStatus').val();
-                    d.fechaDesde   = $('#fDesde').val();
-                    d.fechaHasta   = $('#fHasta').val();
+                    d.idEmpresa     = $('#fEmpresa').val();
+                    d.idSucursal    = $('#fSucursal').val();
+                    d.paymentStatus = $('#fPayment').val();
+                    d.origin        = $('#fOrigin').val();
+                    d.deliveryType  = $('#fType').val();
+                    d.status        = $('#fStatus').val();
+                    d.fechaDesde    = $('#fDesde').val();
+                    d.fechaHasta    = $('#fHasta').val();
                 },
                 dataSrc: function (json) {
                     updateCsrf(json);
@@ -558,6 +678,12 @@
                     className: 'text-right text-nowrap',
                     render: function (d, t, row) {
                         return '<strong>' + fmtMoney(d, row.moneda) + '</strong>';
+                    }
+                },
+                {
+                    data: 'paymentStatus',
+                    render: function (d, t, row) {
+                        return renderPaymentCell(row);
                     }
                 },
                 {
@@ -685,7 +811,7 @@
             $('#fSucursal').html('<option value="0">-- Todas --</option>').val('0').trigger('change.select2');
             table.ajax.reload();
         });
-        $('#fSucursal, #fOrigin, #fType, #fStatus').on('change', function () {
+        $('#fSucursal, #fPayment, #fOrigin, #fType, #fStatus').on('change', function () {
             table.ajax.reload();
         });
         $('#btnFiltrar').on('click', function () {
@@ -694,6 +820,7 @@
         $('#btnLimpiarFiltros').on('click', function () {
             $('#fEmpresa').val('0').trigger('change.select2');
             $('#fSucursal').html('<option value="0">-- Todas --</option>').val('0').trigger('change.select2');
+            $('#fPayment').val('ALL').trigger('change.select2');
             $('#fOrigin').val('ALL').trigger('change.select2');
             $('#fType').val('').trigger('change.select2');
             $('#fStatus').val('ALL').trigger('change.select2');
@@ -702,17 +829,18 @@
             table.search('').ajax.reload();
         });
 
-        // Exportar a Excel con los filtros y búsqueda activos
+        // Exportar a Excel con los filtros activos (incluyendo Pago/Conciliación y búsqueda)
         $('#btnExportExcel').on('click', function () {
             var qs = $.param({
-                idEmpresa:    $('#fEmpresa').val() || 0,
-                idSucursal:   $('#fSucursal').val() || 0,
-                origin:       $('#fOrigin').val() || 'ALL',
-                deliveryType: $('#fType').val() || '',
-                status:       $('#fStatus').val() || 'ALL',
-                fechaDesde:   $('#fDesde').val() || '',
-                fechaHasta:   $('#fHasta').val() || '',
-                search:       table.search() || ''
+                idEmpresa:     $('#fEmpresa').val() || 0,
+                idSucursal:    $('#fSucursal').val() || 0,
+                paymentStatus: $('#fPayment').val() || 'ALL',
+                origin:        $('#fOrigin').val() || 'ALL',
+                deliveryType:  $('#fType').val() || '',
+                status:        $('#fStatus').val() || 'ALL',
+                fechaDesde:    $('#fDesde').val() || '',
+                fechaHasta:    $('#fHasta').val() || '',
+                search:        table.search() || ''
             });
             window.location.href = "<?= base_url('admin/deliveriesSAP/exportExcel') ?>?" + qs;
         });
@@ -822,7 +950,7 @@
             });
         });
 
-        // Modal 1: Detalle Rápido (Web + SAP)
+        // Modal 1: Detalle Rápido (Web + SAP + Resumen de Pago y Conciliación)
         $(document).on('click', '.btnDetail', function () {
             var idDelivery  = $(this).data('id');
             var idEmpresa   = $(this).data('emp');
@@ -845,6 +973,7 @@
                     var d     = res.delivery || {};
                     var prods = res.productos || [];
                     var vales = res.vales || [];
+                    var pay   = res.payment || {};
 
                     $('#detailModalTitle').html('<i class="fas fa-truck mr-1"></i> Entrega #' + escHtml(d.sapDocNum || d.codigo) + ' ' + renderTypeBadge(d.deliveryType));
 
@@ -863,6 +992,30 @@
                         + '<tr><th>FolioProd (OF)</th><td>' + (parseInt(d.docEntryOF || 0, 10) > 0 ? '<span class="badge badge-primary">DocEntry: ' + escHtml(d.docEntryOF) + (d.docNumOF ? ' | OF #' + escHtml(d.docNumOF) : '') + '</span>' : '<span class="text-muted">Sin OF</span>') + '</td></tr>'
                         + '<tr><th>Vales / Impresiones</th><td>Vales: <strong>' + vales.length + '</strong> | Impresiones: <strong>' + escHtml(d.numImpresion || 0) + '</strong></td></tr>'
                         + '</table></div></div>';
+
+                    // Bloque de Pago / Anticipo y Conciliación
+                    if (pay && pay.paymentStatus && pay.paymentStatus !== 'NA') {
+                        var bankLbl = pay.bankReconciled === true
+                            ? '<span class="badge badge-rec-bank">Conciliado en Banco</span>'
+                            : (pay.bankReconciled === false
+                                ? '<span class="badge badge-rec-pending">Banco Pendiente</span>'
+                                : '<span class="text-muted">-</span>');
+
+                        html += '<div class="border rounded p-2 mb-2 bg-light">'
+                            + '<div class="small font-weight-bold text-dark mb-1"><i class="fas fa-money-check-alt text-success mr-1"></i> Información de Pago / Anticipo y Conciliación</div>'
+                            + '<table class="table table-sm table-bordered bg-white mb-0 small">'
+                            + '<tr>'
+                            + '<th width="16%">Estatus Pago</th><td width="18%">' + renderPaymentCell(pay) + '</td>'
+                            + '<th width="16%">Forma / Fecha</th><td width="18%"><strong>' + escHtml(pay.paymentMethod || '-') + '</strong><br>' + escHtml(pay.paymentDate || '-') + '</td>'
+                            + '<th width="16%">Docs / Factura</th><td width="16%">' + escHtml(pay.paymentDocs || '-') + (pay.invoiceDocs ? ('<br><small class="text-muted">' + escHtml(pay.invoiceDocs) + '</small>') : '') + '</td>'
+                            + '</tr>'
+                            + '<tr>'
+                            + '<th>Importe Pagado</th><td class="font-weight-bold text-success">' + fmtMoney(pay.paidAmount || 0, d.moneda) + '</td>'
+                            + '<th>Concil. Interna</th><td>' + escHtml(pay.reconciledLabel || '-') + (pay.reconciledDate ? (' (' + escHtml(pay.reconciledDate) + ')') : '') + (pay.reconciledNum ? (' <small class="text-muted">#' + escHtml(pay.reconciledNum) + '</small>') : '') + '</td>'
+                            + '<th>Concil. Bancaria</th><td>' + bankLbl + '</td>'
+                            + '</tr>'
+                            + '</table></div>';
+                    }
 
                     html += '<h6 class="font-weight-bold mt-2">Partidas (' + prods.length + ')</h6>';
                     html += '<div class="table-responsive"><table class="table table-sm table-bordered table-striped"><thead><tr class="bg-light">'
