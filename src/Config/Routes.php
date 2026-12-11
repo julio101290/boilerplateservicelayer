@@ -1257,6 +1257,7 @@ $routes->group('admin', function ($routes) {
                 $routes->get('newDelivery', 'DeliveriesSAPController::newDelivery', ['filter' => 'permission:deliveriesSAP-create']);
                 $routes->get('edit/(:segment)', 'DeliveriesSAPController::editDelivery/$1');
                 $routes->get('viewSAP/(:num)/(:num)', 'DeliveriesSAPController::viewSapDelivery/$1/$2');
+                $routes->get('exportExcel', 'DeliveriesSAPController::exportExcel');
 
                 // Contexto, sucursales (empresa + usuario), catálogos (choferes posID=77), bombas por almacén, clientes y artículos
                 $routes->post('getBranchesAjax', 'DeliveriesSAPController::getBranchesAjax');
