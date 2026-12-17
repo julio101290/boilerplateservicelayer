@@ -35,21 +35,7 @@ class CustomerSAPController extends BaseController {
             $orderColumnIndex = (int) ($request->getGet('order')[0]['column'] ?? 1);
             $orderDir = strtolower((string) ($request->getGet('order')[0]['dir'] ?? 'asc'));
 
-            $columnsMap = [
-                1 => 'T0."CardCode"',
-                2 => 'T0."CardName"',
-                3 => 'T0."LicTradNum"',
-                4 => 'T0."ZipCode"',
-                5 => 'T0."U_B1SYS_FiscRegime"',
-                6 => 'T1."GroupName"',
-                7 => 'T0."Phone1"',
-                8 => 'T2."SlpName"',
-                9 => 'T0."Balance"',
-                10 => 'T0."validFor"',
-            ];
-            $orderExpr = $columnsMap[$orderColumnIndex] ?? 'T0."CardCode"';
-
-            $result = $this->getCustomersODBC($searchValue, $start, $length, $orderExpr, $orderDir);
+            $result = $this->getCustomersODBC($searchValue, $start, $length, $orderColumnIndex, $orderDir);
 
             return $this->response->setJSON([
                 'draw' => $draw,
@@ -67,10 +53,38 @@ class CustomerSAPController extends BaseController {
     /**
      * Listado paginado de clientes (exclusivamente CardType = 'C') vía ODBC
      */
-    private function getCustomersODBC(string $search, int $start, int $length, string $orderExpr, string $orderDir): array {
+    private function getCustomersODBC(string $search, int $start, int $length, int $orderColumnIndex, string $orderDir): array {
         $conn = null;
         try {
             list($conn) = $this->getOdbcConnection();
+
+            $udfMap = $this->getOcrdUdfMap($conn);
+            $colFiscRegime = $udfMap['u_b1sys_fiscregime'] ?? null;
+            $colRegFiscal  = $udfMap['u_regimenfiscal'] ?? null;
+
+            if ($colFiscRegime && $colRegFiscal) {
+                $regimenExpr = "COALESCE(NULLIF(T0.\"{$colFiscRegime}\", ''), T0.\"{$colRegFiscal}\")";
+            } elseif ($colFiscRegime) {
+                $regimenExpr = "T0.\"{$colFiscRegime}\"";
+            } elseif ($colRegFiscal) {
+                $regimenExpr = "T0.\"{$colRegFiscal}\"";
+            } else {
+                $regimenExpr = "''";
+            }
+
+            $columnsMap = [
+                1  => 'T0."CardCode"',
+                2  => 'T0."CardName"',
+                3  => 'T0."LicTradNum"',
+                4  => 'T0."ZipCode"',
+                5  => ($colFiscRegime ? "T0.\"{$colFiscRegime}\"" : ($colRegFiscal ? "T0.\"{$colRegFiscal}\"" : 'T0."CardCode"')),
+                6  => 'T1."GroupName"',
+                7  => 'T0."Phone1"',
+                8  => 'T2."SlpName"',
+                9  => 'T0."Balance"',
+                10 => 'T0."validFor"',
+            ];
+            $orderExpr = $columnsMap[$orderColumnIndex] ?? 'T0."CardCode"';
 
             $searchEsc = str_replace("'", "''", $search);
             $whereBase = "WHERE T0.\"CardType\" = 'C'";
@@ -119,7 +133,7 @@ class CustomerSAPController extends BaseController {
                         T0.\"CardName\",
                         T0.\"LicTradNum\",
                         T0.\"ZipCode\",
-                        COALESCE(NULLIF(T0.\"U_B1SYS_FiscRegime\", ''), T0.\"U_RegimenFiscal\") AS \"Regimen\",
+                        {$regimenExpr} AS \"Regimen\",
                         T1.\"GroupName\",
                         T0.\"Phone1\",
                         T2.\"SlpName\",
@@ -196,6 +210,25 @@ class CustomerSAPController extends BaseController {
             list($conn) = $this->getOdbcConnection();
             $cardCodeEsc = str_replace("'", "''", $cardCode);
 
+            // Detectar UDFs existentes físicamente en OCRD del esquema activo
+            $udfMap = $this->getOcrdUdfMap($conn);
+            $udfAliases = [
+                'U_B1SYS_FiscRegime',
+                'U_RegimenFiscal',
+                'U_B1SYS_MainUsage',
+                'U_B1SYS_SubjToTax',
+                'U_EMails',
+            ];
+
+            $udfSelectParts = [];
+            foreach ($udfAliases as $alias) {
+                $realCol = $udfMap[strtolower($alias)] ?? null;
+                $udfSelectParts[] = $realCol !== null
+                    ? "COALESCE(TO_NVARCHAR(\"{$realCol}\"), '') AS \"{$alias}\""
+                    : "'' AS \"{$alias}\"";
+            }
+            $udfSelectSql = implode(",\n                        ", $udfSelectParts);
+
             $sql = "SELECT
                         \"CardCode\",
                         \"CardName\",
@@ -218,11 +251,7 @@ class CustomerSAPController extends BaseController {
                         \"validFor\",
                         \"frozenFor\",
                         \"Series\",
-                        \"U_B1SYS_FiscRegime\",
-                        \"U_RegimenFiscal\",
-                        \"U_B1SYS_MainUsage\",
-                        \"U_B1SYS_SubjToTax\",
-                        \"U_EMails\"
+                        {$udfSelectSql}
                     FROM OCRD
                     WHERE \"CardCode\" = '{$cardCodeEsc}' AND \"CardType\" = 'C'";
 
@@ -302,7 +331,7 @@ class CustomerSAPController extends BaseController {
                 // Campos fiscales CFDI 4.0
                 'U_B1SYS_FiscRegime' => $regimen,
                 'U_B1SYS_MainUsage' => $row['U_B1SYS_MainUsage'] ?? '',
-                'U_B1SYS_SubjToTax' => $row['U_B1SYS_SubjToTax'] ?? '02',
+                'U_B1SYS_SubjToTax' => !empty($row['U_B1SYS_SubjToTax']) ? $row['U_B1SYS_SubjToTax'] : '02',
                 'U_EMails' => $row['U_EMails'] ?? '',
                 // Dirección Fiscal (CRD1 - AdresType = 'B')
                 'BillAddressName' => $billAddr['Address'] ?? ($billToDef !== '' ? $billToDef : 'FACTURACION'),
@@ -322,6 +351,31 @@ class CustomerSAPController extends BaseController {
             }
             return $this->response->setJSON(['error' => true, 'message' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * Devuelve un mapa [nombre_en_minusculas => NombreFisicoExactoEnHANA]
+     * de las columnas U_* existentes en OCRD del esquema activo.
+     */
+    private function getOcrdUdfMap($conn): array {
+        $map = [];
+        $sql = "SELECT \"COLUMN_NAME\"
+                FROM \"SYS\".\"TABLE_COLUMNS\"
+                WHERE \"SCHEMA_NAME\" = CURRENT_SCHEMA
+                  AND \"TABLE_NAME\" = 'OCRD'
+                  AND LEFT(UPPER(\"COLUMN_NAME\"), 2) = 'U_'";
+
+        $rs = @odbc_exec($conn, $sql);
+        if ($rs) {
+            while ($row = odbc_fetch_array($rs)) {
+                $col = trim((string) ($row['COLUMN_NAME'] ?? ''));
+                if ($col !== '') {
+                    $map[strtolower($col)] = $col;
+                }
+            }
+            odbc_free_result($rs);
+        }
+        return $map;
     }
 
     /**
@@ -425,7 +479,6 @@ class CustomerSAPController extends BaseController {
 
         $seriesId = 0;
         if (!$isEdit) {
-            // Forzar siempre la serie C de clientes (foliado automático en SAP)
             $serieC = $this->getCustomerSeriesC();
             if (!$serieC || empty($serieC['Series'])) {
                 return $this->respond([
@@ -438,7 +491,6 @@ class CustomerSAPController extends BaseController {
             return $this->respond(['status' => 400, 'message' => 'Código de cliente no válido para edición'], 400);
         }
 
-        // Mapeo Tipo de Persona (CmpPrivate -> CompanyPrivate)
         $cmpPrivateMap = [
             'C' => 'cCompany',
             'I' => 'cPrivate',
@@ -456,16 +508,34 @@ class CustomerSAPController extends BaseController {
             'Phone2' => trim((string) ($datos['Phone2'] ?? '')),
             'Cellular' => trim((string) ($datos['Cellular'] ?? '')),
             'EmailAddress' => trim((string) ($datos['E_Mail'] ?? '')),
-            // UDFs CFDI 4.0
-            'U_B1SYS_MainUsage' => strtoupper(trim((string) ($datos['U_B1SYS_MainUsage'] ?? ''))),
-            'U_B1SYS_SubjToTax' => trim((string) ($datos['U_B1SYS_SubjToTax'] ?? '02')) ?: '02',
-            'U_EMails' => trim((string) ($datos['U_EMails'] ?? '')),
         ];
 
+        // Enviar solo los UDFs que existan físicamente en OCRD del esquema activo
+        $udfMap = [];
+        try {
+            list($connUdf) = $this->getOdbcConnection();
+            $udfMap = $this->getOcrdUdfMap($connUdf);
+            odbc_close($connUdf);
+        } catch (\Throwable $e) {
+            log_message('warning', 'CustomerSAPController::save - No se pudo inspeccionar UDFs OCRD: ' . $e->getMessage());
+        }
+
+        if (isset($udfMap['u_b1sys_mainusage'])) {
+            $payload[$udfMap['u_b1sys_mainusage']] = strtoupper(trim((string) ($datos['U_B1SYS_MainUsage'] ?? '')));
+        }
+        if (isset($udfMap['u_b1sys_subjtotax'])) {
+            $payload[$udfMap['u_b1sys_subjtotax']] = trim((string) ($datos['U_B1SYS_SubjToTax'] ?? '02')) ?: '02';
+        }
+        if (isset($udfMap['u_emails'])) {
+            $payload[$udfMap['u_emails']] = trim((string) ($datos['U_EMails'] ?? ''));
+        }
+
         $regimenFiscal = trim((string) ($datos['U_B1SYS_FiscRegime'] ?? ''));
-        $payload['U_B1SYS_FiscRegime'] = $regimenFiscal;
-        if ($regimenFiscal === '' || $this->existsInRegFiscalTable($regimenFiscal)) {
-            $payload['U_RegimenFiscal'] = $regimenFiscal;
+        if (isset($udfMap['u_b1sys_fiscregime'])) {
+            $payload[$udfMap['u_b1sys_fiscregime']] = $regimenFiscal;
+        }
+        if (isset($udfMap['u_regimenfiscal']) && ($regimenFiscal === '' || $this->existsInRegFiscalTable($regimenFiscal))) {
+            $payload[$udfMap['u_regimenfiscal']] = $regimenFiscal;
         }
 
         if (!$isEdit) {
@@ -495,10 +565,8 @@ class CustomerSAPController extends BaseController {
         if ($canEditCreditLimit && isset($datos['CreditLine']) && $datos['CreditLine'] !== '') {
             $payload['CreditLimit'] = (float) $datos['CreditLine'];
         } elseif (!$isEdit) {
-            // En alta sin permiso de límite de crédito, nace en 0
             $payload['CreditLimit'] = 0.0;
         }
-        // En edición sin permiso se omite CreditLimit para conservar intacto el valor actual en SAP
 
         if (isset($datos['Active'])) {
             $isActive = in_array($datos['Active'], [true, 1, '1', 'Y', 'tYES'], true);
@@ -673,9 +741,6 @@ class CustomerSAPController extends BaseController {
     // CATÁLOGOS AUXILIARES Y FISCALES (vía ODBC)
     // =========================================================================
 
-    /**
-     * Devuelve únicamente la Serie C activa para clientes
-     */
     public function getSeriesAjax() {
         $serieC = $this->getCustomerSeriesC();
         return $this->response->setJSON($serieC ? [$serieC] : []);
