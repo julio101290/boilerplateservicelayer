@@ -1294,4 +1294,35 @@ $routes->group('admin', function ($routes) {
                 $routes->get('printDelivery/(:num)', 'DeliveriesSAPController::printDelivery/$1');
                 $routes->get('printSAP/(:num)/(:num)', 'DeliveriesSAPController::printSapDelivery/$1/$2');
             });
+
+    $routes->group('servicelayer/customers', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+        'filter' => 'permission:customersSAP-permission',
+            ], function ($routes) {
+                $routes->get('', 'CustomerSAPController::index');
+                $routes->get('getCustomer', 'CustomerSAPController::getCustomer');
+                $routes->post('save', 'CustomerSAPController::save');
+
+                // Catálogos generales
+                $routes->get('getSeriesAjax', 'CustomerSAPController::getSeriesAjax');
+                $routes->get('getGroupsAjax', 'CustomerSAPController::getGroupsAjax');
+                $routes->get('getSalesPersonsAjax', 'CustomerSAPController::getSalesPersonsAjax');
+                $routes->get('getPaymentTermsAjax', 'CustomerSAPController::getPaymentTermsAjax');
+                $routes->get('getPriceListsAjax', 'CustomerSAPController::getPriceListsAjax');
+                $routes->get('getCurrenciesAjax', 'CustomerSAPController::getCurrenciesAjax');
+                $routes->get('getBranchesAjax', 'CustomerSAPController::getBranchesAjax');
+
+                // Catálogos fiscales CFDI 4.0 y dirección
+                $routes->get('getRegimenFiscalAjax', 'CustomerSAPController::getRegimenFiscalAjax');
+                $routes->get('getMainUsageAjax', 'CustomerSAPController::getMainUsageAjax');
+                $routes->get('getSubjectToTaxAjax', 'CustomerSAPController::getSubjectToTaxAjax');
+                $routes->get('getPaymentMethodsAjax', 'CustomerSAPController::getPaymentMethodsAjax');
+                $routes->get('getCountriesAjax', 'CustomerSAPController::getCountriesAjax');
+                $routes->get('getStatesAjax', 'CustomerSAPController::getStatesAjax');
+
+                // Sucursales asignadas (Multi-Branch)
+                $routes->get('getCustomerBranches', 'CustomerSAPController::getCustomerBranches');
+                $routes->post('addCustomerBranch', 'CustomerSAPController::addCustomerBranch');
+                $routes->post('removeCustomerBranch', 'CustomerSAPController::removeCustomerBranch');
+            });
 });

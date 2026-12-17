@@ -228,19 +228,47 @@ class BoilerplateServiceLayer extends Seeder {
         foreach ($purchaseOrderPermissions as $permName => $permDesc) {
             $this->ensurePermission($permName, $permDesc, 1);
         }
-        
+
+        // =====================================================================
+        // PERMISOS Y MENÚ: CATÁLOGO DE CLIENTES SAP (SOLO CLIENTES - OCRD)
+        // =====================================================================
+        $customerPermissions = [
+            'customersSAP-permission' => 'Catalogo de Clientes SAP (Acceso al modulo)',
+            'customersSAP-create' => 'Crear nuevos Clientes en SAP Service Layer',
+            'customersSAP-edit' => 'Editar Clientes, datos fiscales y sucursales en SAP Service Layer',
+            'customersSAP-credit-limit' => 'Modificar Limite de Credito en Clientes SAP',
+        ];
+
+        foreach ($customerPermissions as $permName => $permDesc) {
+            $this->ensurePermission($permName, $permDesc, 1);
+        }
+
+        $this->ensureMenuItem([
+            'title' => 'Clientes SAP',
+            'icon' => 'fas fa-users',
+            'route' => 'admin/servicelayer/customers',
+            'permission' => 'customersSAP-permission',
+            'sibling_routes' => [
+                'admin/servicelayer/employees',
+                'admin/clientStatementSAP',
+                'admin/invoicesSAP',
+                'admin/salesOrdersSAP',
+                'admin/quotesSAP',
+            ],
+        ]);
+
         // =====================================================================
         // PERMISOS Y MENÚ: ENTREGAS DE MERCANCÍA SAP (ODLN - CONCRETO / BASE)
         // =====================================================================
         $deliveryPermissions = [
             'deliveriesSAP-permission' => 'Entregas de Mercancia SAP (Acceso al modulo)',
-            'deliveriesSAP-view-all'   => 'Ver todas las Entregas de Mercancia SAP',
-            'deliveriesSAP-create'     => 'Crear y editar Entregas de Mercancia SAP (ODLN)',
-            'deliveriesSAP-send-sap'   => 'Enviar Entregas de Mercancia a SAP Service Layer',
-            'deliveriesSAP-delete'     => 'Eliminar borradores locales de Entregas SAP',
+            'deliveriesSAP-view-all' => 'Ver todas las Entregas de Mercancia SAP',
+            'deliveriesSAP-create' => 'Crear y editar Entregas de Mercancia SAP (ODLN)',
+            'deliveriesSAP-send-sap' => 'Enviar Entregas de Mercancia a SAP Service Layer',
+            'deliveriesSAP-delete' => 'Eliminar borradores locales de Entregas SAP',
             'deliveriesSAP-production' => 'Generar y cerrar Orden de Fabricacion (Concreto) desde Entregas',
-            'deliveriesSAP-vouchers'   => 'Seleccionar y vincular Vales (Base Triturada) en Entregas',
-            'deliveriesSAP-reprint'    => 'Reimprimir Remision de Entrega SAP mas de una vez',
+            'deliveriesSAP-vouchers' => 'Seleccionar y vincular Vales (Base Triturada) en Entregas',
+            'deliveriesSAP-reprint' => 'Reimprimir Remision de Entrega SAP mas de una vez',
         ];
 
         foreach ($deliveryPermissions as $permName => $permDesc) {
@@ -248,10 +276,10 @@ class BoilerplateServiceLayer extends Seeder {
         }
 
         $this->ensureMenuItem([
-            'title'          => 'Entregas de Mercancía SAP',
-            'icon'           => 'fas fa-truck',
-            'route'          => 'admin/deliveriesSAP',
-            'permission'     => 'deliveriesSAP-permission',
+            'title' => 'Entregas de Mercancía SAP',
+            'icon' => 'fas fa-truck',
+            'route' => 'admin/deliveriesSAP',
+            'permission' => 'deliveriesSAP-permission',
             'sibling_routes' => ['admin/invoicesSAP', 'admin/salesOrdersSAP', 'admin/quotesSAP'],
         ]);
 
