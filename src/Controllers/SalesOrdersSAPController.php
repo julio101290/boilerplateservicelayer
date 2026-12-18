@@ -3260,7 +3260,37 @@ class SalesOrdersSAPController extends BaseController {
                     odbc_free_result($rsQ);
                 }
 
-                // 3. Vales (@VALESINFO) y Traslados (OWTR)
+                // 3. Entregas directas desde la Orden (ODLN con BaseType = 17)
+                $deliveryEntries = [];
+                $rsDln = @odbc_exec($conn, "
+                    SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                           D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\"
+                    FROM \"DLN1\" D1
+                    INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\"
+                    WHERE D1.\"BaseEntry\" = {$docEntry} AND D1.\"BaseType\" = 17
+                ");
+                if ($rsDln) {
+                    while ($d = odbc_fetch_array($rsDln)) {
+                        $dEntry = (int) $d['DocEntry'];
+                        $deliveryEntries[$dEntry] = $dEntry;
+                        $dId = 'ODLN_' . $dEntry;
+                        $nodes[$dId] = [
+                            'id' => $dId,
+                            'group' => 'Entrega',
+                            'objType' => 15,
+                            'docEntry' => $dEntry,
+                            'docNum' => (string) $d['DocNum'],
+                            'fecha' => trim((string) $d['DocDate']),
+                            'total' => round((float) $d['DocTotal'], 2),
+                            'status' => ($d['CANCELED'] === 'Y') ? 'Cancelado' : ($d['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
+                            'color' => '#007bff',
+                        ];
+                        $edges[] = ['from' => $ordNodeId, 'to' => $dId, 'label' => 'Entrega'];
+                    }
+                    odbc_free_result($rsDln);
+                }
+
+                // 4. Vales (@VALESINFO), Traslados (OWTR) y Entregas ligadas por Vale (ODLN)
                 $rsVal = @odbc_exec($conn, "
                     SELECT
                         COUNT(*) AS \"TotalVales\",
@@ -3289,6 +3319,7 @@ class SalesOrdersSAPController extends BaseController {
                         ];
                         $edges[] = ['from' => $ordNodeId, 'to' => $vId, 'label' => 'Vales'];
 
+                        // Traslados generados con vales
                         $rsWtr = @odbc_exec($conn, "
                             SELECT DISTINCT W.\"DocEntry\", W.\"DocNum\", TO_VARCHAR(W.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\", W.\"DocStatus\"
                             FROM \"@VALESINFO\" V
@@ -3313,40 +3344,120 @@ class SalesOrdersSAPController extends BaseController {
                             }
                             odbc_free_result($rsWtr);
                         }
+
+                        // Entregas que consumieron vales de esta orden
+                        $rsValDln = @odbc_exec($conn, "
+                            SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                                   D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\"
+                            FROM \"@VALESINFO\" V
+                            INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = V.\"U_DOCENTRYUSO\"
+                            WHERE V.\"U_DOCENTRY\" = {$docEntry}
+                              AND IFNULL(V.\"U_DOCENTRYUSO\", 0) > 0
+                              AND IFNULL(V.\"U_OBJTYPEUSO\", 15) = 15
+                              AND IFNULL(V.\"U_CANCEL\", 'N') <> 'Y'
+                        ");
+                        if ($rsValDln) {
+                            while ($vd = odbc_fetch_array($rsValDln)) {
+                                $dEntry = (int) $vd['DocEntry'];
+                                $deliveryEntries[$dEntry] = $dEntry;
+                                $dId = 'ODLN_' . $dEntry;
+                                if (!isset($nodes[$dId])) {
+                                    $nodes[$dId] = [
+                                        'id' => $dId,
+                                        'group' => 'Entrega',
+                                        'objType' => 15,
+                                        'docEntry' => $dEntry,
+                                        'docNum' => (string) $vd['DocNum'],
+                                        'fecha' => trim((string) $vd['DocDate']),
+                                        'total' => round((float) $vd['DocTotal'], 2),
+                                        'status' => ($vd['CANCELED'] === 'Y') ? 'Cancelado' : ($vd['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
+                                        'color' => '#007bff',
+                                    ];
+                                }
+                                $edges[] = ['from' => $vId, 'to' => $dId, 'label' => 'Vale usado'];
+                            }
+                            odbc_free_result($rsValDln);
+                        }
                     }
                 }
 
-                // 4. Entregas (ODLN)
-                $deliveryEntries = [];
-                $rsDln = @odbc_exec($conn, "
-                    SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
-                           D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\"
-                    FROM \"DLN1\" D1
-                    INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\"
-                    WHERE D1.\"BaseEntry\" = {$docEntry} AND D1.\"BaseType\" = 17
+                // 5. Facturas (OINV) basadas en la Orden (17) o en Entregas (15)
+                $invoiceEntries = [];
+                $condInv = "(I1.\"BaseType\" = 17 AND I1.\"BaseEntry\" = {$docEntry})";
+                if (!empty($deliveryEntries)) {
+                    $condInv .= ' OR (I1."BaseType" = 15 AND I1."BaseEntry" IN (' . implode(',', $deliveryEntries) . '))';
+                }
+
+                $rsInv = @odbc_exec($conn, "
+                    SELECT DISTINCT I.\"DocEntry\", I.\"DocNum\", TO_VARCHAR(I.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                           I.\"DocTotal\", I.\"DocStatus\", I.\"CANCELED\", I.\"isIns\", I.\"U_FolioFiscal\",
+                           I1.\"BaseType\", I1.\"BaseEntry\"
+                    FROM \"INV1\" I1
+                    INNER JOIN \"OINV\" I ON I.\"DocEntry\" = I1.\"DocEntry\"
+                    WHERE {$condInv}
                 ");
-                if ($rsDln) {
-                    while ($d = odbc_fetch_array($rsDln)) {
-                        $dEntry = (int) $d['DocEntry'];
-                        $deliveryEntries[] = $dEntry;
-                        $dId = 'ODLN_' . $dEntry;
-                        $nodes[$dId] = [
-                            'id' => $dId,
-                            'group' => 'Entrega',
-                            'objType' => 15,
-                            'docEntry' => $dEntry,
-                            'docNum' => (string) $d['DocNum'],
-                            'fecha' => trim((string) $d['DocDate']),
-                            'total' => round((float) $d['DocTotal'], 2),
-                            'status' => ($d['CANCELED'] === 'Y') ? 'Cancelado' : ($d['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
-                            'color' => '#007bff',
+                if ($rsInv) {
+                    while ($inv = odbc_fetch_array($rsInv)) {
+                        $iEntry = (int) $inv['DocEntry'];
+                        $invoiceEntries[$iEntry] = $iEntry;
+                        $iId = 'OINV_' . $iEntry;
+                        $uuidSat = trim($this->toUtf8($inv['U_FolioFiscal'] ?? ''));
+                        $isReserve = strtoupper(trim((string) ($inv['isIns'] ?? 'N'))) === 'Y';
+
+                        $nodes[$iId] = [
+                            'id' => $iId,
+                            'group' => $isReserve ? 'Factura de Reserva' : 'Factura Deudores',
+                            'objType' => 13,
+                            'docEntry' => $iEntry,
+                            'docNum' => (string) $inv['DocNum'],
+                            'fecha' => trim((string) $inv['DocDate']),
+                            'total' => round((float) $inv['DocTotal'], 2),
+                            'status' => ($inv['CANCELED'] === 'Y') ? 'Cancelado' : ($uuidSat !== '' ? 'Timbrada' : ($inv['DocStatus'] === 'C' ? 'Pagada/Cerrada' : 'Abierta')),
+                            'uuid' => $uuidSat,
+                            'color' => '#28a745',
                         ];
-                        $edges[] = ['from' => $ordNodeId, 'to' => $dId, 'label' => 'Entrega'];
+
+                        $fromId = ((int) $inv['BaseType'] === 15) ? ('ODLN_' . $inv['BaseEntry']) : $ordNodeId;
+                        $edges[] = ['from' => $fromId, 'to' => $iId, 'label' => $isReserve ? 'Fact. Reserva' : 'Factura'];
                     }
-                    odbc_free_result($rsDln);
+                    odbc_free_result($rsInv);
                 }
 
-                // 5. Devoluciones (ORDN)
+                // 6. Entregas generadas desde Factura de Reserva (DLN1.BaseType = 13)
+                if (!empty($invoiceEntries)) {
+                    $inInv = implode(',', $invoiceEntries);
+                    $rsDlnRes = @odbc_exec($conn, "
+                        SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
+                               D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\", D1.\"BaseEntry\"
+                        FROM \"DLN1\" D1
+                        INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\"
+                        WHERE D1.\"BaseType\" = 13 AND D1.\"BaseEntry\" IN ({$inInv})
+                    ");
+                    if ($rsDlnRes) {
+                        while ($d = odbc_fetch_array($rsDlnRes)) {
+                            $dEntry = (int) $d['DocEntry'];
+                            $deliveryEntries[$dEntry] = $dEntry;
+                            $dId = 'ODLN_' . $dEntry;
+                            if (!isset($nodes[$dId])) {
+                                $nodes[$dId] = [
+                                    'id' => $dId,
+                                    'group' => 'Entrega',
+                                    'objType' => 15,
+                                    'docEntry' => $dEntry,
+                                    'docNum' => (string) $d['DocNum'],
+                                    'fecha' => trim((string) $d['DocDate']),
+                                    'total' => round((float) $d['DocTotal'], 2),
+                                    'status' => ($d['CANCELED'] === 'Y') ? 'Cancelado' : ($d['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
+                                    'color' => '#007bff',
+                                ];
+                            }
+                            $edges[] = ['from' => 'OINV_' . $d['BaseEntry'], 'to' => $dId, 'label' => 'Entrega'];
+                        }
+                        odbc_free_result($rsDlnRes);
+                    }
+                }
+
+                // 7. Devoluciones (ORDN) de todas las Entregas encontradas
                 if (!empty($deliveryEntries)) {
                     $inDel = implode(',', $deliveryEntries);
                     $rsRdn = @odbc_exec($conn, "
@@ -3376,47 +3487,7 @@ class SalesOrdersSAPController extends BaseController {
                     }
                 }
 
-                // 6. Facturas (OINV)
-                $invoiceEntries = [];
-                $condInv = "(I1.\"BaseType\" = 17 AND I1.\"BaseEntry\" = {$docEntry})";
-                if (!empty($deliveryEntries)) {
-                    $condInv .= ' OR (I1."BaseType" = 15 AND I1."BaseEntry" IN (' . implode(',', $deliveryEntries) . '))';
-                }
-
-                $rsInv = @odbc_exec($conn, "
-                    SELECT DISTINCT I.\"DocEntry\", I.\"DocNum\", TO_VARCHAR(I.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
-                           I.\"DocTotal\", I.\"DocStatus\", I.\"CANCELED\", I.\"U_FolioFiscal\", I1.\"BaseType\", I1.\"BaseEntry\"
-                    FROM \"INV1\" I1
-                    INNER JOIN \"OINV\" I ON I.\"DocEntry\" = I1.\"DocEntry\"
-                    WHERE {$condInv}
-                ");
-                if ($rsInv) {
-                    while ($inv = odbc_fetch_array($rsInv)) {
-                        $iEntry = (int) $inv['DocEntry'];
-                        $invoiceEntries[$iEntry] = $iEntry;
-                        $iId = 'OINV_' . $iEntry;
-                        $uuidSat = trim($this->toUtf8($inv['U_FolioFiscal'] ?? ''));
-
-                        $nodes[$iId] = [
-                            'id' => $iId,
-                            'group' => 'Factura Deudores',
-                            'objType' => 13,
-                            'docEntry' => $iEntry,
-                            'docNum' => (string) $inv['DocNum'],
-                            'fecha' => trim((string) $inv['DocDate']),
-                            'total' => round((float) $inv['DocTotal'], 2),
-                            'status' => ($inv['CANCELED'] === 'Y') ? 'Cancelado' : ($uuidSat !== '' ? 'Timbrada' : ($inv['DocStatus'] === 'C' ? 'Pagada/Cerrada' : 'Abierta')),
-                            'uuid' => $uuidSat,
-                            'color' => '#28a745',
-                        ];
-
-                        $fromId = ((int) $inv['BaseType'] === 15) ? ('ODLN_' . $inv['BaseEntry']) : $ordNodeId;
-                        $edges[] = ['from' => $fromId, 'to' => $iId, 'label' => 'Factura'];
-                    }
-                    odbc_free_result($rsInv);
-                }
-
-                // 7. Notas de Crédito (ORIN) y Pagos (ORCT)
+                // 8. Notas de Crédito (ORIN) y Pagos (ORCT)
                 if (!empty($invoiceEntries)) {
                     $inInv = implode(',', $invoiceEntries);
 

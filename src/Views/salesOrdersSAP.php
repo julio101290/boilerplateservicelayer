@@ -1626,9 +1626,42 @@
             layoutAndRenderRelMap();
         });
 
-        function getRelColumnIndex(objType) {
-            var map = {23: 0, 17: 1, 0: 2, 15: 2, 67: 3, 16: 3, 13: 3, 14: 4, 24: 4};
-            return (objType in map) ? map[objType] : 2;
+        function computeRelMapLevels(nodes, edges) {
+            var levels = {};
+            var inDegree = {};
+            var adj = {};
+
+            nodes.forEach(function (n) {
+                levels[n.id] = 0;
+                inDegree[n.id] = 0;
+                adj[n.id] = [];
+            });
+
+            edges.forEach(function (e) {
+                if (adj[e.from] && (e.to in inDegree)) {
+                    adj[e.from].push(e.to);
+                    inDegree[e.to]++;
+                }
+            });
+
+            var queue = nodes.filter(n => inDegree[n.id] === 0).map(n => n.id);
+            if (!queue.length && nodes.length) {
+                queue.push(nodes[0].id);
+            }
+
+            var visited = 0;
+            while (queue.length && visited < nodes.length * 4) {
+                var curr = queue.shift();
+                visited++;
+                (adj[curr] || []).forEach(function (nextId) {
+                    if (levels[nextId] < levels[curr] + 1) {
+                        levels[nextId] = levels[curr] + 1;
+                    }
+                    queue.push(nextId);
+                });
+            }
+
+            return levels;
         }
 
         function layoutAndRenderRelMap() {
@@ -1641,9 +1674,10 @@
                 return;
             }
 
+            var levels = computeRelMapLevels(relMapState.nodes, relMapState.edges);
             var columns = {};
             relMapState.nodes.forEach(function (n) {
-                var col = getRelColumnIndex(parseInt(n.objType, 10));
+                var col = levels[n.id] || 0;
                 if (!columns[col]) columns[col] = [];
                 columns[col].push(n);
             });
@@ -1696,6 +1730,8 @@
 
         function enableNodeDrag($el, nodeId) {
             var dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
+
+            $(document).off('.rel_' + nodeId);
 
             $el.on('mousedown', function (e) {
                 dragging = true;
