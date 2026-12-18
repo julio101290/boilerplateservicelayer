@@ -213,7 +213,7 @@ class SalesOrdersSAPController extends BaseController {
         ];
     }
 
-// =========================================================================
+    // =========================================================================
     // 1. LISTADO PRINCIPAL DE ÓRDENES DE VENTA (MARIADB + FLUJO VIVO EN SAP)
     // =========================================================================
 
@@ -3264,7 +3264,8 @@ class SalesOrdersSAPController extends BaseController {
                 $deliveryEntries = [];
                 $rsDln = @odbc_exec($conn, "
                     SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
-                           D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\"
+                           D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\",
+                           IFNULL(CAST(D.\"U_FolioInterno\" AS NVARCHAR(100)), '') AS \"FolioInterno\"
                     FROM \"DLN1\" D1
                     INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\"
                     WHERE D1.\"BaseEntry\" = {$docEntry} AND D1.\"BaseType\" = 17
@@ -3280,6 +3281,7 @@ class SalesOrdersSAPController extends BaseController {
                             'objType' => 15,
                             'docEntry' => $dEntry,
                             'docNum' => (string) $d['DocNum'],
+                            'folioInterno' => trim($this->toUtf8($d['FolioInterno'] ?? '')),
                             'fecha' => trim((string) $d['DocDate']),
                             'total' => round((float) $d['DocTotal'], 2),
                             'status' => ($d['CANCELED'] === 'Y') ? 'Cancelado' : ($d['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
@@ -3348,7 +3350,8 @@ class SalesOrdersSAPController extends BaseController {
                         // Entregas que consumieron vales de esta orden
                         $rsValDln = @odbc_exec($conn, "
                             SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
-                                   D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\"
+                                   D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\",
+                                   IFNULL(CAST(D.\"U_FolioInterno\" AS NVARCHAR(100)), '') AS \"FolioInterno\"
                             FROM \"@VALESINFO\" V
                             INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = V.\"U_DOCENTRYUSO\"
                             WHERE V.\"U_DOCENTRY\" = {$docEntry}
@@ -3368,6 +3371,7 @@ class SalesOrdersSAPController extends BaseController {
                                         'objType' => 15,
                                         'docEntry' => $dEntry,
                                         'docNum' => (string) $vd['DocNum'],
+                                        'folioInterno' => trim($this->toUtf8($vd['FolioInterno'] ?? '')),
                                         'fecha' => trim((string) $vd['DocDate']),
                                         'total' => round((float) $vd['DocTotal'], 2),
                                         'status' => ($vd['CANCELED'] === 'Y') ? 'Cancelado' : ($vd['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),
@@ -3428,7 +3432,8 @@ class SalesOrdersSAPController extends BaseController {
                     $inInv = implode(',', $invoiceEntries);
                     $rsDlnRes = @odbc_exec($conn, "
                         SELECT DISTINCT D.\"DocEntry\", D.\"DocNum\", TO_VARCHAR(D.\"DocDate\", 'YYYY-MM-DD') AS \"DocDate\",
-                               D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\", D1.\"BaseEntry\"
+                               D.\"DocTotal\", D.\"DocStatus\", D.\"CANCELED\", D1.\"BaseEntry\",
+                               IFNULL(CAST(D.\"U_FolioInterno\" AS NVARCHAR(100)), '') AS \"FolioInterno\"
                         FROM \"DLN1\" D1
                         INNER JOIN \"ODLN\" D ON D.\"DocEntry\" = D1.\"DocEntry\"
                         WHERE D1.\"BaseType\" = 13 AND D1.\"BaseEntry\" IN ({$inInv})
@@ -3445,6 +3450,7 @@ class SalesOrdersSAPController extends BaseController {
                                     'objType' => 15,
                                     'docEntry' => $dEntry,
                                     'docNum' => (string) $d['DocNum'],
+                                    'folioInterno' => trim($this->toUtf8($d['FolioInterno'] ?? '')),
                                     'fecha' => trim((string) $d['DocDate']),
                                     'total' => round((float) $d['DocTotal'], 2),
                                     'status' => ($d['CANCELED'] === 'Y') ? 'Cancelado' : ($d['DocStatus'] === 'C' ? 'Cerrado' : 'Abierto'),

@@ -54,7 +54,7 @@
     }
     .rel-node {
         position: absolute;
-        width: 215px;
+        width: 220px;
         background: #ffffff;
         border-radius: 6px;
         box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
@@ -1683,8 +1683,8 @@
             });
 
             var colKeys = Object.keys(columns).map(Number).sort((a, b) => a - b);
-            var colGap = 265;
-            var rowGap = 145;
+            var colGap = 270;
+            var rowGap = 160;
             var maxX = 1100;
             var maxY = 490;
 
@@ -1693,9 +1693,12 @@
                     var x = 25 + visualColIdx * colGap;
                     var y = 25 + rowIdx * rowGap;
                     relMapState.positions[node.id] = {x: x, y: y};
-                    if (x + 260 > maxX) maxX = x + 260;
-                    if (y + 160 > maxY) maxY = y + 160;
+                    if (x + 265 > maxX) maxX = x + 265;
+                    if (y + 175 > maxY) maxY = y + 175;
 
+                    var folioInternoRow = node.folioInterno
+                        ? `<div class="small text-primary font-weight-bold text-truncate" title="Folio Interno: ${escHtml(node.folioInterno)}"><i class="fas fa-tag mr-1"></i>Folio Int.: ${escHtml(node.folioInterno)}</div>`
+                        : '';
                     var uuidRow = node.uuid
                         ? `<div class="text-truncate small text-success" title="${escHtml(node.uuid)}"><i class="fas fa-stamp mr-1"></i>${escHtml(node.uuid)}</div>`
                         : '';
@@ -1712,6 +1715,7 @@
                             </div>
                             <div class="rel-node-body">
                                 <div class="font-weight-bold">Folio: ${escHtml(node.docNum)}</div>
+                                ${folioInternoRow}
                                 <div class="text-muted small">DocEntry: ${escHtml(node.docEntry)} ${node.fecha ? ' | ' + escHtml(node.fecha) : ''}</div>
                                 ${totalRow}
                                 ${uuidRow}
