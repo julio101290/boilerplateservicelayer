@@ -38,10 +38,10 @@ class CustomerSAPController extends BaseController {
             $result = $this->getCustomersODBC($searchValue, $start, $length, $orderColumnIndex, $orderDir);
 
             return $this->response->setJSON([
-                'draw' => $draw,
-                'recordsTotal' => $result['recordsTotal'],
-                'recordsFiltered' => $result['recordsFiltered'],
-                'data' => $result['data'],
+                        'draw' => $draw,
+                        'recordsTotal' => $result['recordsTotal'],
+                        'recordsFiltered' => $result['recordsFiltered'],
+                        'data' => $result['data'],
             ]);
         }
 
@@ -60,7 +60,7 @@ class CustomerSAPController extends BaseController {
 
             $udfMap = $this->getOcrdUdfMap($conn);
             $colFiscRegime = $udfMap['u_b1sys_fiscregime'] ?? null;
-            $colRegFiscal  = $udfMap['u_regimenfiscal'] ?? null;
+            $colRegFiscal = $udfMap['u_regimenfiscal'] ?? null;
 
             if ($colFiscRegime && $colRegFiscal) {
                 $regimenExpr = "COALESCE(NULLIF(T0.\"{$colFiscRegime}\", ''), T0.\"{$colRegFiscal}\")";
@@ -73,15 +73,15 @@ class CustomerSAPController extends BaseController {
             }
 
             $columnsMap = [
-                1  => 'T0."CardCode"',
-                2  => 'T0."CardName"',
-                3  => 'T0."LicTradNum"',
-                4  => 'T0."ZipCode"',
-                5  => ($colFiscRegime ? "T0.\"{$colFiscRegime}\"" : ($colRegFiscal ? "T0.\"{$colRegFiscal}\"" : 'T0."CardCode"')),
-                6  => 'T1."GroupName"',
-                7  => 'T0."Phone1"',
-                8  => 'T2."SlpName"',
-                9  => 'T0."Balance"',
+                1 => 'T0."CardCode"',
+                2 => 'T0."CardName"',
+                3 => 'T0."LicTradNum"',
+                4 => 'T0."ZipCode"',
+                5 => ($colFiscRegime ? "T0.\"{$colFiscRegime}\"" : ($colRegFiscal ? "T0.\"{$colRegFiscal}\"" : 'T0."CardCode"')),
+                6 => 'T1."GroupName"',
+                7 => 'T0."Phone1"',
+                8 => 'T2."SlpName"',
+                9 => 'T0."Balance"',
                 10 => 'T0."validFor"',
             ];
             $orderExpr = $columnsMap[$orderColumnIndex] ?? 'T0."CardCode"';
@@ -223,9 +223,7 @@ class CustomerSAPController extends BaseController {
             $udfSelectParts = [];
             foreach ($udfAliases as $alias) {
                 $realCol = $udfMap[strtolower($alias)] ?? null;
-                $udfSelectParts[] = $realCol !== null
-                    ? "COALESCE(TO_NVARCHAR(\"{$realCol}\"), '') AS \"{$alias}\""
-                    : "'' AS \"{$alias}\"";
+                $udfSelectParts[] = $realCol !== null ? "COALESCE(TO_NVARCHAR(\"{$realCol}\"), '') AS \"{$alias}\"" : "'' AS \"{$alias}\"";
             }
             $udfSelectSql = implode(",\n                        ", $udfSelectParts);
 
@@ -310,40 +308,40 @@ class CustomerSAPController extends BaseController {
             }
 
             return $this->response->setJSON([
-                'CardCode' => $row['CardCode'] ?? '',
-                'CardName' => $row['CardName'] ?? '',
-                'CardFName' => $row['CardFName'] ?? '',
-                'LicTradNum' => $row['LicTradNum'] ?? '',
-                'CmpPrivate' => $row['CmpPrivate'] ?? 'C',
-                'GroupCode' => $row['GroupCode'] !== null ? (int) $row['GroupCode'] : '',
-                'Currency' => $row['Currency'] ?? '',
-                'Phone1' => $row['Phone1'] ?? '',
-                'Phone2' => $row['Phone2'] ?? '',
-                'Cellular' => $row['Cellular'] ?? '',
-                'E_Mail' => $row['E_Mail'] ?? '',
-                'SlpCode' => $row['SlpCode'] !== null ? (int) $row['SlpCode'] : '',
-                'GroupNum' => $row['GroupNum'] !== null ? (int) $row['GroupNum'] : '',
-                'ListNum' => $row['ListNum'] !== null ? (int) $row['ListNum'] : '',
-                'CreditLine' => $row['CreditLine'] !== null ? (float) $row['CreditLine'] : 0,
-                'PymCode' => $row['PymCode'] ?? '',
-                'Active' => $isActive,
-                'Series' => $row['Series'] !== null ? (int) $row['Series'] : '',
-                // Campos fiscales CFDI 4.0
-                'U_B1SYS_FiscRegime' => $regimen,
-                'U_B1SYS_MainUsage' => $row['U_B1SYS_MainUsage'] ?? '',
-                'U_B1SYS_SubjToTax' => !empty($row['U_B1SYS_SubjToTax']) ? $row['U_B1SYS_SubjToTax'] : '02',
-                'U_EMails' => $row['U_EMails'] ?? '',
-                // Dirección Fiscal (CRD1 - AdresType = 'B')
-                'BillAddressName' => $billAddr['Address'] ?? ($billToDef !== '' ? $billToDef : 'FACTURACION'),
-                'BillStreet' => $billAddr['Street'] ?? '',
-                'BillStreetNo' => $billAddr['StreetNo'] ?? '',
-                'BillBuilding' => $billAddr['Building'] ?? '',
-                'BillBlock' => $billAddr['Block'] ?? '',
-                'BillZipCode' => $billAddr['ZipCode'] ?? ($row['ZipCode'] ?? ''),
-                'BillCity' => $billAddr['City'] ?? '',
-                'BillCounty' => $billAddr['County'] ?? '',
-                'BillState' => $billAddr['State'] ?? '',
-                'BillCountry' => !empty($billAddr['Country']) ? $billAddr['Country'] : 'MX',
+                        'CardCode' => $row['CardCode'] ?? '',
+                        'CardName' => $row['CardName'] ?? '',
+                        'CardFName' => $row['CardFName'] ?? '',
+                        'LicTradNum' => $row['LicTradNum'] ?? '',
+                        'CmpPrivate' => $row['CmpPrivate'] ?? 'C',
+                        'GroupCode' => $row['GroupCode'] !== null ? (int) $row['GroupCode'] : '',
+                        'Currency' => $row['Currency'] ?? '',
+                        'Phone1' => $row['Phone1'] ?? '',
+                        'Phone2' => $row['Phone2'] ?? '',
+                        'Cellular' => $row['Cellular'] ?? '',
+                        'E_Mail' => $row['E_Mail'] ?? '',
+                        'SlpCode' => $row['SlpCode'] !== null ? (int) $row['SlpCode'] : '',
+                        'GroupNum' => $row['GroupNum'] !== null ? (int) $row['GroupNum'] : '',
+                        'ListNum' => $row['ListNum'] !== null ? (int) $row['ListNum'] : '',
+                        'CreditLine' => $row['CreditLine'] !== null ? (float) $row['CreditLine'] : 0,
+                        'PymCode' => $row['PymCode'] ?? '',
+                        'Active' => $isActive,
+                        'Series' => $row['Series'] !== null ? (int) $row['Series'] : '',
+                        // Campos fiscales CFDI 4.0
+                        'U_B1SYS_FiscRegime' => $regimen,
+                        'U_B1SYS_MainUsage' => $row['U_B1SYS_MainUsage'] ?? '',
+                        'U_B1SYS_SubjToTax' => !empty($row['U_B1SYS_SubjToTax']) ? $row['U_B1SYS_SubjToTax'] : '02',
+                        'U_EMails' => $row['U_EMails'] ?? '',
+                        // Dirección Fiscal (CRD1 - AdresType = 'B')
+                        'BillAddressName' => $billAddr['Address'] ?? ($billToDef !== '' ? $billToDef : 'FACTURACION'),
+                        'BillStreet' => $billAddr['Street'] ?? '',
+                        'BillStreetNo' => $billAddr['StreetNo'] ?? '',
+                        'BillBuilding' => $billAddr['Building'] ?? '',
+                        'BillBlock' => $billAddr['Block'] ?? '',
+                        'BillZipCode' => $billAddr['ZipCode'] ?? ($row['ZipCode'] ?? ''),
+                        'BillCity' => $billAddr['City'] ?? '',
+                        'BillCounty' => $billAddr['County'] ?? '',
+                        'BillState' => $billAddr['State'] ?? '',
+                        'BillCountry' => !empty($billAddr['Country']) ? $billAddr['Country'] : 'MX',
             ]);
         } catch (\Throwable $e) {
             if ($conn) {
@@ -457,14 +455,21 @@ class CustomerSAPController extends BaseController {
      * Alta (POST, siempre con Serie C automática) y Edición (PATCH) de Cliente vía Service Layer.
      * La modificación del Límite de Crédito está controlada por el permiso customersSAP-credit-limit.
      */
+
+    /**
+     * Alta (POST, siempre con Serie C automática) y Edición (PATCH) de Cliente vía Service Layer.
+     * La modificación del Límite de Crédito está controlada por el permiso customersSAP-credit-limit.
+     */
     public function save() {
         helper('auth');
         $userName = user()->username;
         $datos = $this->request->getPost();
 
+        $toUpper = static fn($val): string => mb_strtoupper(trim((string) $val), 'UTF-8');
+
         $isEdit = ($datos['isEdit'] ?? '0') === '1';
         $cardCode = trim((string) ($datos['CardCode'] ?? ''));
-        $cardName = trim((string) ($datos['CardName'] ?? ''));
+        $cardName = $toUpper($datos['CardName'] ?? '');
 
         if (!$isEdit && !has_permission('customersSAP-create')) {
             return $this->respond(['status' => 403, 'message' => 'No tienes permiso para crear clientes en SAP'], 403);
@@ -482,9 +487,9 @@ class CustomerSAPController extends BaseController {
             $serieC = $this->getCustomerSeriesC();
             if (!$serieC || empty($serieC['Series'])) {
                 return $this->respond([
-                    'status' => 500,
-                    'message' => 'No se encontró una serie activa de Clientes (C) en NNM1 de SAP.'
-                ], 500);
+                            'status' => 500,
+                            'message' => 'No se encontró una serie activa de Clientes (C) en NNM1 de SAP.'
+                                ], 500);
             }
             $seriesId = (int) $serieC['Series'];
         } elseif ($cardCode === '') {
@@ -501,8 +506,8 @@ class CustomerSAPController extends BaseController {
 
         $payload = [
             'CardName' => $cardName,
-            'CardForeignName' => trim((string) ($datos['CardFName'] ?? '')),
-            'FederalTaxID' => strtoupper(trim((string) ($datos['LicTradNum'] ?? ''))),
+            'CardForeignName' => $toUpper($datos['CardFName'] ?? ''),
+            'FederalTaxID' => $toUpper($datos['LicTradNum'] ?? ''),
             'CompanyPrivate' => $cmpPrivateMap[$cmpPrivateCode] ?? 'cCompany',
             'Phone1' => trim((string) ($datos['Phone1'] ?? '')),
             'Phone2' => trim((string) ($datos['Phone2'] ?? '')),
@@ -521,7 +526,7 @@ class CustomerSAPController extends BaseController {
         }
 
         if (isset($udfMap['u_b1sys_mainusage'])) {
-            $payload[$udfMap['u_b1sys_mainusage']] = strtoupper(trim((string) ($datos['U_B1SYS_MainUsage'] ?? '')));
+            $payload[$udfMap['u_b1sys_mainusage']] = $toUpper($datos['U_B1SYS_MainUsage'] ?? '');
         }
         if (isset($udfMap['u_b1sys_subjtotax'])) {
             $payload[$udfMap['u_b1sys_subjtotax']] = trim((string) ($datos['U_B1SYS_SubjToTax'] ?? '02')) ?: '02';
@@ -575,17 +580,17 @@ class CustomerSAPController extends BaseController {
         }
 
         // Dirección Fiscal (CRD1 - bo_BillTo)
-        $billAddrName = trim((string) ($datos['BillAddressName'] ?? ''));
+        $billAddrName = $toUpper($datos['BillAddressName'] ?? '');
         if ($billAddrName === '') {
             $billAddrName = 'FACTURACION';
         }
-        $billStreet = trim((string) ($datos['BillStreet'] ?? ''));
-        $billStreetNo = trim((string) ($datos['BillStreetNo'] ?? ''));
-        $billBuilding = trim((string) ($datos['BillBuilding'] ?? ''));
-        $billBlock = trim((string) ($datos['BillBlock'] ?? ''));
-        $billZipCode = trim((string) ($datos['BillZipCode'] ?? ''));
-        $billCity = trim((string) ($datos['BillCity'] ?? ''));
-        $billCounty = trim((string) ($datos['BillCounty'] ?? ''));
+        $billStreet = $toUpper($datos['BillStreet'] ?? '');
+        $billStreetNo = $toUpper($datos['BillStreetNo'] ?? '');
+        $billBuilding = $toUpper($datos['BillBuilding'] ?? '');
+        $billBlock = $toUpper($datos['BillBlock'] ?? '');
+        $billZipCode = $toUpper($datos['BillZipCode'] ?? '');
+        $billCity = $toUpper($datos['BillCity'] ?? '');
+        $billCounty = $toUpper($datos['BillCounty'] ?? '');
         $billState = trim((string) ($datos['BillState'] ?? ''));
         $billCountry = trim((string) ($datos['BillCountry'] ?? 'MX')) ?: 'MX';
 
@@ -597,17 +602,17 @@ class CustomerSAPController extends BaseController {
                 if ($hasBillAddressData) {
                     $payload['BilltoDefault'] = $billAddrName;
                     $payload['BPAddresses'] = [[
-                        'AddressName' => $billAddrName,
-                        'AddressType' => 'bo_BillTo',
-                        'Street' => $billStreet,
-                        'StreetNo' => $billStreetNo,
-                        'BuildingFloorRoom' => $billBuilding,
-                        'Block' => $billBlock,
-                        'ZipCode' => $billZipCode,
-                        'City' => $billCity,
-                        'County' => $billCounty,
-                        'State' => $billState,
-                        'Country' => $billCountry,
+                    'AddressName' => $billAddrName,
+                    'AddressType' => 'bo_BillTo',
+                    'Street' => $billStreet,
+                    'StreetNo' => $billStreetNo,
+                    'BuildingFloorRoom' => $billBuilding,
+                    'Block' => $billBlock,
+                    'ZipCode' => $billZipCode,
+                    'City' => $billCity,
+                    'County' => $billCounty,
+                    'State' => $billState,
+                    'Country' => $billCountry,
                     ]];
                 }
 
@@ -656,18 +661,18 @@ class CustomerSAPController extends BaseController {
                     if ($matchedIndex !== null) {
                         $target = $existingAddrs[$matchedIndex];
                         $payload['BPAddresses'] = [[
-                            'RowNum' => (int) $target['RowNum'],
-                            'AddressName' => $target['AddressName'],
-                            'AddressType' => 'bo_BillTo',
-                            'Street' => $billStreet,
-                            'StreetNo' => $billStreetNo,
-                            'BuildingFloorRoom' => $billBuilding,
-                            'Block' => $billBlock,
-                            'ZipCode' => $billZipCode,
-                            'City' => $billCity,
-                            'County' => $billCounty,
-                            'State' => $billState,
-                            'Country' => $billCountry,
+                        'RowNum' => (int) $target['RowNum'],
+                        'AddressName' => $target['AddressName'],
+                        'AddressType' => 'bo_BillTo',
+                        'Street' => $billStreet,
+                        'StreetNo' => $billStreetNo,
+                        'BuildingFloorRoom' => $billBuilding,
+                        'Block' => $billBlock,
+                        'ZipCode' => $billZipCode,
+                        'City' => $billCity,
+                        'County' => $billCounty,
+                        'State' => $billState,
+                        'Country' => $billCountry,
                         ]];
                         if ($currentBillDef === '') {
                             $payload['BilltoDefault'] = $target['AddressName'];
@@ -675,17 +680,17 @@ class CustomerSAPController extends BaseController {
                     } else {
                         $payload['BilltoDefault'] = $billAddrName;
                         $payload['BPAddresses'] = [[
-                            'AddressName' => $billAddrName,
-                            'AddressType' => 'bo_BillTo',
-                            'Street' => $billStreet,
-                            'StreetNo' => $billStreetNo,
-                            'BuildingFloorRoom' => $billBuilding,
-                            'Block' => $billBlock,
-                            'ZipCode' => $billZipCode,
-                            'City' => $billCity,
-                            'County' => $billCounty,
-                            'State' => $billState,
-                            'Country' => $billCountry,
+                        'AddressName' => $billAddrName,
+                        'AddressType' => 'bo_BillTo',
+                        'Street' => $billStreet,
+                        'StreetNo' => $billStreetNo,
+                        'BuildingFloorRoom' => $billBuilding,
+                        'Block' => $billBlock,
+                        'ZipCode' => $billZipCode,
+                        'City' => $billCity,
+                        'County' => $billCounty,
+                        'State' => $billState,
+                        'Country' => $billCountry,
                         ]];
                     }
                 }
@@ -714,16 +719,14 @@ class CustomerSAPController extends BaseController {
         if ($res['httpCode'] < 200 || $res['httpCode'] >= 300) {
             $msgError = $res['body']['error']['message']['value'] ?? 'Error en Service Layer';
             return $this->respond([
-                'status' => $res['httpCode'],
-                'message' => $msgError,
-                'body' => $res['body']
-            ], $res['httpCode'] ?: 500);
+                        'status' => $res['httpCode'],
+                        'message' => $msgError,
+                        'body' => $res['body']
+                            ], $res['httpCode'] ?: 500);
         }
 
         $finalCardCode = !$isEdit ? ($res['body']['CardCode'] ?? $cardCode) : $cardCode;
-        $creditLog = ($canEditCreditLimit && isset($payload['CreditLimit']))
-            ? ' | Límite de Crédito: ' . number_format((float) $payload['CreditLimit'], 2)
-            : '';
+        $creditLog = ($canEditCreditLimit && isset($payload['CreditLimit'])) ? ' | Límite de Crédito: ' . number_format((float) $payload['CreditLimit'], 2) : '';
 
         $this->log->save([
             'description' => (!$isEdit ? 'Creación' : 'Actualización') . " de cliente SAP ({$finalCardCode} - {$cardName}){$creditLog}",
@@ -731,10 +734,10 @@ class CustomerSAPController extends BaseController {
         ]);
 
         return $this->respond([
-            'status' => 200,
-            'message' => !$isEdit ? "Cliente {$finalCardCode} creado correctamente" : "Cliente {$finalCardCode} actualizado correctamente",
-            'data' => $res['body']
-        ], 200);
+                    'status' => 200,
+                    'message' => !$isEdit ? "Cliente {$finalCardCode} creado correctamente" : "Cliente {$finalCardCode} actualizado correctamente",
+                    'data' => $res['body']
+                        ], 200);
     }
 
     // =========================================================================
@@ -748,30 +751,30 @@ class CustomerSAPController extends BaseController {
 
     public function getGroupsAjax() {
         return $this->queryCatalogJson(
-            'SELECT "GroupCode", "GroupName" FROM OCRG WHERE "GroupType" = \'C\' ORDER BY "GroupName" ASC',
-            fn($row) => ['GroupCode' => (int) $row['GroupCode'], 'GroupName' => $row['GroupName']]
-        );
+                        'SELECT "GroupCode", "GroupName" FROM OCRG WHERE "GroupType" = \'C\' ORDER BY "GroupName" ASC',
+                        fn($row) => ['GroupCode' => (int) $row['GroupCode'], 'GroupName' => $row['GroupName']]
+                );
     }
 
     public function getSalesPersonsAjax() {
         return $this->queryCatalogJson(
-            'SELECT "SlpCode", "SlpName" FROM OSLP WHERE "Active" = \'Y\' ORDER BY "SlpName" ASC',
-            fn($row) => ['SlpCode' => (int) $row['SlpCode'], 'SlpName' => $row['SlpName']]
-        );
+                        'SELECT "SlpCode", "SlpName" FROM OSLP WHERE "Active" = \'Y\' ORDER BY "SlpName" ASC',
+                        fn($row) => ['SlpCode' => (int) $row['SlpCode'], 'SlpName' => $row['SlpName']]
+                );
     }
 
     public function getPaymentTermsAjax() {
         return $this->queryCatalogJson(
-            'SELECT "GroupNum", "PymntGroup" FROM OCTG ORDER BY "PymntGroup" ASC',
-            fn($row) => ['GroupNum' => (int) $row['GroupNum'], 'PymntGroup' => $row['PymntGroup']]
-        );
+                        'SELECT "GroupNum", "PymntGroup" FROM OCTG ORDER BY "PymntGroup" ASC',
+                        fn($row) => ['GroupNum' => (int) $row['GroupNum'], 'PymntGroup' => $row['PymntGroup']]
+                );
     }
 
     public function getPriceListsAjax() {
         return $this->queryCatalogJson(
-            'SELECT "ListNum", "ListName" FROM OPLN ORDER BY "ListNum" ASC',
-            fn($row) => ['ListNum' => (int) $row['ListNum'], 'ListName' => $row['ListName']]
-        );
+                        'SELECT "ListNum", "ListName" FROM OPLN ORDER BY "ListNum" ASC',
+                        fn($row) => ['ListNum' => (int) $row['ListNum'], 'ListName' => $row['ListName']]
+                );
     }
 
     public function getCurrenciesAjax() {
@@ -802,36 +805,36 @@ class CustomerSAPController extends BaseController {
 
     public function getRegimenFiscalAjax() {
         return $this->queryCatalogJson(
-            'SELECT "Code", "Name" FROM "@CAT_REGFISCAL" ORDER BY "Code" ASC',
-            fn($row) => [
-                'Code' => trim((string) $row['Code']),
-                'Name' => trim((string) $row['Code']) . ' - ' . trim((string) ($row['Name'] ?? '')),
-            ]
-        );
+                        'SELECT "Code", "Name" FROM "@CAT_REGFISCAL" ORDER BY "Code" ASC',
+                        fn($row) => [
+                    'Code' => trim((string) $row['Code']),
+                    'Name' => trim((string) $row['Code']) . ' - ' . trim((string) ($row['Name'] ?? '')),
+                        ]
+                );
     }
 
     public function getSubjectToTaxAjax() {
         return $this->queryCatalogJson(
-            "SELECT T1.\"FldValue\", T1.\"Descr\"
+                        "SELECT T1.\"FldValue\", T1.\"Descr\"
              FROM CUFD T0
              INNER JOIN UFD1 T1 ON T0.\"TableID\" = T1.\"TableID\" AND T0.\"FieldID\" = T1.\"FieldID\"
              WHERE T0.\"TableID\" = 'OCRD' AND T0.\"AliasID\" = 'B1SYS_SubjToTax'
              ORDER BY T1.\"IndexID\" ASC",
-            fn($row) => [
-                'Code' => trim((string) $row['FldValue']),
-                'Name' => trim((string) $row['FldValue']) . ' - ' . trim((string) ($row['Descr'] ?? '')),
-            ]
-        );
+                        fn($row) => [
+                    'Code' => trim((string) $row['FldValue']),
+                    'Name' => trim((string) $row['FldValue']) . ' - ' . trim((string) ($row['Descr'] ?? '')),
+                        ]
+                );
     }
 
     public function getPaymentMethodsAjax() {
         return $this->queryCatalogJson(
-            'SELECT "PayMethCod", "Descript" FROM OPYM WHERE "Type" = \'I\' AND "Active" = \'Y\' ORDER BY "PayMethCod" ASC',
-            fn($row) => [
-                'Code' => trim((string) $row['PayMethCod']),
-                'Name' => trim((string) $row['PayMethCod']) . ' - ' . trim((string) ($row['Descript'] ?? '')),
-            ]
-        );
+                        'SELECT "PayMethCod", "Descript" FROM OPYM WHERE "Type" = \'I\' AND "Active" = \'Y\' ORDER BY "PayMethCod" ASC',
+                        fn($row) => [
+                    'Code' => trim((string) $row['PayMethCod']),
+                    'Name' => trim((string) $row['PayMethCod']) . ' - ' . trim((string) ($row['Descript'] ?? '')),
+                        ]
+                );
     }
 
     public function getMainUsageAjax() {
@@ -866,12 +869,12 @@ class CustomerSAPController extends BaseController {
 
     public function getCountriesAjax() {
         return $this->queryCatalogJson(
-            'SELECT "Code", "Name" FROM OCRY ORDER BY "Name" ASC',
-            fn($row) => [
-                'Code' => trim((string) $row['Code']),
-                'Name' => trim((string) $row['Code']) . ' - ' . trim((string) ($row['Name'] ?? '')),
-            ]
-        );
+                        'SELECT "Code", "Name" FROM OCRY ORDER BY "Name" ASC',
+                        fn($row) => [
+                    'Code' => trim((string) $row['Code']),
+                    'Name' => trim((string) $row['Code']) . ' - ' . trim((string) ($row['Name'] ?? '')),
+                        ]
+                );
     }
 
     public function getStatesAjax() {
@@ -879,19 +882,19 @@ class CustomerSAPController extends BaseController {
         $countryEsc = str_replace("'", "''", $country);
 
         return $this->queryCatalogJson(
-            "SELECT \"Code\", \"Name\" FROM OCST WHERE \"Country\" = '{$countryEsc}' ORDER BY \"Name\" ASC",
-            fn($row) => [
-                'Code' => trim((string) $row['Code']),
-                'Name' => trim((string) $row['Code']) . ' - ' . trim((string) ($row['Name'] ?? '')),
-            ]
-        );
+                        "SELECT \"Code\", \"Name\" FROM OCST WHERE \"Country\" = '{$countryEsc}' ORDER BY \"Name\" ASC",
+                        fn($row) => [
+                    'Code' => trim((string) $row['Code']),
+                    'Name' => trim((string) $row['Code']) . ' - ' . trim((string) ($row['Name'] ?? '')),
+                        ]
+                );
     }
 
     public function getBranchesAjax() {
         return $this->queryCatalogJson(
-            'SELECT "BPLId", "BPLName" FROM OBPL WHERE "Disabled" = \'N\' ORDER BY "BPLId" ASC',
-            fn($row) => ['BPLId' => (int) $row['BPLId'], 'BPLName' => $row['BPLName']]
-        );
+                        'SELECT "BPLId", "BPLName" FROM OBPL WHERE "Disabled" = \'N\' ORDER BY "BPLId" ASC',
+                        fn($row) => ['BPLId' => (int) $row['BPLId'], 'BPLName' => $row['BPLName']]
+                );
     }
 
     // =========================================================================
@@ -985,10 +988,10 @@ class CustomerSAPController extends BaseController {
             }
 
             $patchRes = $this->slRequest(
-                'PATCH',
-                "/BusinessPartners('{$key}')",
-                ['BPBranchAssignment' => $updated],
-                ['B1S-ReplaceCollectionsOnPatch: true']
+                    'PATCH',
+                    "/BusinessPartners('{$key}')",
+                    ['BPBranchAssignment' => $updated],
+                    ['B1S-ReplaceCollectionsOnPatch: true']
             );
 
             if ($patchRes['httpCode'] < 200 || $patchRes['httpCode'] >= 300) {
@@ -1055,10 +1058,10 @@ class CustomerSAPController extends BaseController {
             }
 
             $patchRes = $this->slRequest(
-                'PATCH',
-                "/BusinessPartners('{$key}')",
-                ['BPBranchAssignment' => $updated],
-                ['B1S-ReplaceCollectionsOnPatch: true']
+                    'PATCH',
+                    "/BusinessPartners('{$key}')",
+                    ['BPBranchAssignment' => $updated],
+                    ['B1S-ReplaceCollectionsOnPatch: true']
             );
 
             if ($patchRes['httpCode'] < 200 || $patchRes['httpCode'] >= 300) {
@@ -1110,10 +1113,10 @@ class CustomerSAPController extends BaseController {
         }
 
         $conn = @odbc_connect(
-            $dataConect['nameODBC'],
-            $dataConect['userODBC'],
-            $dataConect['passwordODBC']
-        );
+                        $dataConect['nameODBC'],
+                        $dataConect['userODBC'],
+                        $dataConect['passwordODBC']
+                );
 
         if (!$conn) {
             throw new \Exception('Error al conectar por ODBC: ' . odbc_errormsg());
@@ -1136,11 +1139,11 @@ class CustomerSAPController extends BaseController {
         }
 
         $conexionSap = $this->serviceLayerController->login(
-            $dataSL['url'],
-            $dataSL['port'],
-            $dataSL['password'],
-            $dataSL['username'],
-            $dataSL['companyDB']
+                $dataSL['url'],
+                $dataSL['port'],
+                $dataSL['password'],
+                $dataSL['username'],
+                $dataSL['companyDB']
         );
 
         if (empty($conexionSap->SessionId)) {
@@ -1161,7 +1164,7 @@ class CustomerSAPController extends BaseController {
             'Content-Type: application/json',
             'User-Agent: PHP',
             'B1S-CaseInsensitive: true'
-        ], $extraHeaders);
+                ], $extraHeaders);
 
         $opts = [
             CURLOPT_URL => $slRoot . '/' . ltrim($endpoint, '/'),

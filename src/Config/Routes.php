@@ -1325,4 +1325,36 @@ $routes->group('admin', function ($routes) {
                 $routes->post('addCustomerBranch', 'CustomerSAPController::addCustomerBranch');
                 $routes->post('removeCustomerBranch', 'CustomerSAPController::removeCustomerBranch');
             });
+
+    // =========================================================================
+    // REQUISICIONES / SOLICITUDES DE COMPRA SAP (OPRQ - 1470000113)
+    // =========================================================================
+    $routes->group('purchaseRequestsSAP', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+            ], static function ($routes) {
+                $routes->get('/', 'PurchaseRequestsSAPController::index');
+                $routes->get('newRequest', 'PurchaseRequestsSAPController::newRequest');
+                $routes->get('edit/(:segment)', 'PurchaseRequestsSAPController::editRequest/$1');
+                $routes->post('save', 'PurchaseRequestsSAPController::save');
+                $routes->delete('delete/(:num)', 'PurchaseRequestsSAPController::delete/$1');
+
+                $routes->post('getSapRequestsAjax', 'PurchaseRequestsSAPController::getSapRequestsAjax');
+                $routes->post('getUserContextAjax', 'PurchaseRequestsSAPController::getUserContextAjax');
+                $routes->post('getCatalogsSAPAjax', 'PurchaseRequestsSAPController::getCatalogsSAPAjax');
+                $routes->post('getAuthorizersByWarehouseAjax', 'PurchaseRequestsSAPController::getAuthorizersByWarehouseAjax');
+                $routes->post('getRequestersSAPAjax', 'PurchaseRequestsSAPController::getRequestersSAPAjax');
+                $routes->post('getProductsSAPAjax', 'PurchaseRequestsSAPController::getProductsSAPAjax');
+                $routes->post('getAccountsSAPAjax', 'PurchaseRequestsSAPController::getAccountsSAPAjax');
+                $routes->post('getSuppliersSAPAjax', 'PurchaseRequestsSAPController::getSuppliersSAPAjax');
+
+                $routes->post('showRequestDetails', 'PurchaseRequestsSAPController::showRequestDetails');
+                $routes->post('sendToSAP', 'PurchaseRequestsSAPController::sendToSAP');
+                $routes->post('authorizeRequest', 'PurchaseRequestsSAPController::authorizeRequest');
+
+                $routes->get('printRequest/(:num)', 'PurchaseRequestsSAPController::printRequest/$1');
+                $routes->get('printSapRequest/(:num)/(:num)', 'PurchaseRequestsSAPController::printSapRequest/$1/$2');
+
+                $routes->post('getRequestLogsAjax', 'PurchaseRequestsSAPController::getRequestLogsAjax');
+                $routes->post('getRelationshipMapAjax', 'PurchaseRequestsSAPController::getRelationshipMapAjax');
+            });
 });

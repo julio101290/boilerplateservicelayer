@@ -230,6 +230,21 @@ class BoilerplateServiceLayer extends Seeder {
         }
 
         // =====================================================================
+        // PERMISOS Y MENÚ: COMPRAS SAP -> REQUISICIONES DE COMPRA (OPRQ)
+        // =====================================================================
+        $purchaseRequestPermissions = [
+            'purchaseRequestsSAP-permission' => 'Requisiciones de Compra SAP (Acceso al modulo)',
+            'purchaseRequestsSAP-view-all' => 'Ver todas las Requisiciones de Compra SAP',
+            'purchaseRequestsSAP-create' => 'Crear y editar Requisiciones de Compra SAP',
+            'purchaseRequestsSAP-send-sap' => 'Enviar Requisiciones de Compra a SAP Service Layer',
+            'purchaseRequestsSAP-authorize' => 'Autorizar o rechazar Requisiciones de Compra SAP (U_Authorized)',
+        ];
+
+        foreach ($purchaseRequestPermissions as $permName => $permDesc) {
+            $this->ensurePermission($permName, $permDesc, 1);
+        }
+
+        // =====================================================================
         // PERMISOS Y MENÚ: CATÁLOGO DE CLIENTES SAP (SOLO CLIENTES - OCRD)
         // =====================================================================
         $customerPermissions = [
@@ -300,6 +315,16 @@ class BoilerplateServiceLayer extends Seeder {
             'permission' => 'purchaseOrdersSAP-permission',
             'parent_id' => $comprasParentId,
             'sequence' => 1,
+        ]);
+
+        // Submenú: Requisiciones de Compra SAP
+        $this->ensureMenuItem([
+            'title' => 'Requisiciones de Compra SAP',
+            'icon' => 'fas fa-clipboard-list',
+            'route' => 'admin/purchaseRequestsSAP',
+            'permission' => 'purchaseRequestsSAP-permission',
+            'parent_id' => $comprasParentId,
+            'sequence' => 2,
         ]);
     }
 
