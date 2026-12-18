@@ -455,11 +455,6 @@ class CustomerSAPController extends BaseController {
      * Alta (POST, siempre con Serie C automática) y Edición (PATCH) de Cliente vía Service Layer.
      * La modificación del Límite de Crédito está controlada por el permiso customersSAP-credit-limit.
      */
-
-    /**
-     * Alta (POST, siempre con Serie C automática) y Edición (PATCH) de Cliente vía Service Layer.
-     * La modificación del Límite de Crédito está controlada por el permiso customersSAP-credit-limit.
-     */
     public function save() {
         helper('auth');
         $userName = user()->username;
@@ -632,6 +627,7 @@ class CustomerSAPController extends BaseController {
                 }
 
                 $currentBP = $currentRes['body'] ?? [];
+                $replaceCollections = false;
 
                 if ($hasBillAddressData) {
                     $existingAddrs = $currentBP['BPAddresses'] ?? [];
@@ -658,59 +654,83 @@ class CustomerSAPController extends BaseController {
                         }
                     }
 
+                    $updatedAddrs = [];
+                    foreach ($existingAddrs as $idx => $addr) {
+                        $item = array_filter(
+                                $addr,
+                                static fn($v, $k) => $v !== null && !in_array($k, ['CreateDate', 'CreateTime', 'RowNum'], true),
+                                ARRAY_FILTER_USE_BOTH
+                        );
+                        $item['BPCode'] = $cardCode;
+
+                        if ($idx === $matchedIndex) {
+                            $item['AddressType'] = 'bo_BillTo';
+                            $item['Street'] = $billStreet;
+                            $item['StreetNo'] = $billStreetNo;
+                            $item['BuildingFloorRoom'] = $billBuilding;
+                            $item['Block'] = $billBlock;
+                            $item['ZipCode'] = $billZipCode;
+                            $item['City'] = $billCity;
+                            $item['County'] = $billCounty;
+                            $item['State'] = $billState;
+                            $item['Country'] = $billCountry;
+                        }
+
+                        $updatedAddrs[] = $item;
+                    }
+
                     if ($matchedIndex !== null) {
-                        $target = $existingAddrs[$matchedIndex];
-                        $payload['BPAddresses'] = [[
-                        'RowNum' => (int) $target['RowNum'],
-                        'AddressName' => $target['AddressName'],
-                        'AddressType' => 'bo_BillTo',
-                        'Street' => $billStreet,
-                        'StreetNo' => $billStreetNo,
-                        'BuildingFloorRoom' => $billBuilding,
-                        'Block' => $billBlock,
-                        'ZipCode' => $billZipCode,
-                        'City' => $billCity,
-                        'County' => $billCounty,
-                        'State' => $billState,
-                        'Country' => $billCountry,
-                        ]];
                         if ($currentBillDef === '') {
-                            $payload['BilltoDefault'] = $target['AddressName'];
+                            $payload['BilltoDefault'] = $existingAddrs[$matchedIndex]['AddressName'];
                         }
                     } else {
                         $payload['BilltoDefault'] = $billAddrName;
-                        $payload['BPAddresses'] = [[
-                        'AddressName' => $billAddrName,
-                        'AddressType' => 'bo_BillTo',
-                        'Street' => $billStreet,
-                        'StreetNo' => $billStreetNo,
-                        'BuildingFloorRoom' => $billBuilding,
-                        'Block' => $billBlock,
-                        'ZipCode' => $billZipCode,
-                        'City' => $billCity,
-                        'County' => $billCounty,
-                        'State' => $billState,
-                        'Country' => $billCountry,
-                        ]];
+                        $updatedAddrs[] = [
+                            'BPCode' => $cardCode,
+                            'AddressName' => $billAddrName,
+                            'AddressType' => 'bo_BillTo',
+                            'Street' => $billStreet,
+                            'StreetNo' => $billStreetNo,
+                            'BuildingFloorRoom' => $billBuilding,
+                            'Block' => $billBlock,
+                            'ZipCode' => $billZipCode,
+                            'City' => $billCity,
+                            'County' => $billCounty,
+                            'State' => $billState,
+                            'Country' => $billCountry,
+                        ];
                     }
+
+                    $payload['BPAddresses'] = $updatedAddrs;
+                    $replaceCollections = true;
                 }
 
                 if ($pymCode !== '') {
                     $existingPym = $currentBP['BPPaymentMethods'] ?? [];
                     $hasPym = false;
+                    $updatedPym = [];
+
                     foreach ($existingPym as $pm) {
-                        if (($pm['PaymentMethodCode'] ?? '') === $pymCode) {
-                            $hasPym = true;
-                            break;
+                        $code = trim((string) ($pm['PaymentMethodCode'] ?? ''));
+                        if ($code === '') {
+                            continue;
                         }
+                        if (strcasecmp($code, $pymCode) === 0) {
+                            $hasPym = true;
+                        }
+                        $updatedPym[] = ['PaymentMethodCode' => $code];
                     }
+
                     if (!$hasPym) {
-                        $payload['BPPaymentMethods'] = [['PaymentMethodCode' => $pymCode]];
+                        $updatedPym[] = ['PaymentMethodCode' => $pymCode];
+                        $payload['BPPaymentMethods'] = $updatedPym;
+                        $replaceCollections = true;
                     }
                     $payload['PeymentMethodCode'] = $pymCode;
                 }
 
-                $res = $this->slRequest('PATCH', "/BusinessPartners('{$key}')", $payload);
+                $extraHeaders = $replaceCollections ? ['B1S-ReplaceCollectionsOnPatch: true'] : [];
+                $res = $this->slRequest('PATCH', "/BusinessPartners('{$key}')", $payload, $extraHeaders);
             }
         } catch (\Throwable $e) {
             return $this->respond(['status' => 500, 'message' => $e->getMessage()], 500);
