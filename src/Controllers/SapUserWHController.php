@@ -416,8 +416,9 @@ class SapUserWHController extends BaseController {
         }
 
         // Estructuración de líneas para USUARIOALMACENDETCollection
+        // Sin LineId y evitando duplicados en el payload
         $linesPayload = [];
-        $lineIdCounter = 1;
+        $seenWhs = [];
 
         foreach ($rawLines as $line) {
             $whsCode = trim($line['U_WhsCode'] ?? $line['whsCode'] ?? '');
@@ -425,8 +426,13 @@ class SapUserWHController extends BaseController {
                 continue;
             }
 
+            $key = mb_strtoupper($whsCode, 'UTF-8');
+            if (isset($seenWhs[$key])) {
+                continue;
+            }
+            $seenWhs[$key] = true;
+
             $linesPayload[] = [
-                'LineId' => $lineIdCounter++,
                 'U_WhsCode' => $whsCode,
                 'U_WhsName' => trim($line['U_WhsName'] ?? $line['whsName'] ?? '')
             ];
@@ -481,6 +487,7 @@ class SapUserWHController extends BaseController {
             }
             $url = $slRoot . "/{$this->udoObject}({$docEntry})";
             $method = 'PATCH';
+            $baseHeaders[] = "B1S-ReplaceCollectionsOnPatch: true";
         }
 
         $jsonPayload = json_encode($payload);
