@@ -91,7 +91,7 @@ class RemisionesPagadasSAPController extends BaseController {
             ]);
         }
 
-        if (!has_permission('remisiones-pagadas-sap')) {
+        if (!has_permission('remisionesPagadasSAP-permission')) {
             return $this->response->setStatusCode(403)->setJSON([
                 'error' => true,
                 'message' => 'No tienes permiso para consultar esta información.',
