@@ -61,10 +61,12 @@ class RemisionesPagadasSAPController extends BaseController {
             return redirect()->route('admin');
         }
 
+        if (!has_permission('remisionesPagadasSAP-permission')) {
+            return redirect()->route('admin')->with('error', 'No tienes permiso para acceder a este módulo.');
+        }
+
         $idUser = (int) user()->id;
         $empresas = $this->empresa->mdlEmpresasPorUsuario($idUser);
-        
-        $this->hasPermission('remisiones-pagadas-sap');
 
         $data = [
             'title' => 'Remisiones Pagadas - Saldos Iniciales',
@@ -79,6 +81,25 @@ class RemisionesPagadasSAPController extends BaseController {
     }
 
     public function getDataAjax() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'error' => true,
+                'message' => 'Sesión no válida o expirada.',
+                'data' => [],
+                'token' => csrf_hash(),
+            ]);
+        }
+
+        if (!has_permission('remisiones-pagadas-sap')) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'error' => true,
+                'message' => 'No tienes permiso para consultar esta información.',
+                'data' => [],
+                'token' => csrf_hash(),
+            ]);
+        }
+
         try {
             $params = [
                 'idUser' => (int) user()->id,
@@ -112,6 +133,10 @@ class RemisionesPagadasSAPController extends BaseController {
         $auth = service('authentication');
         if (!$auth->check()) {
             return redirect()->route('admin');
+        }
+
+        if (!has_permission('remisiones-pagadas-sap')) {
+            return $this->response->setStatusCode(403)->setBody('No tienes permiso para exportar esta información.');
         }
 
         try {
@@ -291,7 +316,9 @@ class RemisionesPagadasSAPController extends BaseController {
         }
 
         if (!odbc_exec($conn, 'SET SCHEMA "' . $dataConect['companyDB'] . '"')) {
-            throw new Exception('Error SET SCHEMA: ' . odbc_errormsg($conn));
+            $err = odbc_errormsg($conn);
+            odbc_close($conn);
+            throw new Exception('Error SET SCHEMA: ' . $err);
         }
 
         return $conn;
