@@ -191,18 +191,7 @@ class SalesRemissionsSAPController extends BaseController {
         @ini_set('memory_limit', '512M');
 
         try {
-            $params = [
-                'idUser' => (int) user()->id,
-                'idEmpresa' => (int) ($this->request->getGet('idEmpresa') ?? 1),
-                'bplId' => trim((string) ($this->request->getGet('bplId') ?? 'TODOS')),
-                'cardCode' => trim((string) ($this->request->getGet('cardCode') ?? '')),
-                'fechaIni' => trim((string) ($this->request->getGet('fechaIni') ?? date('Y-m-01'))),
-                'fechaFin' => trim((string) ($this->request->getGet('fechaFin') ?? date('Y-m-d'))),
-                'tipoVenta' => strtoupper(trim((string) ($this->request->getGet('tipoVenta') ?? 'TODOS'))),
-                'soloConcreto' => strtoupper(trim((string) ($this->request->getGet('soloConcreto') ?? 'N'))),
-                'filtroTexto' => trim((string) ($this->request->getGet('filtroTexto') ?? '')),
-            ];
-
+            $params = $this->extractParamsFromGet();
             $dataset = $this->buildRemissionsDataset($params);
             $datosEmpresa = $this->empresa->find($params['idEmpresa']) ?: $this->empresa->first();
             $nombreEmpresa = !empty($datosEmpresa['nombre']) ? $datosEmpresa['nombre'] : 'MI EMPRESA SA DE CV';
@@ -226,6 +215,7 @@ class SalesRemissionsSAPController extends BaseController {
             $kpis = $dataset['kpis'];
             $rows = $dataset['rows'];
             $fechaEmision = date('Y-m-d H:i');
+            $tipoFechaTxt = $dataset['tipoFecha'] === 'PAGO' ? 'Fecha de Pago / Cierre' : 'Fecha de Remisión';
 
             $htmlHeader = <<<EOF
 <table cellpadding="3" cellspacing="0" style="width:100%; border-bottom: 2px solid #a82020;">
@@ -238,9 +228,9 @@ class SalesRemissionsSAPController extends BaseController {
             <span style="font-size:8px; color:#444444;">Sucursal: {$this->escPdf($dataset['sucursalTexto'])}</span>
         </td>
         <td style="width:28%; text-align:right; font-size:8px; vertical-align:middle;">
+            <b>Base Fecha:</b> {$this->escPdf($tipoFechaTxt)}<br>
             <b>Periodo:</b> {$this->escPdf($dataset['fechaIni'])} al {$this->escPdf($dataset['fechaFin'])}<br>
-            <b>Registros:</b> {$kpis['totalRegistros']}<br>
-            <b>Emitido:</b> {$fechaEmision}
+            <b>Registros:</b> {$kpis['totalRegistros']} | <b>Emitido:</b> {$fechaEmision}
         </td>
     </tr>
 </table>
@@ -272,36 +262,38 @@ EOF;
                 $rowsHtml .= '
                 <tr style="background-color:' . $bg . ';">
                     <td style="width:7%; text-align:center;">' . $this->escPdf($r['Fecha']) . '</td>
+                    <td style="width:7%; text-align:center;">' . $this->escPdf($r['FechaPago'] ?: '-') . '</td>
                     <td style="width:7%; text-align:center;"><b>' . $this->escPdf($r['Venta']) . '</b></td>
-                    <td style="width:7%; text-align:center;">' . $this->escPdf($r['FolioRemision']) . '</td>
-                    <td style="width:17%; text-align:left;">' . $this->escPdf(mb_substr($r['Cliente'], 0, 34)) . '</td>
-                    <td style="width:18%; text-align:left;">' . $this->escPdf(mb_substr($r['Descripcion'], 0, 36)) . '</td>
-                    <td style="width:7%; text-align:right;">' . $this->fmt($r['Cantidad']) . '</td>
+                    <td style="width:6%; text-align:center;">' . $this->escPdf($r['FolioRemision']) . '</td>
+                    <td style="width:16%; text-align:left;">' . $this->escPdf(mb_substr($r['Cliente'], 0, 32)) . '</td>
+                    <td style="width:16%; text-align:left;">' . $this->escPdf(mb_substr($r['Descripcion'], 0, 32)) . '</td>
+                    <td style="width:6%; text-align:right;">' . $this->fmt($r['Cantidad']) . '</td>
                     <td style="width:9%; text-align:right;">' . $this->fmt($r['Total']) . '</td>
                     <td style="width:9%; text-align:right;">' . $this->fmt($r['Costo']) . '</td>
                     <td style="width:9%; text-align:right;">' . $this->fmt($r['Utilidad']) . '</td>
-                    <td style="width:10%; text-align:center;">' . $this->escPdf($r['TipoCierre']) . '</td>
+                    <td style="width:8%; text-align:center;">' . $this->escPdf($r['TipoCierre']) . '</td>
                 </tr>';
             }
 
             if ($rowsHtml === '') {
-                $rowsHtml = '<tr><td colspan="10" style="text-align:center; padding:10px;">No se encontraron registros para los filtros seleccionados.</td></tr>';
+                $rowsHtml = '<tr><td colspan="11" style="text-align:center; padding:10px;">No se encontraron registros para los filtros seleccionados.</td></tr>';
             }
 
             $htmlTable = <<<EOF
 <table cellpadding="3" cellspacing="0" border="0.2" style="width:100%; font-size:7px; border-color:#cccccc;">
     <thead>
         <tr style="background-color:#a82020; color:#ffffff; text-align:center; font-weight:bold;">
-            <th style="width:7%;">Fecha</th>
+            <th style="width:7%;">Fecha Rem.</th>
+            <th style="width:7%;">Fecha Pago</th>
             <th style="width:7%;">Origen</th>
-            <th style="width:7%;">Remisión</th>
-            <th style="width:17%;">Cliente</th>
-            <th style="width:18%;">Artículo / Descripción</th>
-            <th style="width:7%;">Cant.</th>
+            <th style="width:6%;">Remisión</th>
+            <th style="width:16%;">Cliente</th>
+            <th style="width:16%;">Artículo / Descripción</th>
+            <th style="width:6%;">Cant.</th>
             <th style="width:9%;">Total</th>
             <th style="width:9%;">Costo</th>
             <th style="width:9%;">Utilidad</th>
-            <th style="width:10%;">Cierre</th>
+            <th style="width:8%;">Cierre</th>
         </tr>
     </thead>
     <tbody>
@@ -340,6 +332,263 @@ EOF;
         }
     }
 
+    public function exportExcel() {
+        $auth = service('authentication');
+        if (!$auth->check()) {
+            return redirect()->route('admin');
+        }
+
+        @ini_set('memory_limit', '512M');
+
+        try {
+            $params = $this->extractParamsFromGet();
+            $dataset = $this->buildRemissionsDataset($params);
+            $datosEmpresa = $this->empresa->find($params['idEmpresa']) ?: $this->empresa->first();
+            $nombreEmpresa = !empty($datosEmpresa['nombre']) ? $datosEmpresa['nombre'] : 'MI EMPRESA SA DE CV';
+            $rfcEmpresa = !empty($datosEmpresa['rfc']) ? $datosEmpresa['rfc'] : '';
+
+            $tipoFechaTxt = $dataset['tipoFecha'] === 'PAGO' ? 'Fecha de Pago / Cierre' : 'Fecha de Remisión';
+            $kpis = $dataset['kpis'];
+            $rows = $dataset['rows'];
+
+            $columns = [
+                ['key' => 'Fecha',              'label' => 'Fecha Remisión',     'type' => 'text'],
+                ['key' => 'FechaCreacion',      'label' => 'Fecha Creación',     'type' => 'text'],
+                ['key' => 'HoraReg',            'label' => 'Hora Reg.',          'type' => 'text'],
+                ['key' => 'FechaPago',          'label' => 'Fecha Pago',         'type' => 'text'],
+                ['key' => 'FolioPago',          'label' => 'Folio Pago',         'type' => 'text'],
+                ['key' => 'TipoCierre',         'label' => 'Tipo Cierre',        'type' => 'text'],
+                ['key' => 'Venta',              'label' => 'Origen',             'type' => 'text'],
+                ['key' => 'Almacen',            'label' => 'Almacén',            'type' => 'text'],
+                ['key' => 'U_FolioInterno',     'label' => 'Folio Interno',      'type' => 'text'],
+                ['key' => 'FolioRemision',      'label' => 'Folio Remisión',     'type' => 'text'],
+                ['key' => 'PymntGroup',         'label' => 'Condición Pago',     'type' => 'text'],
+                ['key' => 'CveObra',            'label' => 'Cve Obra',           'type' => 'text'],
+                ['key' => 'Cliente',            'label' => 'Cliente',            'type' => 'text'],
+                ['key' => 'Destino',            'label' => 'Destino',            'type' => 'text'],
+                ['key' => 'CveVend',            'label' => 'Cve Vendedor',       'type' => 'text'],
+                ['key' => 'Vendedor',           'label' => 'Vendedor',           'type' => 'text'],
+                ['key' => 'FolioArticulo',      'label' => 'Artículo',           'type' => 'text'],
+                ['key' => 'Descripcion',        'label' => 'Descripción',        'type' => 'text'],
+                ['key' => 'Concreto',           'label' => 'Concreto',           'type' => 'text'],
+                ['key' => 'Cantidad',           'label' => 'Cantidad',           'type' => 'num'],
+                ['key' => 'Unidad',             'label' => 'Unidad',             'type' => 'text'],
+                ['key' => 'PrecioUnitario',     'label' => 'Precio Unitario',    'type' => 'money'],
+                ['key' => 'Descuento',          'label' => '% Descuento',        'type' => 'num'],
+                ['key' => 'PrecioUniFinal',     'label' => 'Precio Final',       'type' => 'money'],
+                ['key' => 'Total',              'label' => 'Total',              'type' => 'money'],
+                ['key' => 'Costo',              'label' => 'Costo',              'type' => 'money'],
+                ['key' => 'Utilidad',           'label' => 'Utilidad',           'type' => 'money'],
+                ['key' => 'CantCemento',        'label' => 'Cant. Cemento',      'type' => 'num'],
+                ['key' => 'FolioFactura',       'label' => 'Folio Factura',      'type' => 'text'],
+                ['key' => 'FechaFactura',       'label' => 'Fecha Factura',      'type' => 'text'],
+                ['key' => 'FolioPedido',        'label' => 'Folio Pedido',       'type' => 'text'],
+                ['key' => 'FechaPedido',        'label' => 'Fecha Pedido',       'type' => 'text'],
+                ['key' => 'FolioEquipo',        'label' => 'Folio Equipo',       'type' => 'text'],
+                ['key' => 'NombreEquipo',       'label' => 'Equipo',             'type' => 'text'],
+                ['key' => 'Chofer',             'label' => 'Chofer',             'type' => 'text'],
+                ['key' => 'U_DocEntryOF',       'label' => 'DocEntry OF',        'type' => 'text'],
+                ['key' => 'Capturo',            'label' => 'Capturó',            'type' => 'text'],
+                ['key' => 'ObservacionRemi',    'label' => 'Obs. Remisión',      'type' => 'text'],
+                ['key' => 'ObservacionePedido', 'label' => 'Obs. Pedido',        'type' => 'text'],
+                ['key' => 'Cancelado',          'label' => 'Cancelado',          'type' => 'text'],
+                ['key' => 'FechaCancel',        'label' => 'Fecha Cancelación',  'type' => 'text'],
+                ['key' => 'RazonCancel',        'label' => 'Razón Cancelación',  'type' => 'text'],
+            ];
+
+            // Usar PhpSpreadsheet nativo (.xlsx) si está instalado
+            if (class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)) {
+                $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+                $sheet = $spreadsheet->getActiveSheet();
+                $sheet->setTitle('Remisiones SAP');
+
+                $lastColLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($columns));
+
+                // Encabezado corporativo
+                $sheet->setCellValue('A1', $nombreEmpresa . ($rfcEmpresa !== '' ? " (RFC: {$rfcEmpresa})" : ''));
+                $sheet->mergeCells("A1:{$lastColLetter}1");
+                $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(13)->getColor()->setARGB('FFA82020');
+
+                $sheet->setCellValue('A2', "REPORTE DE REMISIONES Y VENTAS SAP | Sucursal: {$dataset['sucursalTexto']} | Base: {$tipoFechaTxt} ({$dataset['fechaIni']} al {$dataset['fechaFin']})");
+                $sheet->mergeCells("A2:{$lastColLetter}2");
+                $sheet->getStyle('A2')->getFont()->setBold(true)->setSize(10);
+
+                // Resumen KPIs
+                $sheet->setCellValue('A4', 'Venta Total');
+                $sheet->setCellValue('B4', (float) $kpis['totalVenta']);
+                $sheet->setCellValue('C4', 'Costo Total');
+                $sheet->setCellValue('D4', (float) $kpis['totalCosto']);
+                $sheet->setCellValue('E4', 'Utilidad Bruta');
+                $sheet->setCellValue('F4', (float) $kpis['utilidadBruta']);
+                $sheet->setCellValue('G4', 'Margen %');
+                $sheet->setCellValue('H4', (float) $kpis['margenPct']);
+                $sheet->setCellValue('I4', 'Cant. Cemento');
+                $sheet->setCellValue('J4', (float) $kpis['totalCemento']);
+                $sheet->setCellValue('K4', 'Registros');
+                $sheet->setCellValue('L4', (int) $kpis['totalRegistros']);
+
+                $sheet->getStyle('A4:L4')->getFont()->setBold(true);
+                $sheet->getStyle('B4')->getNumberFormat()->setFormatCode('$#,##0.00');
+                $sheet->getStyle('D4')->getNumberFormat()->setFormatCode('$#,##0.00');
+                $sheet->getStyle('F4')->getNumberFormat()->setFormatCode('$#,##0.00');
+                $sheet->getStyle('H4')->getNumberFormat()->setFormatCode('#,##0.00"%"');
+                $sheet->getStyle('J4')->getNumberFormat()->setFormatCode('#,##0.00');
+
+                // Cabeceras de tabla (fila 6)
+                $headerRow = 6;
+                foreach ($columns as $idx => $col) {
+                    $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+                    $sheet->setCellValue("{$colLetter}{$headerRow}", $col['label']);
+                }
+
+                $sheet->getStyle("A{$headerRow}:{$lastColLetter}{$headerRow}")->applyFromArray([
+                    'font' => [
+                        'bold' => true,
+                        'color' => ['argb' => 'FFFFFFFF'],
+                    ],
+                    'fill' => [
+                        'fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+                        'startColor' => ['argb' => 'FFA82020'],
+                    ],
+                    'alignment' => [
+                        'horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER,
+                        'vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER,
+                    ],
+                ]);
+
+                // Datos
+                $rowNum = $headerRow + 1;
+                $firstDataRow = $rowNum;
+                foreach ($rows as $r) {
+                    foreach ($columns as $idx => $col) {
+                        $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+                        $val = $r[$col['key']] ?? '';
+                        if ($col['type'] === 'money' || $col['type'] === 'num') {
+                            $sheet->setCellValue("{$colLetter}{$rowNum}", (float) $val);
+                        } else {
+                            $sheet->setCellValueExplicit(
+                                "{$colLetter}{$rowNum}",
+                                (string) $val,
+                                \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING
+                            );
+                        }
+                    }
+                    $rowNum++;
+                }
+                $lastDataRow = $rowNum - 1;
+
+                // Formatos numéricos y fila de totales
+                if ($lastDataRow >= $firstDataRow) {
+                    $totalRow = $lastDataRow + 1;
+                    $sheet->setCellValue("A{$totalRow}", 'TOTALES');
+                    $sheet->getStyle("A{$totalRow}:{$lastColLetter}{$totalRow}")->getFont()->setBold(true);
+                    $sheet->getStyle("A{$totalRow}:{$lastColLetter}{$totalRow}")->getFill()
+                            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                            ->getStartColor()->setARGB('FFF2F2F2');
+
+                    $sumKeys = ['Cantidad', 'Total', 'Costo', 'Utilidad', 'CantCemento'];
+
+                    foreach ($columns as $idx => $col) {
+                        $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+                        if ($col['type'] === 'money') {
+                            $sheet->getStyle("{$colLetter}{$firstDataRow}:{$colLetter}{$totalRow}")
+                                    ->getNumberFormat()->setFormatCode('$#,##0.00');
+                        } elseif ($col['type'] === 'num') {
+                            $sheet->getStyle("{$colLetter}{$firstDataRow}:{$colLetter}{$totalRow}")
+                                    ->getNumberFormat()->setFormatCode('#,##0.00');
+                        }
+
+                        if (in_array($col['key'], $sumKeys, true)) {
+                            $sheet->setCellValue("{$colLetter}{$totalRow}", "=SUM({$colLetter}{$firstDataRow}:{$colLetter}{$lastDataRow})");
+                        }
+                    }
+
+                    $sheet->setAutoFilter("A{$headerRow}:{$lastColLetter}{$lastDataRow}");
+                }
+
+                $sheet->freezePane('A7');
+                foreach ($columns as $idx => $col) {
+                    $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+                    $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+                }
+
+                if (ob_get_length()) {
+                    ob_end_clean();
+                }
+
+                ob_start();
+                $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+                $writer->save('php://output');
+                $excelBinary = ob_get_clean();
+
+                $fileName = "REPORTE_REMISIONES_{$dataset['fechaIni']}_{$dataset['fechaFin']}.xlsx";
+
+                return $this->response
+                                ->setStatusCode(200)
+                                ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                                ->setHeader('Content-Disposition', 'attachment; filename="' . $fileName . '"')
+                                ->setHeader('Content-Length', (string) strlen($excelBinary))
+                                ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                                ->setHeader('Pragma', 'no-cache')
+                                ->setHeader('Expires', '0')
+                                ->setBody($excelBinary);
+            }
+
+            // Respaldo automático .xls (HTML compatible con Excel) si no existe PhpSpreadsheet
+            $html = "\xEF\xBB\xBF";
+            $html .= '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">';
+            $html .= '<head><meta charset="UTF-8"><style>';
+            $html .= 'table { border-collapse: collapse; font-family: Arial, sans-serif; font-size: 11px; }';
+            $html .= 'th { background-color: #a82020; color: #ffffff; border: 1px solid #cccccc; padding: 5px; }';
+            $html .= 'td { border: 1px solid #dddddd; padding: 4px; }';
+            $html .= '.num { mso-number-format:"\#\,\#\#0\.00"; text-align:right; }';
+            $html .= '.money { mso-number-format:"\$\#\,\#\#0\.00"; text-align:right; }';
+            $html .= '.txt { mso-number-format:"\@"; }';
+            $html .= '</style></head><body>';
+            $html .= '<h3>' . $this->escPdf($nombreEmpresa) . ' - REPORTE DE REMISIONES Y VENTAS SAP</h3>';
+            $html .= '<p><b>Sucursal:</b> ' . $this->escPdf($dataset['sucursalTexto']) . ' | <b>Base Fecha:</b> ' . $this->escPdf($tipoFechaTxt) . ' | <b>Periodo:</b> ' . $this->escPdf($dataset['fechaIni']) . ' al ' . $this->escPdf($dataset['fechaFin']) . '</p>';
+            $html .= '<table><thead><tr>';
+            foreach ($columns as $col) {
+                $html .= '<th>' . $this->escPdf($col['label']) . '</th>';
+            }
+            $html .= '</tr></thead><tbody>';
+
+            foreach ($rows as $r) {
+                $html .= '<tr>';
+                foreach ($columns as $col) {
+                    $val = $r[$col['key']] ?? '';
+                    if ($col['type'] === 'money') {
+                        $html .= '<td class="money">' . number_format((float) $val, 2, '.', '') . '</td>';
+                    } elseif ($col['type'] === 'num') {
+                        $html .= '<td class="num">' . number_format((float) $val, 2, '.', '') . '</td>';
+                    } else {
+                        $html .= '<td class="txt">' . $this->escPdf((string) $val) . '</td>';
+                    }
+                }
+                $html .= '</tr>';
+            }
+
+            $html .= '</tbody></table></body></html>';
+
+            if (ob_get_length()) {
+                ob_end_clean();
+            }
+
+            $fileName = "REPORTE_REMISIONES_{$dataset['fechaIni']}_{$dataset['fechaFin']}.xls";
+
+            return $this->response
+                            ->setStatusCode(200)
+                            ->setHeader('Content-Type', 'application/vnd.ms-excel; charset=UTF-8')
+                            ->setHeader('Content-Disposition', 'attachment; filename="' . $fileName . '"')
+                            ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                            ->setHeader('Pragma', 'no-cache')
+                            ->setHeader('Expires', '0')
+                            ->setBody($html);
+        } catch (Throwable $e) {
+            return $this->response->setStatusCode(500)->setBody('Error al exportar Excel: ' . esc($e->getMessage()));
+        }
+    }
+
     private function extractParamsFromPost(): array {
         return [
             'idUser' => (int) user()->id,
@@ -348,9 +597,25 @@ EOF;
             'cardCode' => trim((string) ($this->request->getPost('cardCode') ?? '')),
             'fechaIni' => trim((string) ($this->request->getPost('fechaIni') ?? date('Y-m-01'))),
             'fechaFin' => trim((string) ($this->request->getPost('fechaFin') ?? date('Y-m-d'))),
+            'tipoFecha' => strtoupper(trim((string) ($this->request->getPost('tipoFecha') ?? 'REMISION'))),
             'tipoVenta' => strtoupper(trim((string) ($this->request->getPost('tipoVenta') ?? 'TODOS'))),
             'soloConcreto' => strtoupper(trim((string) ($this->request->getPost('soloConcreto') ?? 'N'))),
             'filtroTexto' => trim((string) ($this->request->getPost('filtroTexto') ?? '')),
+        ];
+    }
+
+    private function extractParamsFromGet(): array {
+        return [
+            'idUser' => (int) user()->id,
+            'idEmpresa' => (int) ($this->request->getGet('idEmpresa') ?? 1),
+            'bplId' => trim((string) ($this->request->getGet('bplId') ?? 'TODOS')),
+            'cardCode' => trim((string) ($this->request->getGet('cardCode') ?? '')),
+            'fechaIni' => trim((string) ($this->request->getGet('fechaIni') ?? date('Y-m-01'))),
+            'fechaFin' => trim((string) ($this->request->getGet('fechaFin') ?? date('Y-m-d'))),
+            'tipoFecha' => strtoupper(trim((string) ($this->request->getGet('tipoFecha') ?? 'REMISION'))),
+            'tipoVenta' => strtoupper(trim((string) ($this->request->getGet('tipoVenta') ?? 'TODOS'))),
+            'soloConcreto' => strtoupper(trim((string) ($this->request->getGet('soloConcreto') ?? 'N'))),
+            'filtroTexto' => trim((string) ($this->request->getGet('filtroTexto') ?? '')),
         ];
     }
 
@@ -361,6 +626,7 @@ EOF;
         $cardCode = trim((string) $params['cardCode']);
         $fechaIni = $this->sanitizeDate($params['fechaIni'], date('Y-m-01'));
         $fechaFin = $this->sanitizeDate($params['fechaFin'], date('Y-m-d'));
+        $tipoFecha = ($params['tipoFecha'] === 'PAGO') ? 'PAGO' : 'REMISION';
         $tipoVenta = $params['tipoVenta'];
         $soloConcreto = $params['soloConcreto'];
         $filtroTexto = trim((string) $params['filtroTexto']);
@@ -379,7 +645,6 @@ EOF;
         $sapUserId = $this->resolveSapUserIdForPermissions($conn, $idEmpresa, $idUser);
 
         $joinPermOdln = $sapUserId > 0 ? "INNER JOIN \"QUA_PermisosWhsUser\" a12 ON a12.\"WhsCode\" = t0.\"U_WhsCode\" AND a12.\"userId\" = {$sapUserId}" : "";
-
         $joinPermOwtr = $sapUserId > 0 ? "INNER JOIN \"QUA_PermisosWhsUser\" a12 ON a12.\"WhsCode\" = t0.\"Filler\" AND a12.\"userId\" = {$sapUserId}" : "";
 
         $whereBpl = '';
@@ -403,6 +668,29 @@ EOF;
             $cardClean = str_replace("'", "''", $cardCode);
             $whereClientOdln = " AND T0.\"CardCode\" = '{$cardClean}' ";
             $whereClientOwtr = " AND (T0.\"CardCode\" = '{$cardClean}' OR t21.\"CardCode\" = '{$cardClean}') ";
+        }
+
+        // Configurar modo de filtro de fechas usando TO_DATE para evitar problemas de formato/hora en HANA
+        $hanaDateIni = "TO_DATE('{$fechaIni}', 'YYYY-MM-DD')";
+        $hanaDateFin = "TO_DATE('{$fechaFin}', 'YYYY-MM-DD')";
+
+        if ($tipoFecha === 'PAGO') {
+            $joinTypeT24 = 'INNER JOIN';
+            $filterOrctDate = " AND TO_DATE(t0.\"DocDate\") BETWEEN {$hanaDateIni} AND {$hanaDateFin} ";
+            $filterOinvDate = " AND TO_DATE(t2.\"DocDate\") BETWEEN {$hanaDateIni} AND {$hanaDateFin} ";
+            $filterOdlnCloseDate = " AND TO_DATE(t0.\"DocDate\") BETWEEN {$hanaDateIni} AND {$hanaDateFin} ";
+            $filterOjdtDate = " AND TO_DATE(\"RefDate\") BETWEEN {$hanaDateIni} AND {$hanaDateFin} ";
+            $whereMainDocDate = " AND TO_DATE(t0.\"DocDate\") <= {$hanaDateFin} ";
+            $orderBySql = ' ORDER BY A0."FechaPago" ASC, A0."Fecha" ASC ';
+        } else {
+            // Modo REMISION: filtra directo por DocDate de ODLN / OWTR y trae datos de pago si existen
+            $joinTypeT24 = 'LEFT JOIN';
+            $filterOrctDate = '';
+            $filterOinvDate = '';
+            $filterOdlnCloseDate = '';
+            $filterOjdtDate = '';
+            $whereMainDocDate = " AND TO_DATE(t0.\"DocDate\") BETWEEN {$hanaDateIni} AND {$hanaDateFin} ";
+            $orderBySql = ' ORDER BY A0."Fecha" ASC, A0."FolioRemision" ASC ';
         }
 
         $sql = "
@@ -450,7 +738,7 @@ EOF;
                     t0.\"U_DocEntryOF\",
                     TO_VARCHAR(t24.\"FechaPago\", 'YYYY-MM-DD') AS \"FechaPago\",
                     t24.\"FolioPago\",
-                    t24.\"TipoCierre\"
+                    IFNULL(t24.\"TipoCierre\", 'Pendiente') AS \"TipoCierre\"
                 FROM \"ODLN\" T0
                 INNER JOIN \"DLN1\" T1 ON T0.\"DocEntry\" = T1.\"DocEntry\"
                 INNER JOIN (
@@ -501,48 +789,57 @@ EOF;
                     GROUP BY t0.\"CreatedBy\", t0.\"DocLineNum\"
                 ) t9 ON t9.\"DocEntry\" = t0.\"DocEntry\" AND t1.\"LineNum\" = t9.\"SLineNum\"
                 {$joinPermOdln}
-                INNER JOIN (
-                    SELECT t3.\"BaseEntry\" AS \"DocEntry\", '15' AS \"Tipo\", MAX(t0.\"DocDate\") AS \"FechaPago\", MAX(t0.\"DocNum\") AS \"FolioPago\", 'Pago' AS \"TipoCierre\"
-                    FROM \"ORCT\" t0
-                    INNER JOIN \"RCT2\" t1 ON t0.\"DocEntry\" = t1.\"DocNum\" AND t1.\"InvType\" = 13
-                    INNER JOIN \"OINV\" t2 ON t2.\"DocEntry\" = t1.\"DocEntry\"
-                    INNER JOIN \"INV1\" t3 ON t3.\"DocEntry\" = t2.\"DocEntry\" AND t3.\"BaseType\" = '15'
-                    WHERE t0.\"Canceled\" = 'N' AND t2.\"DocStatus\" = 'C' AND t0.\"DocDate\" BETWEEN '{$fechaIni}' AND '{$fechaFin}'
-                    GROUP BY t3.\"BaseEntry\"
-                    UNION ALL
-                    SELECT t2.\"DocEntry\", '1' AS \"Tipo\", MAX(t0.\"DocDate\") AS \"FechaPago\", MAX(t0.\"DocNum\") AS \"FolioPago\", 'Pago' AS \"TipoCierre\"
-                    FROM \"ORCT\" t0
-                    INNER JOIN \"RCT2\" t1 ON t0.\"DocEntry\" = t1.\"DocNum\" AND t1.\"InvType\" = 13
-                    INNER JOIN \"OINV\" t2 ON t2.\"DocEntry\" = t1.\"DocEntry\"
-                    INNER JOIN \"INV1\" t3 ON t3.\"DocEntry\" = t2.\"DocEntry\" AND t3.\"BaseType\" <> '15'
-                    WHERE t0.\"Canceled\" = 'N' AND t2.\"DocStatus\" = 'C' AND t0.\"DocDate\" BETWEEN '{$fechaIni}' AND '{$fechaFin}'
-                    GROUP BY t2.\"DocEntry\"
-                    UNION ALL
+                {$joinTypeT24} (
                     SELECT
-                        CASE WHEN t3.\"BaseType\" = '15' THEN t3.\"BaseEntry\" ELSE t3.\"DocEntry\" END AS \"DocEntry\",
-                        CASE WHEN t3.\"BaseType\" = '15' THEN '15' ELSE '1' END AS \"Tipo\",
-                        MAX(t2.\"DocDate\") AS \"FechaPago\",
-                        MAX(t2.\"DocNum\") AS \"FolioPago\",
-                        'Anticipo' AS \"TipoCierre\"
-                    FROM \"OINV\" t2
-                    INNER JOIN \"INV1\" t3 ON t3.\"DocEntry\" = t2.\"DocEntry\"
-                    LEFT JOIN \"RCT2\" t4 ON t4.\"DocEntry\" = t2.\"DocEntry\" AND t4.\"InvType\" = 13
-                    WHERE t2.\"CANCELED\" = 'N' AND t2.\"DocStatus\" = 'C' AND IFNULL(t4.\"DocEntry\", 0) = 0 AND t2.\"DocDate\" BETWEEN '{$fechaIni}' AND '{$fechaFin}'
-                    GROUP BY
-                        CASE WHEN t3.\"BaseType\" = '15' THEN t3.\"BaseEntry\" ELSE t3.\"DocEntry\" END,
-                        CASE WHEN t3.\"BaseType\" = '15' THEN '15' ELSE '1' END
-                    UNION ALL
-                    SELECT
-                        t0.\"DocEntry\", '15' AS \"Tipo\", MAX(t0.\"DocDate\") AS \"FechaPago\", MAX(t0.\"DocNum\") AS \"FolioPago\", 'RemisionCierre' AS \"TipoCierre\"
-                    FROM \"ODLN\" t0
-                    INNER JOIN \"DLN1\" t1 ON t0.\"DocEntry\" = t1.\"DocEntry\" AND t1.\"BaseType\" <> '13'
-                    LEFT JOIN \"INV1\" t2 ON t2.\"BaseEntry\" = t0.\"DocEntry\" AND t2.\"BaseType\" = t0.\"ObjType\"
-                    WHERE t0.\"DocStatus\" = 'C' AND IFNULL(t2.\"DocEntry\", 0) = 0 AND t0.\"DocDate\" BETWEEN '{$fechaIni}' AND '{$fechaFin}'
-                    GROUP BY t0.\"DocEntry\"
+                        x24.\"DocEntry\",
+                        x24.\"Tipo\",
+                        MAX(x24.\"FechaPago\") AS \"FechaPago\",
+                        MAX(x24.\"FolioPago\") AS \"FolioPago\",
+                        MAX(x24.\"TipoCierre\") AS \"TipoCierre\"
+                    FROM (
+                        SELECT t3.\"BaseEntry\" AS \"DocEntry\", '15' AS \"Tipo\", MAX(t0.\"DocDate\") AS \"FechaPago\", MAX(t0.\"DocNum\") AS \"FolioPago\", 'Pago' AS \"TipoCierre\"
+                        FROM \"ORCT\" t0
+                        INNER JOIN \"RCT2\" t1 ON t0.\"DocEntry\" = t1.\"DocNum\" AND t1.\"InvType\" = 13
+                        INNER JOIN \"OINV\" t2 ON t2.\"DocEntry\" = t1.\"DocEntry\"
+                        INNER JOIN \"INV1\" t3 ON t3.\"DocEntry\" = t2.\"DocEntry\" AND t3.\"BaseType\" = '15'
+                        WHERE t0.\"Canceled\" = 'N' AND t2.\"DocStatus\" = 'C' {$filterOrctDate}
+                        GROUP BY t3.\"BaseEntry\"
+                        UNION ALL
+                        SELECT t2.\"DocEntry\", '1' AS \"Tipo\", MAX(t0.\"DocDate\") AS \"FechaPago\", MAX(t0.\"DocNum\") AS \"FolioPago\", 'Pago' AS \"TipoCierre\"
+                        FROM \"ORCT\" t0
+                        INNER JOIN \"RCT2\" t1 ON t0.\"DocEntry\" = t1.\"DocNum\" AND t1.\"InvType\" = 13
+                        INNER JOIN \"OINV\" t2 ON t2.\"DocEntry\" = t1.\"DocEntry\"
+                        INNER JOIN \"INV1\" t3 ON t3.\"DocEntry\" = t2.\"DocEntry\" AND t3.\"BaseType\" <> '15'
+                        WHERE t0.\"Canceled\" = 'N' AND t2.\"DocStatus\" = 'C' {$filterOrctDate}
+                        GROUP BY t2.\"DocEntry\"
+                        UNION ALL
+                        SELECT
+                            CASE WHEN t3.\"BaseType\" = '15' THEN t3.\"BaseEntry\" ELSE t3.\"DocEntry\" END AS \"DocEntry\",
+                            CASE WHEN t3.\"BaseType\" = '15' THEN '15' ELSE '1' END AS \"Tipo\",
+                            MAX(t2.\"DocDate\") AS \"FechaPago\",
+                            MAX(t2.\"DocNum\") AS \"FolioPago\",
+                            'Anticipo' AS \"TipoCierre\"
+                        FROM \"OINV\" t2
+                        INNER JOIN \"INV1\" t3 ON t3.\"DocEntry\" = t2.\"DocEntry\"
+                        LEFT JOIN \"RCT2\" t4 ON t4.\"DocEntry\" = t2.\"DocEntry\" AND t4.\"InvType\" = 13
+                        WHERE t2.\"CANCELED\" = 'N' AND t2.\"DocStatus\" = 'C' AND IFNULL(t4.\"DocEntry\", 0) = 0 {$filterOinvDate}
+                        GROUP BY
+                            CASE WHEN t3.\"BaseType\" = '15' THEN t3.\"BaseEntry\" ELSE t3.\"DocEntry\" END,
+                            CASE WHEN t3.\"BaseType\" = '15' THEN '15' ELSE '1' END
+                        UNION ALL
+                        SELECT
+                            t0.\"DocEntry\", '15' AS \"Tipo\", MAX(t0.\"DocDate\") AS \"FechaPago\", MAX(t0.\"DocNum\") AS \"FolioPago\", 'RemisionCierre' AS \"TipoCierre\"
+                        FROM \"ODLN\" t0
+                        INNER JOIN \"DLN1\" t1 ON t0.\"DocEntry\" = t1.\"DocEntry\" AND t1.\"BaseType\" <> '13'
+                        LEFT JOIN \"INV1\" t2 ON t2.\"BaseEntry\" = t0.\"DocEntry\" AND t2.\"BaseType\" = t0.\"ObjType\"
+                        WHERE t0.\"DocStatus\" = 'C' AND IFNULL(t2.\"DocEntry\", 0) = 0 {$filterOdlnCloseDate}
+                        GROUP BY t0.\"DocEntry\"
+                    ) x24
+                    GROUP BY x24.\"DocEntry\", x24.\"Tipo\"
                 ) t24 ON (t24.\"DocEntry\" = t0.\"DocEntry\" AND t1.\"BaseType\" <> '13' AND t24.\"Tipo\" = '15')
                       OR (t24.\"DocEntry\" = t1.\"BaseEntry\" AND t1.\"BaseType\" = '13' AND t24.\"Tipo\" = '1')
                 WHERE T0.\"U_TipoVenta\" = 'C'
-                  AND t0.\"DocDate\" <= '{$fechaFin}'
+                  {$whereMainDocDate}
                   AND t0.\"CANCELED\" = 'N'
                   {$whereBpl}
                   {$whereClientOdln}
@@ -591,7 +888,7 @@ EOF;
                     t0.\"U_DocEntryOF\",
                     TO_VARCHAR(t24.\"FechaPago\", 'YYYY-MM-DD') AS \"FechaPago\",
                     t24.\"FolioPago\",
-                    'Efectivo' AS \"TipoCierre\"
+                    CASE WHEN t24.\"FolioPago\" IS NOT NULL THEN 'Efectivo' ELSE 'Pendiente' END AS \"TipoCierre\"
                 FROM \"OWTR\" T0
                 INNER JOIN \"WTR1\" T1 ON T0.\"DocEntry\" = T1.\"DocEntry\"
                 INNER JOIN (
@@ -644,19 +941,20 @@ EOF;
                     GROUP BY t0.\"CreatedBy\", t0.\"DocLineNum\"
                 ) t9 ON t9.\"DocEntry\" = t0.\"DocEntry\" AND t1.\"LineNum\" = t9.\"SLineNum\"
                 {$joinPermOwtr}
-                INNER JOIN (
+                {$joinTypeT24} (
                     SELECT \"U_DocEntryOV\", MAX(\"RefDate\") AS \"FechaPago\", MAX(\"TransId\") AS \"FolioPago\"
                     FROM \"OJDT\"
-                    WHERE \"RefDate\" BETWEEN '{$fechaIni}' AND '{$fechaFin}'
+                    WHERE \"U_DocEntryOV\" IS NOT NULL
+                    {$filterOjdtDate}
                     GROUP BY \"U_DocEntryOV\"
                 ) t24 ON t24.\"U_DocEntryOV\" = t0.\"U_DocEntryOV\"
                 WHERE T0.\"U_TipoVenta\" <> 'C'
-                  AND t0.\"DocDate\" <= '{$fechaFin}'
+                  {$whereMainDocDate}
                   AND t0.\"CANCELED\" = 'N'
                   {$whereBpl}
                   {$whereClientOwtr}
             ) A0
-            ORDER BY A0.\"Fecha\" ASC
+            {$orderBySql}
         ";
 
         $rs = @odbc_exec($conn, $sql);
@@ -768,6 +1066,7 @@ EOF;
         return [
             'fechaIni' => $fechaIni,
             'fechaFin' => $fechaFin,
+            'tipoFecha' => $tipoFecha,
             'sucursalTexto' => $sucursalTexto,
             'kpis' => [
                 'totalVenta' => round($totalVenta, 2),

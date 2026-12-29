@@ -95,7 +95,10 @@
         <h3 class="card-title font-weight-bold" style="color: var(--corp-red);">
             <i class="fas fa-truck-loading mr-1"></i> <?= esc($title) ?>
         </h3>
-        <div class="card-tools ml-auto d-flex align-items-center" style="gap: 8px;">
+        <div class="card-tools ml-auto d-flex flex-wrap align-items-center" style="gap: 8px;">
+            <button type="button" class="btn btn-outline-success btn-sm font-weight-bold" id="btnExportExcel">
+                <i class="fas fa-file-excel mr-1"></i> Exportar Excel
+            </button>
             <button type="button" class="btn btn-outline-danger btn-sm font-weight-bold" id="btnExportPdf">
                 <i class="fas fa-file-pdf mr-1"></i> Exportar PDF
             </button>
@@ -131,7 +134,7 @@
                     </select>
                 </div>
 
-                <div class="form-group col-lg-4 col-md-8 col-sm-12 col-12 mb-2">
+                <div class="form-group col-lg-3 col-md-8 col-sm-12 col-12 mb-2">
                     <label class="mb-1 font-weight-bold" style="color: var(--corp-red);">
                         <i class="fas fa-user-tie mr-1"></i> Cliente (Opcional)
                     </label>
@@ -140,16 +143,29 @@
 
                 <div class="form-group col-lg-2 col-md-4 col-sm-6 col-12 mb-2">
                     <label class="mb-1 font-weight-bold" style="color: var(--corp-red);">
-                        <i class="fas fa-calendar-alt mr-1"></i> Fecha Ini
+                        <i class="fas fa-filter mr-1"></i> Filtrar Fecha Por
                     </label>
-                    <input type="date" class="form-control form-control-sm" id="fechaIni" value="<?= esc($fechaIni) ?>">
+                    <select class="form-control form-control-sm" id="filtroTipoFecha">
+                        <option value="REMISION" selected>Fecha Remisión (DocDate)</option>
+                        <option value="PAGO">Fecha Pago / Cierre</option>
+                    </select>
                 </div>
 
-                <div class="form-group col-lg-2 col-md-4 col-sm-6 col-12 mb-2">
-                    <label class="mb-1 font-weight-bold" style="color: var(--corp-red);">
-                        <i class="fas fa-calendar-check mr-1"></i> Fecha Fin
-                    </label>
-                    <input type="date" class="form-control form-control-sm" id="fechaFin" value="<?= esc($fechaFin) ?>">
+                <div class="form-group col-lg-3 col-md-8 col-sm-12 col-12 mb-2">
+                    <div class="form-row">
+                        <div class="col-6">
+                            <label class="mb-1 font-weight-bold" style="color: var(--corp-red);">
+                                <i class="fas fa-calendar-alt mr-1"></i> Fecha Ini
+                            </label>
+                            <input type="date" class="form-control form-control-sm" id="fechaIni" value="<?= esc($fechaIni) ?>">
+                        </div>
+                        <div class="col-6">
+                            <label class="mb-1 font-weight-bold" style="color: var(--corp-red);">
+                                <i class="fas fa-calendar-check mr-1"></i> Fecha Fin
+                            </label>
+                            <input type="date" class="form-control form-control-sm" id="fechaFin" value="<?= esc($fechaFin) ?>">
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -189,7 +205,8 @@
             <table id="tableRemisiones" class="table table-bordered table-hover table-sm w-100 table-rem">
                 <thead class="bg-corp-red text-center">
                     <tr>
-                        <th>Fecha</th>
+                        <th>Fecha Rem.</th>
+                        <th>Fecha Pago</th>
                         <th>Tipo</th>
                         <th>Remisión</th>
                         <th>Almacén</th>
@@ -261,8 +278,18 @@
             consultarReporte();
         });
 
+        $('#filtroTexto').on('keypress', function (e) {
+            if (e.which === 13) {
+                consultarReporte();
+            }
+        });
+
         $('#btnExportPdf').on('click', function () {
             exportarPDF();
+        });
+
+        $('#btnExportExcel').on('click', function () {
+            exportarExcel();
         });
 
         $('#tableRemisiones tbody').on('click', 'tr', function () {
@@ -288,6 +315,20 @@
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
+    }
+
+    function obtenerFiltros() {
+        return {
+            idEmpresa:    $('#idEmpresa').val(),
+            bplId:        $('#filtroSucursal').val(),
+            cardCode:     $('#filtroCliente').val() || '',
+            fechaIni:     $('#fechaIni').val(),
+            fechaFin:     $('#fechaFin').val(),
+            tipoFecha:    $('#filtroTipoFecha').val(),
+            tipoVenta:    $('#filtroTipoVenta').val(),
+            soloConcreto: $('#filtroConcreto').val(),
+            filtroTexto:  $('#filtroTexto').val()
+        };
     }
 
     function inicializarSelectCliente() {
@@ -350,6 +391,13 @@
             columns: [
                 { data: 'Fecha', className: 'text-center' },
                 {
+                    data: 'FechaPago',
+                    className: 'text-center',
+                    render: function (d) {
+                        return d ? escHtml(d) : '<span class="text-muted">-</span>';
+                    }
+                },
+                {
                     data: 'Venta',
                     className: 'text-center',
                     render: function (d) {
@@ -385,7 +433,14 @@
                 { data: 'FolioPedido', className: 'text-center' },
                 { data: 'NombreEquipo' },
                 { data: 'Chofer' },
-                { data: 'TipoCierre', className: 'text-center' }
+                {
+                    data: 'TipoCierre',
+                    className: 'text-center',
+                    render: function (d) {
+                        var cls = (d === 'Pendiente' || !d) ? 'badge-secondary' : 'badge-success';
+                        return `<span class="badge ${cls}">${escHtml(d || 'Pendiente')}</span>`;
+                    }
+                }
             ]
         });
     }
@@ -394,21 +449,14 @@
         var $btn = $('#btnConsultar');
         $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i> Consultando...');
 
+        var payload = obtenerFiltros();
+        payload[$('.txt_csrfname').attr('name')] = $('.txt_csrfname').val();
+
         $.ajax({
             url: "<?= site_url('admin/salesRemissionsSAP/getReportDataAjax') ?>",
             method: "POST",
             dataType: "json",
-            data: {
-                idEmpresa:    $('#idEmpresa').val(),
-                bplId:        $('#filtroSucursal').val(),
-                cardCode:     $('#filtroCliente').val() || '',
-                fechaIni:     $('#fechaIni').val(),
-                fechaFin:     $('#fechaFin').val(),
-                tipoVenta:    $('#filtroTipoVenta').val(),
-                soloConcreto: $('#filtroConcreto').val(),
-                filtroTexto:  $('#filtroTexto').val(),
-                [$('.txt_csrfname').attr('name')]: $('.txt_csrfname').val()
-            },
+            data: payload,
             success: function (res) {
                 $btn.prop('disabled', false).html('<i class="fas fa-search mr-1"></i> Consultar');
                 if (res.token) $('.txt_csrfname').val(res.token);
@@ -436,24 +484,19 @@
     }
 
     function exportarPDF() {
-        var qs = $.param({
-            idEmpresa:    $('#idEmpresa').val(),
-            bplId:        $('#filtroSucursal').val(),
-            cardCode:     $('#filtroCliente').val() || '',
-            fechaIni:     $('#fechaIni').val(),
-            fechaFin:     $('#fechaFin').val(),
-            tipoVenta:    $('#filtroTipoVenta').val(),
-            soloConcreto: $('#filtroConcreto').val(),
-            filtroTexto:  $('#filtroTexto').val()
-        });
-
+        var qs = $.param(obtenerFiltros());
         window.open("<?= site_url('admin/salesRemissionsSAP/report') ?>?" + qs, '_blank');
+    }
+
+    function exportarExcel() {
+        var qs = $.param(obtenerFiltros());
+        window.location.href = "<?= site_url('admin/salesRemissionsSAP/exportExcel') ?>?" + qs;
     }
 
     function mostrarDetalleFila(r) {
         $('#detRemTitulo').text(`${r.Venta} — Remisión #${r.FolioRemision}`);
         var fields = [
-            ['Fecha Documento', r.Fecha],
+            ['Fecha Remisión', r.Fecha],
             ['Fecha Creación / Hora', `${r.FechaCreacion || ''} ${r.HoraReg || ''}`],
             ['Folio Interno', r.U_FolioInterno],
             ['Cliente', r.Cliente],

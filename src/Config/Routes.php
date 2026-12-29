@@ -1195,19 +1195,23 @@ $routes->group('admin', function ($routes) {
     $routes->group('salesRemissionsSAP', [
         'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
         'filter' => 'permission:salesRemissionsSAP-permission',
-            ], function ($routes) {
-                $routes->get('/', 'SalesRemissionsSAPController::index');
-                $routes->post('getBranchesAjax', 'SalesRemissionsSAPController::getBranchesAjax');
-                $routes->get('searchClientsAjax', 'SalesRemissionsSAPController::searchClientsAjax');
-                $routes->post('getReportDataAjax', 'SalesRemissionsSAPController::getReportDataAjax');
-                $routes->get('report', 'SalesRemissionsSAPController::report');
-            });
+    ], function ($routes) {
+        $routes->get('/', 'SalesRemissionsSAPController::index');
+        $routes->post('getBranchesAjax', 'SalesRemissionsSAPController::getBranchesAjax');
+        $routes->get('searchClientsAjax', 'SalesRemissionsSAPController::searchClientsAjax');
+        $routes->post('getReportDataAjax', 'SalesRemissionsSAPController::getReportDataAjax');
+        $routes->get('report', 'SalesRemissionsSAPController::report');
+        $routes->get('exportExcel', 'SalesRemissionsSAPController::exportExcel');
+    });
 
-    $routes->group('remisiones-pagadas-sap', ['namespace' => 'julio101290\boilerplateservicelayer\Controllers'], function ($routes) {
+    $routes->group('remisiones-pagadas-sap', [
+        'namespace' => 'julio101290\boilerplateservicelayer\Controllers',
+    ], function ($routes) {
         $routes->get('/', 'RemisionesPagadasSAPController::index');
         $routes->post('getDataAjax', 'RemisionesPagadasSAPController::getDataAjax');
         $routes->get('exportCsv', 'RemisionesPagadasSAPController::exportCsv');
     });
+
 
     // =========================================================================
     // ÓRDENES DE COMPRA PEDIDOS SAP (OPOR)
